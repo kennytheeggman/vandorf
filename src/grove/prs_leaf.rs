@@ -980,8 +980,8 @@ pub fn pr_rows(
     ]))
 }
 
-/// The picker's rows (PrRows) as text, a pull request a line, stacks
-/// indented, with * on viewed ones.
+/// The picker's rows (PrRows) as text, a pull request a line, indented under
+/// the one it's stacked on, * on the viewed ones.
 pub fn rows_text(rows: Json) -> Result<Str, String> {
     let Some(Json::Arr(xs)) = field(&rows, "rows") else {
         return Ok(s(""));

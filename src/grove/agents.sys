@@ -12,14 +12,48 @@
 
 // A command line, read: the command, its positional arguments, and its
 // flags (--from, --idea, --run, --no-terminal, --new as fresh, --continue
-// as cont). err: why it can't run.
-type CliArgs = { cmd: string, args: []string, from: string, has_from: bool, idea: string, has_idea: bool, run: string, terminal: bool, fresh: bool, cont: bool, err: string };
+// as cont, --json, --yes, --keep-branch as keep, --ignore-checks as
+// ignore, --draft, --viewed, and the other flags with values in opts).
+// err: why it can't run.
+type CliArgs = { cmd: string, args: []string, from: string, has_from: bool, idea: string, has_idea: bool, run: string, terminal: bool, fresh: bool, cont: bool, json: bool, yes: bool, keep: bool, ignore: bool, draft: bool, viewed: bool, opts: map[string]string, err: string };
+
+// What a command says: text for people, json for --json.
+type Said = { text: string, json: Json };
 
 // Reads grove's command line: a command first (help for -h, --help or
 // none), then its arguments and flags, as `--flag value` or `--flag=value`;
-// err says what's wrong, for an unknown command or flag or the wrong number
-// of arguments.
+// a bare #<number> names the node (as --idea does) for commands but view
+// and unview, whose argument is the number. err says what's wrong, for an
+// unknown command or flag or the wrong number of arguments.
 func ParseCli(argv: []string): CliArgs = "grove_leaf.rs:parse_cli";
+// A flag's value (--method, --title, --body, --body-file, --branch,
+// --author, --status, --updated), or "".
+func Opt(a: CliArgs, key: string): string = "grove_leaf.rs:opt";
+// Whether a flag with a value was given.
+func HasOpt(a: CliArgs, key: string): bool = "grove_leaf.rs:has_opt";
+// The first positional argument as a pull request's number (#42 or 42), or
+// 0.
+func ArgNumber(a: CliArgs): int = "grove_leaf.rs:arg_number";
+// Why an agent ($GROVE_TOKEN set) can't run this command, or "": merging,
+// discarding and confirming unview are left to people.
+func PeopleOnly(a: CliArgs): string = "grove_leaf.rs:people_only";
+// What a command did, said: text for people, and as JSON {"ok": true,
+// "message": text} with key set to value if key isn't "". An error stays
+// one.
+func Says(r: Res<string>, key: string, value: string): Res<Said> = "grove_leaf.rs:says";
+// Data said: text for people and j, as it is, for --json. An error stays
+// one.
+func SaysJson(r: Res<Json>, text: string): Res<Said> = "grove_leaf.rs:says_json";
+// An error as --json prints it: {"error": msg, "ok": false}.
+func ErrJson(msg: string): Json = "grove_leaf.rs:err_json";
+// A node of the tree (TreeJson), its JSON object; an error if the tree
+// hasn't it.
+func NodeJson(tree: Json, id: string): Res<Json> = "grove_leaf.rs:node_json";
+// The picker's rows (PrRows), only the viewed ones.
+func OnlyViewed(rows: Json): Json = "grove_leaf.rs:only_viewed";
+// The picker's rows (PrRows) as text, a pull request a line, indented under
+// the one it's stacked on, * on the viewed ones.
+func RowsText(rows: Json): string = "prs_leaf.rs:rows_text";
 // grove's usage, for `grove help`.
 func CliUsage(n: int): string = "grove_leaf.rs:cli_usage";
 // Prints nothing: what a command that succeeds quietly gives.
@@ -233,36 +267,84 @@ proc RunIn(s: { repo: Repo, id: string, cmd: string, fresh: bool }): Res<bool> {
 proc GroveCli(argv: []string): void {
 	GroveCli -> id(ParseCli(argv = this.argv)) as A;
 	A switch {
-		(this.err != "") -> CliFail(msg = this.err + " (see grove help)"),
+		(this.err != "") -> CliErrorJson(s = { a = this, msg = this.err + " (see grove help)" }) as Bad,
 		(this.cmd == "help") -> Console.Out(text = CliUsage(n = 0)) as Help,
-		(this.cmd == "discard") -> CliFail(msg = "discarding is left to people: discard an idea in grove's tree (right-click its node)") as NoDiscard,
-		(this.cmd == "merge") -> CliFail(msg = "merging is left to people: merge an idea in grove's tree (right-click its node); grove rebase gets it ready") as NoMerge,
+		else -> Grove.Agent(n = 0)
+	};
+	Bad -> CliFail(msg = A.err + " (see grove help)") as BadFail;
+	Grove.Agent switch {
+		(this && PeopleOnly(a = A) != "") -> CliErrorJson(s = { a = A, msg = PeopleOnly(a = A) }) as NotAgents,
 		else -> Grove.Repo(n = 0)
 	};
+	NotAgents -> CliFail(msg = PeopleOnly(a = A)) as NotAgentsFail;
 	Grove.Repo switch {
 		Ok(r) -> CliRun(s = { repo = r, a = A }),
-		Err(e) -> CliFail(msg = e.msg) as NoRepo
+		Err(e) -> CliErrorJson(s = { a = A, msg = e.msg }) as NoRepo
 	};
+	NoRepo -> CliFail(msg = UnwrapErrRepo(r = Grove.Repo)) as NoRepoFail;
 	CliRun switch {
-		Ok(text) -> switch {
-			(text == "") -> Silent(n = 0),
-			else -> Console.Out(text = text)
+		Ok(said) -> switch {
+			(A.json) -> Console.Out(text = Compact(j = said.json)) as Json,
+			(said.text == "") -> Silent(n = 0),
+			else -> Console.Out(text = said.text)
 		},
-		Err(e) -> CliFail(msg = e.msg) as Failed
+		Err(e) -> CliErrorJson(s = { a = A, msg = e.msg }) as Failed
+	};
+	Failed -> CliFail(msg = UnwrapErrSaid(r = CliRun)) as FailedFail;
+}
+
+// With --json, prints an error as JSON (ErrJson) on stdout, before grove
+// fails with it; else nothing.
+proc CliErrorJson(s: { a: CliArgs, msg: string }): void {
+	CliErrorJson switch {
+		(this.s.a.json) -> Console.Out(text = Compact(j = ErrJson(msg = this.s.msg))),
+		else -> Silent(n = 0)
 	};
 }
 
-// Runs one of grove's commands, giving what it prints.
-proc CliRun(s: { repo: Repo, a: CliArgs }): Res<string> {
+// The error of r, which must be one.
+func UnwrapErrRepo(r: Res<Repo>): string = "grove_leaf.rs:unwrap_err_repo";
+// The error of r, which must be one.
+func UnwrapErrSaid(r: Res<Said>): string = "grove_leaf.rs:unwrap_err_said";
+
+// Runs one of grove's commands, giving what it says (as text, and as JSON
+// for --json).
+proc CliRun(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliRun switch {
 		(this.s.a.cmd == "list") -> CliList(repo = this.s.repo),
-		(this.s.a.cmd == "current") -> CliCurrent(repo = this.s.repo),
+		(this.s.a.cmd == "current") -> CliCurrent(s = this.s),
 		(this.s.a.cmd == "branch") -> CliBranch(s = this.s),
-		(this.s.a.cmd == "rename") -> CliRename(s = this.s),
-		(this.s.a.cmd == "run") -> CliRunIn(s = this.s),
-		(this.s.a.cmd == "status") -> CliStatus(s = this.s),
-		(this.s.a.cmd == "rebase") -> CliRebase(s = this.s),
-		else -> CliRestore(s = this.s)
+		(this.s.a.cmd == "prs") -> CliPrs(s = this.s),
+		(this.s.a.cmd == "view") -> CliView(s = this.s),
+		(this.s.a.cmd == "unview") -> CliUnview(s = this.s),
+		(this.s.a.cmd == "open-pr") -> CliOpenPr(s = this.s),
+		(this.s.a.cmd == "push" || this.s.a.cmd == "pull") -> CliPushPull(s = this.s),
+		(this.s.a.cmd == "merge") -> CliMerge(s = this.s),
+		(this.s.a.cmd == "discard") -> CliDiscard(s = this.s),
+		(this.s.a.cmd == "rename") -> CliRename(s = this.s) as Rename,
+		(this.s.a.cmd == "run") -> CliRunIn(s = this.s) as Run,
+		(this.s.a.cmd == "status") -> CliStatus(s = this.s) as Status,
+		(this.s.a.cmd == "rebase") -> CliRebase(s = this.s) as Rebase,
+		else -> CliRestore(s = this.s) as Restore
+	};
+	Rename -> id(Says(r = this, key = "", value = ""));
+	Run -> id(Says(r = this, key = "", value = ""));
+	Status -> id(Says(r = this, key = "", value = ""));
+	Rebase -> id(Says(r = this, key = "", value = ""));
+	Restore -> id(Says(r = this, key = "id", value = Arg0(a = CliRun.s.a)));
+}
+
+// The node a command acts on: --idea's (or #<number>'s), else the one here
+// (Here).
+proc Target(s: { repo: Repo, a: CliArgs }): Res<string> {
+	Target switch {
+		(this.s.a.has_idea) -> Named(s = { repo = this.s.repo, name = this.s.a.idea }),
+		else -> Here(repo = this.s.repo)
+	};
+	Named -> id(Ok(this));
+	Here switch {
+		Ok(i) -> id(Ok(i)),
+		Err(e) -> id(Err(GroveErr(msg = e.msg + "; name one with --idea <node> or #<number>")))
 	};
 }
 
@@ -302,24 +384,27 @@ proc Here(repo: Repo): Res<string> {
 }
 
 // `grove list`: the ideas, as a tree, with * on the one here.
-proc CliList(repo: Repo): Res<string> {
+proc CliList(repo: Repo): Res<Said> {
 	CliList -> Here(repo = this.repo);
 	Here -> LoadTree(repo = CliList.repo);
 	LoadTree switch {
-		Ok(j) -> id(Ok(TreeText(tree = j, here = OkOr(r = Here, d = "-")))),
+		Ok(j) -> id(SaysJson(r = Ok(j), text = TreeText(tree = j, here = OkOr(r = Here, d = "-")))),
 		Err(e) -> id(Err(e))
 	};
 }
 
 // `grove current`: the idea here.
-proc CliCurrent(repo: Repo): Res<string> {
-	CliCurrent -> Here(repo = this.repo);
-	Here switch {
-		Ok(_) -> LoadTree(repo = CliCurrent.repo),
+proc CliCurrent(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliCurrent -> Target(s = this.s);
+	Target switch {
+		Ok(_) -> LoadTree(repo = CliCurrent.s.repo),
 		Err(e) -> id(Err(e))
 	};
 	LoadTree switch {
-		Ok(j) -> id(IdeaText(tree = j, id = UnwrapR2(r = Here))),
+		Ok(j) -> switch {
+			(IsOk(r = IdeaText(tree = j, id = UnwrapR2(r = Target)))) -> id(SaysJson(r = NodeJson(tree = j, id = UnwrapR2(r = Target)), text = UnwrapR2(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))),
+			else -> id(Err(GroveErr(msg = UnwrapErr(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))))
+		},
 		Err(e) -> id(Err(e))
 	};
 }
@@ -341,7 +426,7 @@ proc Named(s: { repo: Repo, name: string }): string {
 // `grove branch [name] [--from <node>] [--run <cmd>] [--no-terminal]`: a
 // new idea branched from the node here (or --from), then grove told,
 // opening a terminal in it unless --no-terminal, with --run typed there.
-proc CliBranch(s: { repo: Repo, a: CliArgs }): Res<string> {
+proc CliBranch(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliBranch switch {
 		(this.s.a.has_from) -> Named(s = { repo = this.s.repo, name = this.s.a.from }),
 		else -> Here(repo = this.s.repo)
@@ -356,7 +441,7 @@ proc CliBranch(s: { repo: Repo, a: CliArgs }): Res<string> {
 		Ok(nid) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = nid, open = CliBranch.s.a.terminal, run = CliBranch.s.a.run)),
 		Err(e) -> id(Err(e))
 	};
-	Grove.Notify -> id(Ok(BranchedText(id = UnwrapR2(r = BranchIdea), name = Arg0(a = CliBranch.s.a), from = UnwrapR2(r = From), worktree = WorktreePath(common = CliBranch.s.repo.common, id = UnwrapR2(r = BranchIdea)), open = CliBranch.s.a.terminal, run = CliBranch.s.a.run, notified = this)));
+	Grove.Notify -> id(Says(r = Ok(BranchedText(id = UnwrapR2(r = BranchIdea), name = Arg0(a = CliBranch.s.a), from = UnwrapR2(r = From), worktree = WorktreePath(common = CliBranch.s.repo.common, id = UnwrapR2(r = BranchIdea)), open = CliBranch.s.a.terminal, run = CliBranch.s.a.run, notified = this)), key = "id", value = UnwrapR2(r = BranchIdea)));
 }
 
 // `grove rename <name> [--idea <node>]`: renames the node here (or --idea),
@@ -456,4 +541,120 @@ proc CliRebase(s: { repo: Repo, a: CliArgs }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	Grove.Notify -> id(Ok(ToldText(done = UnwrapR2(r = Done) + ": " + OrStr(a = UnwrapR2(r = Which), d = "HEAD"), notified = this)));
+}
+
+// `grove prs`: the open pull requests (ListPrs) as text, or the picker's
+// rows for --json; --viewed only the viewed ones, whoever's and whenever
+// they were updated unless the filters say.
+proc CliPrs(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliPrs -> ListPrs(s = { repo = this.s.repo, want = { author = OrStr(a = Opt(a = this.s.a, key = "author"), d = Pick(yes = this.s.a.viewed, a = "any", b = "")), status = Opt(a = this.s.a, key = "status"), updated = OrStr(a = Opt(a = this.s.a, key = "updated"), d = Pick(yes = this.s.a.viewed, a = "any", b = "")) }, save = false });
+	ListPrs switch {
+		Ok(j) -> switch {
+			(CliPrs.s.a.viewed) -> id(OnlyViewed(rows = j)) as Rows,
+			else -> id(j) as Rows
+		},
+		Err(e) -> id(Err(e))
+	};
+	Rows -> id(SaysJson(r = Ok(this), text = RowsText(rows = this)));
+}
+
+// `grove view <number>`: views the pull request (ViewPr), then tells
+// grove.
+proc CliView(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliView -> ViewPr(s = { repo = this.s.repo, number = ArgNumber(a = this.s.a) });
+	ViewPr switch {
+		Ok(i) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = i, open = false, run = "")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Notify -> IdeaWorktree(s = { repo = CliView.s.repo, id = UnwrapR2(r = ViewPr) });
+	IdeaWorktree -> id(Says(r = Ok(ToldText(done = "viewing #" + Itoa(i = ArgNumber(a = CliView.s.a)) + " in " + OkOr(r = this, d = "?"), notified = Grove.Notify)), key = "id", value = UnwrapR2(r = ViewPr)));
+}
+
+// `grove unview <number> [--yes]`: stops viewing the pull request
+// (UnviewPr), then tells grove.
+proc CliUnview(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliUnview -> UnviewPr(s = { repo = this.s.repo, id = PrId(number = ArgNumber(a = this.s.a)), yes = this.s.a.yes });
+	UnviewPr switch {
+		Ok(i) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = "", open = false, run = "")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Notify -> id(Says(r = Ok(ToldText(done = "stopped viewing #" + Itoa(i = ArgNumber(a = CliUnview.s.a)), notified = this)), key = "id", value = UnwrapR2(r = UnviewPr)));
+}
+
+// `grove open-pr`: opens a pull request from the idea here (OpenPr), its
+// body from --body or --body-file, then tells grove.
+proc CliOpenPr(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliOpenPr switch {
+		(HasOpt(a = this.s.a, key = "body-file")) -> Files.Read(path = Opt(a = this.s.a, key = "body-file")),
+		else -> id(Opt(a = this.s.a, key = "body")) as Body
+	};
+	Files.Read switch {
+		Ok(text) -> id(text) as Body,
+		Err(e) -> id(Err(GroveErr(msg = "cannot read --body-file: " + e.msg)))
+	};
+	Body -> Target(s = CliOpenPr.s);
+	Target switch {
+		Ok(i) -> OpenPr(s = { repo = CliOpenPr.s.repo, id = i, branch = Opt(a = CliOpenPr.s.a, key = "branch"), title = Opt(a = CliOpenPr.s.a, key = "title"), body = Body, draft = CliOpenPr.s.a.draft }),
+		Err(e) -> id(Err(e))
+	};
+	OpenPr switch {
+		Ok(p) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = p, open = false, run = "")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Notify -> id(Says(r = Ok(ToldText(done = "opened #" + Itoa(i = PrNumber(id = UnwrapR2(r = OpenPr))) + " from " + UnwrapR2(r = Target), notified = this)), key = "id", value = UnwrapR2(r = OpenPr)));
+}
+
+// `grove push` and `grove pull`: the pull request here's branch (PushPr,
+// PullPr), then tells grove.
+proc CliPushPull(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliPushPull -> Target(s = this.s);
+	Target switch {
+		Ok(i) -> switch {
+			(!IsPrId(id = i)) -> id(Err(GroveErr(msg = "grove " + CliPushPull.s.a.cmd + " is for a viewed pull request's branch: use git for others"))),
+			(CliPushPull.s.a.cmd == "push") -> PushPr(s = { repo = CliPushPull.s.repo, id = i }),
+			else -> PullPr(s = { repo = CliPushPull.s.repo, id = i })
+		},
+		Err(e) -> id(Err(e))
+	};
+	PushPr -> id(this) as Done;
+	PullPr -> id(this) as Done;
+	Done switch {
+		Ok(_) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = UnwrapR2(r = Target), open = false, run = "")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Notify -> id(Says(r = Ok(ToldText(done = UnwrapR2(r = Done), notified = this)), key = "id", value = UnwrapR2(r = Target)));
+}
+
+// `grove merge [#<number>|<idea>]`: a viewed pull request merged on GitHub
+// (MergePr), or an idea into its top (MergeIdea), then tells grove. People
+// only.
+proc CliMerge(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliMerge -> Target(s = this.s);
+	Target switch {
+		Ok(i) -> switch {
+			(IsPrId(id = i)) -> MergePr(s = { repo = CliMerge.s.repo, id = i, method = Opt(a = CliMerge.s.a, key = "method"), keep = CliMerge.s.a.keep, ignore = CliMerge.s.a.ignore }),
+			(HasOpt(a = CliMerge.s.a, key = "method") || CliMerge.s.a.keep || CliMerge.s.a.ignore) -> id(Err(GroveErr(msg = "--method, --keep-branch and --ignore-checks are for merging a pull request"))),
+			else -> MergeIdea(s = { repo = CliMerge.s.repo, id = i })
+		},
+		Err(e) -> id(Err(e))
+	};
+	MergePr -> id(this) as Done;
+	MergeIdea -> id(this) as Done;
+	Done switch {
+		Ok(_) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = "", open = false, run = "")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Notify -> id(Says(r = Ok(ToldText(done = UnwrapR2(r = Done), notified = this)), key = "id", value = UnwrapR2(r = Target)));
+}
+
+// `grove discard <idea>`: discards the idea and the ideas on it
+// (DiscardTree), then tells grove. People only.
+proc CliDiscard(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliDiscard -> Named(s = { repo = this.s.repo, name = Arg0(a = this.s.a) });
+	Named -> DiscardTree(s = { repo = CliDiscard.s.repo, id = this });
+	DiscardTree switch {
+		Ok(_) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = "", open = false, run = "")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Notify -> id(Says(r = Ok(ToldText(done = "discarded " + Named, notified = this)), key = "id", value = Named));
 }

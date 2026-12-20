@@ -326,7 +326,8 @@ fn agents_branch_from_the_command_line() {
     let common = dir.join(".git");
 
     // Without a grove running: the commands work on the repository, and say
-    // grove wasn't told. Discarding is left to people.
+    // grove wasn't told. Merging and discarding are left to people: not for
+    // agents, which have $GROVE_TOKEN.
     let (ok, out) = grove(&dir, &[], &["branch", "first", "--no-terminal"]);
     assert!(ok && out.starts_with("branched idea ") && out.contains(" (first) from HEAD\n") && out.contains("grove wasn't told (no $GROVE_URL"), "{out}");
     let a = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
@@ -337,8 +338,14 @@ fn agents_branch_from_the_command_line() {
     assert!(ok && out.starts_with("  HEAD        main  (main)\n") && out.contains(&format!("\n*   {a}")), "{out}");
     let (ok, out) = grove(&dir, &[], &["current"]);
     assert!(ok && out.starts_with("id:        HEAD\nname:      main\nbranch:    main\n"), "{out}");
-    let (ok, out) = grove(&wt, &[], &["discard"]);
+    let (ok, out) = grove(&wt, &[("GROVE_TOKEN", "t")], &["discard", &a]);
     assert!(!ok && out.contains("discarding is left to people"), "{out}");
+    let (ok, out) = grove(&wt, &[("GROVE_TOKEN", "t")], &["merge", "--json"]);
+    assert_eq!((ok, out.split('\n').next().unwrap()), (false, r#"{"error":"merging is left to people: merge in grove's tree (right-click the node), or run grove merge outside grove's terminals; grove rebase gets an idea ready","ok":false}"#));
+    let (ok, out) = grove(&wt, &[], &["current", "--json"]);
+    assert!(ok && out.starts_with(&format!(r#"{{"agent":null,"behind":false,"branch":"idea/{a}","#)), "{out}");
+    let (ok, out) = grove(&wt, &[], &["prs"]);
+    assert!(!ok && out.contains("no GitHub remote"), "{out}");
     let (ok, out) = grove(&wt, &[], &["bogus"]);
     assert_eq!((ok, out.as_str()), (false, "error: unknown command bogus (see grove help)\n"));
     let (ok, out) = grove(&wt, &[], &["branch", "--run", "x", "--no-terminal"]);
@@ -973,6 +980,91 @@ fn opening_and_merging_pull_requests() {
     assert_eq!(idea_in(port, "kid").4, "");
     assert!(std::fs::read_to_string(common.join("grove/prefs.toml")).unwrap().contains("merge_method = \"rebase\""));
     drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
+#[test]
+fn pull_requests_from_the_command_line() {
+    let dir = repo_named("grove-prcli-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-prcli-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    git(&dir, &["checkout", "-qb", "feat"]);
+    std::fs::write(dir.join("feat.txt"), "feat\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "feat"]);
+    git(&dir, &["push", "-q", "origin", "feat"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "feat"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    w("api-user", "me\n");
+    w("pr-list", &format!("[{}]", gh_pr(7, "feat", "main", "alice", "OPEN")));
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
+    w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q -b feat --track origin/feat\n");
+    w("pr-merge-7.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/feat\n", origin.display()));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let env = [("PATH", path.as_str()), ("FAKE_GH", gh.to_str().unwrap())];
+
+    // The open pull requests, anyone's.
+    let (ok, out) = grove(&dir, &env, &["prs", "--author", "any", "--updated", "any"]);
+    assert_eq!((ok, out.as_str()), (true, "  #7     PR 7  (alice, feat → main; passing, approved)\n"));
+    let (ok, out) = grove(&dir, &env, &["prs", "--status", "sideways"]);
+    assert!(!ok && out.contains("sideways"), "{out}");
+
+    // An agent views it, and works in its worktree: current, branch from
+    // it, and push what it commits.
+    let agent = [env[0], env[1], ("GROVE_TOKEN", "t")];
+    let (ok, out) = grove(&dir, &agent, &["view", "7", "--json"]);
+    assert!(ok && out.starts_with(r#"{"id":"pr@7","message":"viewing #7 in "#), "{out}");
+    let wt7 = common.join("grove/worktrees/pr@7");
+    let (ok, out) = grove(&wt7, &env, &["current"]);
+    assert!(ok && out.starts_with("id:        #7\nname:      PR 7\nbranch:    feat\n") && out.contains("\nbase:      main\n") && out.contains("\nchecks:    passing\nreview:    approved\nmergeable: mergeable\nahead:     0\nbehind:    0\n"), "{out}");
+    let (ok, out) = grove(&dir, &env, &["current", "#7", "--json"]);
+    assert!(ok && out.contains(r#""id":"pr@7","kind":"pr""#), "{out}");
+    let (ok, out) = grove(&dir, &env, &["prs", "--viewed"]);
+    assert!(ok && out.starts_with("* #7 "), "{out}");
+    let (ok, out) = grove(&wt7, &agent, &["branch", "--no-terminal", "kid"]);
+    assert!(ok && out.contains("(kid) from #7"), "{out}");
+    std::fs::write(wt7.join("more.txt"), "more\n").unwrap();
+    git(&wt7, &["add", "."]);
+    git(&wt7, &["commit", "-qm", "more"]);
+    let (ok, out) = grove(&wt7, &agent, &["push"]);
+    assert!(ok && out.starts_with("pushed 1 commits"), "{out}");
+    let (ok, out) = grove(&dir, &agent, &["push"]);
+    assert!(!ok && out.contains("is for a viewed pull request's branch"), "{out}");
+
+    // main moves on: #7 rebases onto it, and has commits to push again.
+    std::fs::write(dir.join("main.txt"), "main\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "main"]);
+    git(&dir, &["push", "-q", "origin", "main"]);
+    let (ok, out) = grove(&dir, &agent, &["rebase", "#7"]);
+    assert!(ok && out.starts_with("rebased (push it to update the pull request)"), "{out}");
+    assert!(git(&dir, &["merge-base", "--is-ancestor", "main", "feat"]).is_empty());
+    let (ok, out) = grove(&wt7, &agent, &["push", "--json"]);
+    assert!(ok && out.starts_with(r#"{"id":"pr@7","message":"pushed 3 commits, replacing 2 (it was rebased)"#), "{out}");
+
+    // Agents can't merge it, or stop viewing it with its idea on it; people
+    // can.
+    let (ok, out) = grove(&dir, &agent, &["unview", "7", "--yes"]);
+    assert!(!ok && out.contains("left to people"), "{out}");
+    let (ok, out) = grove(&dir, &agent, &["merge", "#7"]);
+    assert!(!ok && out.contains("merging is left to people"), "{out}");
+    let (ok, out) = grove(&dir, &env, &["merge", "#7", "--method", "squash"]);
+    assert!(ok && out.starts_with("merged #7 (squash) on GitHub: #7 (PR 7) was merged into main; its idea moved to main"), "{out}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    let (ok, out) = grove(&dir, &env, &["list"]);
+    assert!(ok && out.starts_with("* HEAD        main  (main)\n    ") && out.contains(" kid") && !out.contains("#7"), "{out}");
+
+    // Without gh, pull request commands say so.
+    let (ok, out) = grove(&dir, &[("PATH", "/usr/bin:/bin")], &["view", "7", "--json"]);
+    assert!(!ok && out.starts_with(r#"{"error":"gh not found"#), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&gh);
 }

@@ -757,16 +757,20 @@ pub fn vars(worktree: Str, idea: Str, base: Str, repo: Str) -> Result<Map<Str, S
 
 const USAGE: &str =
     "usage: grove [--addr host:port]     serve the idea tree (default 127.0.0.1:8090)
-       grove <command> [args]
+       grove <command> [args] [--json]
 
 Commands work in the node whose worktree they're run in (\"this one\"): HEAD
 in the repository's own worktree, a viewed pull request in its branch's,
 an idea in its own. --idea and --from name another: HEAD, #<number> for a
-pull request, or an idea's id.
+pull request, or an idea's id; a bare #<number> does too. --json prints
+what a command did, or its error, as JSON on stdout.
 
   list                       HEAD, the viewed pull requests and the ideas as
                              a tree; * marks this one
-  current                    this node: its id, name, branch and worktree
+  current                    this node: its id, name, branch and worktree;
+                             for a pull request its number, base, checks,
+                             review, mergeability, and how far it's ahead
+                             of and behind its remote branch
   branch [name] [--from <node>] [--run <cmd>] [--no-terminal]
                              a new idea branched from this one (or --from's),
                              at its head, with a worktree of its own. grove
@@ -793,15 +797,45 @@ pull request, or an idea's id.
                              when grove hears it, for agents' hooks, e.g.
                              [ -n \"$GROVE_URL\" ] && \"$GROVE_BIN\" status done
   rebase [--idea <node>] [--continue]
-                             rebases this idea onto its parent's head. On a
-                             conflict it stops for you to resolve it; then
-                             git add the files and grove rebase --continue.
-                             An idea must be on its top's head to be merged.
+                             rebases this idea (or pull request) onto its
+                             parent's head. On a conflict it stops for you
+                             to resolve it; then git add the files and grove
+                             rebase --continue. An idea must be on its top's
+                             head to be merged.
+  discard <idea>             discards an idea and the ideas on it
+  merge [#<number>|<idea>] [--method squash|merge|rebase] [--keep-branch]
+        [--ignore-checks]    merges an idea into its top (HEAD or a pull
+                             request), or a viewed pull request on GitHub:
+                             by --method (the one last used by default),
+                             deleting its branch unless --keep-branch; one
+                             with failing checks needs --ignore-checks
+
+Pull requests (with gh, https://cli.github.com, logged in):
+
+  prs [--author me|<login>|any] [--status <s>] [--updated 30d|any] [--viewed]
+                             the open pull requests, stacked by base; *
+                             marks the viewed ones. --status is any, draft,
+                             review, approved, changes or failing. Without
+                             filters, the picker's last ones.
+  view <number>              views a pull request: a node, and a worktree
+                             with its branch checked out
+  unview <number> [--yes]    stops viewing one; with ideas on it, which it
+                             discards, it needs --yes
+  open-pr [--branch <b>] [--title <t>] [--body <text>|--body-file <f>]
+          [--draft]          opens a pull request from this idea (on HEAD
+                             or on a pull request) into its parent's
+                             branch: its branch is renamed to --branch (a
+                             slug of its name by default) and pushed, and
+                             its node becomes the pull request's
+  push, pull                 pushes this pull request's branch (forcing,
+                             with a lease, after a rebase), or pulls it,
+                             fast-forward only
   help                       this
 
-Discarding and merging are left to people, in grove's tree. Each command works
-on the repository itself, then tells grove ($GROVE_URL, with $GROVE_TOKEN,
-both set in grove's terminals) so its tree catches up at once.
+Agents (anything run with $GROVE_TOKEN set, as in grove's terminals) can't
+merge, discard, or unview --yes: those are left to people. Each command
+works on the repository itself, then tells grove ($GROVE_URL, with
+$GROVE_TOKEN) so its tree catches up at once.
 
 grove's terminals have grove's directory first on PATH (put back after zsh's
 and bash's startup files), and $GROVE_BIN, grove's own executable: scripts
@@ -809,8 +843,9 @@ and agents can run \"$GROVE_BIN\" branch ... wherever PATH has been reset.";
 
 /// Reads grove's command line: a command first (help for -h, --help or
 /// none), then its arguments and flags, as `--flag value` or `--flag=value`;
-/// err says what's wrong, for an unknown command or flag or the wrong number
-/// of arguments.
+/// a bare #<number> names the node (as --idea does) for commands but view
+/// and unview, whose argument is the number. err says what's wrong, for an
+/// unknown command or flag or the wrong number of arguments.
 pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     let mut a = CliArgs {
         cmd: s("help"),
@@ -823,6 +858,13 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         terminal: true,
         fresh: false,
         cont: false,
+        json: false,
+        yes: false,
+        keep: false,
+        ignore: false,
+        draft: false,
+        viewed: false,
+        opts: Map::default(),
         err: s(""),
     };
     let mut it = argv.iter().map(|x| x.to_string());
@@ -831,10 +873,37 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         Some(c) => a.cmd = s(c),
     }
     let mut args = vec![];
+    let mut opts: BTreeMap<String, String> = BTreeMap::new();
+    let mut used: Vec<String> = vec![];
     let fail = |mut a: CliArgs, msg: String| {
         a.err = msg.into();
         Ok(a)
     };
+    const BOOLS: [&str; 10] = [
+        "no-terminal",
+        "new",
+        "continue",
+        "json",
+        "yes",
+        "keep-branch",
+        "ignore-checks",
+        "draft",
+        "viewed",
+        "help",
+    ];
+    const VALUED: [&str; 11] = [
+        "from",
+        "idea",
+        "run",
+        "method",
+        "title",
+        "body",
+        "body-file",
+        "branch",
+        "author",
+        "status",
+        "updated",
+    ];
     while let Some(x) = it.next() {
         if x == "-h" || x == "--help" {
             a.cmd = s("help");
@@ -856,18 +925,25 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
             Some((n, v)) => (n.to_string(), Some(v.to_string())),
             None => (flag.to_string(), None),
         };
-        if matches!(name.as_str(), "no-terminal" | "new" | "continue") {
+        if BOOLS.contains(&name.as_str()) {
             if inline.is_some() {
                 return fail(a, format!("--{name} takes no value"));
             }
             match name.as_str() {
                 "new" => a.fresh = true,
                 "continue" => a.cont = true,
+                "json" => a.json = true,
+                "yes" => a.yes = true,
+                "keep-branch" => a.keep = true,
+                "ignore-checks" => a.ignore = true,
+                "draft" => a.draft = true,
+                "viewed" => a.viewed = true,
                 _ => a.terminal = false,
             }
+            used.push(name);
             continue;
         }
-        if !matches!(name.as_str(), "from" | "idea" | "run") {
+        if !VALUED.contains(&name.as_str()) {
             return fail(a, format!("unknown flag --{name}"));
         }
         let Some(v) = inline.or_else(|| it.next()) else {
@@ -876,33 +952,68 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         match name.as_str() {
             "from" => (a.from, a.has_from) = (v.into(), true),
             "idea" => (a.idea, a.has_idea) = (v.into(), true),
-            _ => a.run = v.into(),
+            "run" => a.run = v.into(),
+            _ => {
+                opts.insert(name.clone(), v);
+            }
+        }
+        used.push(name);
+    }
+    // A bare #<number> names the node, as --idea does.
+    let numbered = |x: &str| {
+        x.strip_prefix('#')
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    if !matches!(&*a.cmd, "view" | "unview" | "run") {
+        if let Some(i) = args.iter().position(|x| numbered(x)) {
+            if a.has_idea {
+                return fail(a, "name the node once: with --idea or #<number>".into());
+            }
+            (a.idea, a.has_idea) = (args.remove(i).into(), true);
+            used.push("idea".into());
         }
     }
+    // merge's one argument is the node, as --idea is.
+    if &*a.cmd == "merge" && !args.is_empty() && !a.has_idea {
+        (a.idea, a.has_idea) = (args.remove(0).into(), true);
+        used.push("idea".into());
+    }
     let (n, min, max, flags): (usize, usize, usize, &[&str]) = match &*a.cmd {
-        "list" | "current" => (args.len(), 0, 0, &[]),
+        "list" => (args.len(), 0, 0, &[]),
+        "current" | "push" | "pull" => (args.len(), 0, 0, &["idea"]),
         "branch" => (args.len(), 0, 1, &["from", "run", "no-terminal"]),
         "rename" => (args.len(), 1, 1, &["idea"]),
-        "restore" => (args.len(), 1, 1, &[]),
+        "restore" | "discard" | "view" => (args.len(), 1, 1, &[]),
+        "unview" => (args.len(), 1, 1, &["yes"]),
         "run" => (args.len(), 1, usize::MAX, &["idea", "new"]),
         "status" => (args.len(), 1, usize::MAX, &["idea"]),
         "rebase" => (args.len(), 0, 0, &["idea", "continue"]),
-        "discard" | "merge" => return Ok(a),
+        "prs" => (args.len(), 0, 0, &["author", "status", "updated", "viewed"]),
+        "open-pr" => (
+            args.len(),
+            0,
+            0,
+            &["idea", "branch", "title", "body", "body-file", "draft"],
+        ),
+        "merge" => (
+            args.len(),
+            0,
+            0,
+            &["idea", "method", "keep-branch", "ignore-checks"],
+        ),
         c => return fail(a.clone(), format!("unknown command {c}")),
     };
-    let used = [
-        ("from", a.has_from),
-        ("idea", a.has_idea),
-        ("run", !a.run.is_empty()),
-        ("no-terminal", !a.terminal),
-        ("new", a.fresh),
-        ("continue", a.cont),
-    ];
-    if let Some((f, _)) = used.iter().find(|(f, on)| *on && !flags.contains(f)) {
+    if let Some(f) = used
+        .iter()
+        .find(|f| *f != "json" && !flags.contains(&f.as_str()))
+    {
         return fail(a.clone(), format!("grove {} takes no --{f}", a.cmd));
     }
     if !a.terminal && !a.run.is_empty() {
         return fail(a, "--run types its command into the new idea's terminal, so it can't go with --no-terminal".into());
+    }
+    if opts.contains_key("body") && opts.contains_key("body-file") {
+        return fail(a, "give --body or --body-file, not both".into());
     }
     if n < min || n > max {
         let want = match (min, max) {
@@ -912,9 +1023,25 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
                 "a state: working, attention, done or clear".to_string()
             }
             (1, usize::MAX) => "a command, such as grove run -- make test".to_string(),
+            _ if matches!(&*a.cmd, "view" | "unview") => "a pull request's number".to_string(),
+            _ if &*a.cmd == "discard" => "an idea".to_string(),
             _ => "one argument".to_string(),
         };
         return fail(a.clone(), format!("grove {} takes {want}, not {n}", a.cmd));
+    }
+    if matches!(&*a.cmd, "view" | "unview")
+        && args[0]
+            .trim_start_matches('#')
+            .parse::<i64>()
+            .map_or(true, |n| n <= 0)
+    {
+        return fail(
+            a.clone(),
+            format!(
+                "grove {} takes a pull request's number, not {}",
+                a.cmd, args[0]
+            ),
+        );
     }
     if &*a.cmd == "rename" && args[0].is_empty() {
         return fail(a, "a name can't be empty".into());
@@ -934,7 +1061,116 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         return fail(a, "grove run takes a command, not an empty one".into());
     }
     a.args = args.into_iter().map(Str::from).collect();
+    a.opts = opts
+        .into_iter()
+        .map(|(k, v)| (Str::from(k), Str::from(v)))
+        .collect();
     Ok(a)
+}
+
+/// A flag's value (--method, --title, --body, --body-file, --branch,
+/// --author, --status, --updated), or "".
+pub fn opt(a: CliArgs, key: Str) -> Result<Str, String> {
+    Ok(a.opts.get(&key).cloned().unwrap_or_default())
+}
+
+/// Whether a flag with a value was given.
+pub fn has_opt(a: CliArgs, key: Str) -> Result<bool, String> {
+    Ok(a.opts.contains_key(&key))
+}
+
+/// The first positional argument as a pull request's number (#42 or 42), or
+/// 0.
+pub fn arg_number(a: CliArgs) -> Result<i64, String> {
+    Ok(a.args
+        .first()
+        .and_then(|x| x.trim_start_matches('#').parse().ok())
+        .unwrap_or(0))
+}
+
+/// Why an agent ($GROVE_TOKEN set) can't run this command, or "": merging,
+/// discarding and confirming unview are left to people.
+pub fn people_only(a: CliArgs) -> Result<Str, String> {
+    Ok(s(match &*a.cmd {
+        "merge" => {
+            "merging is left to people: merge in grove's tree (right-click the node), or run grove merge outside grove's terminals; grove rebase gets an idea ready"
+        }
+        "discard" => {
+            "discarding is left to people: discard an idea in grove's tree (right-click its node)"
+        }
+        "unview" if a.yes => {
+            "stopping viewing a pull request with ideas on it discards them, which is left to people: do it in grove's tree"
+        }
+        _ => "",
+    }))
+}
+
+/// What a command did, said: text for people, and as JSON {"ok": true,
+/// "message": text} with key set to value if key isn't "". An error stays
+/// one.
+pub fn says(r: ResString, key: Str, value: Str) -> Result<ResSaid, String> {
+    Ok(match r {
+        ResString::Ok(text) => {
+            let mut f = vec![("message", jstr(&text)), ("ok", Json::Bool(true))];
+            if !key.is_empty() {
+                f.push((&key, jstr(&value)));
+            }
+            f.sort_by(|a, b| a.0.cmp(b.0));
+            ResSaid::Ok(Said { json: obj(f), text })
+        }
+        ResString::Err(e) => ResSaid::Err(e),
+    })
+}
+
+/// Data said: text for people and j, as it is, for --json. An error stays
+/// one.
+pub fn says_json(r: ResJson, text: Str) -> Result<ResSaid, String> {
+    Ok(match r {
+        ResJson::Ok(json) => ResSaid::Ok(Said { json, text }),
+        ResJson::Err(e) => ResSaid::Err(e),
+    })
+}
+
+/// An error as --json prints it: {"error": msg, "ok": false}.
+pub fn err_json(msg: Str) -> Result<Json, String> {
+    Ok(obj(vec![("error", jstr(&msg)), ("ok", Json::Bool(false))]))
+}
+
+/// A node of the tree (TreeJson), its JSON object; an error if the tree
+/// hasn't it.
+pub fn node_json(tree: Json, id: Str) -> Result<ResJson, String> {
+    Ok(
+        match tree_ideas(&tree)
+            .into_iter()
+            .find(|i| jfield(i, "id") == *id)
+        {
+            Some(i) => ResJson::Ok(i.clone()),
+            None => ResJson::Err(no_span(format!("{id} isn't in the tree"))),
+        },
+    )
+}
+
+/// The picker's rows (PrRows), only the viewed ones.
+pub fn only_viewed(rows: Json) -> Result<Json, String> {
+    let Json::Obj(fs) = rows else {
+        return Ok(rows);
+    };
+    Ok(Json::Obj(
+        fs.iter()
+            .map(|f| JsonField {
+                key: f.key.clone(),
+                value: match (&*f.key, &f.value) {
+                    ("rows", Json::Arr(xs)) => Json::Arr(
+                        xs.iter()
+                            .filter(|r| matches!(field(r, "viewed"), Some(Json::Bool(true))))
+                            .cloned()
+                            .collect(),
+                    ),
+                    _ => f.value.clone(),
+                },
+            })
+            .collect(),
+    ))
 }
 
 /// grove's usage, for `grove help`.
@@ -1304,7 +1540,13 @@ pub fn branched_text(
     run: Str,
     notified: ResString,
 ) -> Result<Str, String> {
-    let from = if from.is_empty() { s("HEAD") } else { from };
+    let from = if from.is_empty() {
+        s("HEAD")
+    } else if let Some(n) = from.strip_prefix("pr@") {
+        format!("#{n}").into()
+    } else {
+        from
+    };
     let mut out = vec![format!(
         "branched idea {id}{} from {from}",
         if name.is_empty() {
@@ -1702,5 +1944,21 @@ pub fn unwrap_forest(r: ResForest) -> Result<Forest, String> {
     match r {
         ResForest::Ok(f) => Ok(f),
         ResForest::Err(e) => Err(e.msg.to_string()),
+    }
+}
+
+/// The error of r, which must be one.
+pub fn unwrap_err_repo(r: ResRepo) -> Result<Str, String> {
+    match r {
+        ResRepo::Err(e) => Ok(e.msg),
+        ResRepo::Ok(_) => Err("not an error".into()),
+    }
+}
+
+/// The error of r, which must be one.
+pub fn unwrap_err_said(r: ResSaid) -> Result<Str, String> {
+    match r {
+        ResSaid::Err(e) => Ok(e.msg),
+        ResSaid::Ok(_) => Err("not an error".into()),
     }
 }
