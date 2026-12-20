@@ -75,10 +75,6 @@ func PrAt(porcelain: string, prs: []Pr, top: string): string = "prs_leaf.rs:pr_a
 // A pull request as an idea, for what they share: its id, name and
 // sections, with no parent or fork, active.
 func PrAsIdea(p: Pr): Idea = "prs_leaf.rs:pr_as_idea";
-// Each viewed pull request's parent (its base's node), by id: HEAD ("") if
-// its base is HEAD's branch (main), the viewed pull request whose branch its
-// base is, or else HEAD, on a loose edge.
-func PrParents(prs: []Pr, main: string): map[string]string = "prs_leaf.rs:pr_parents";
 // The node at the top of an idea's line in xs, its parents resolved: HEAD
 // ("") or the viewed pull request its line hangs from (id itself, if it's
 // one); "" for HEAD or when the line ends elsewhere.

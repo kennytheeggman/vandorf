@@ -216,16 +216,6 @@ pub(super) fn parents_of(prs: &List<Pr>, main: &str) -> BTreeMap<String, String>
         .collect()
 }
 
-/// Each viewed pull request's parent (its base's node), by id: HEAD ("") if
-/// its base is HEAD's branch (main), the viewed pull request whose branch its
-/// base is, or else HEAD, on a loose edge.
-pub fn pr_parents(prs: List<Pr>, main: Str) -> Result<Map<Str, Str>, String> {
-    Ok(parents_of(&prs, &main)
-        .into_iter()
-        .map(|(k, v)| (Str::from(k), Str::from(v)))
-        .collect())
-}
-
 /// Whether a viewed pull request hangs from HEAD only for want of a better
 /// parent: its base is neither HEAD's branch nor a viewed pull request's.
 pub(super) fn is_loose(prs: &List<Pr>, p: &Pr, main: &str) -> bool {
@@ -1145,7 +1135,7 @@ pub fn node_label(f: Forest, id: Str) -> Result<Str, String> {
     })
 }
 
-/// A viewed pull request's parent (PrParents), "" for HEAD.
+/// A viewed pull request's parent (its base's node), "" for HEAD.
 pub fn pr_parent_of(prs: List<Pr>, main: Str, id: Str) -> Result<Str, String> {
     Ok(parents_of(&prs, &main).get(&*id).map_or(s(""), |p| s(p)))
 }

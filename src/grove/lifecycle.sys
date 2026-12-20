@@ -44,7 +44,7 @@ func MergedText(name: string, into: string, pr: bool, skipped: []string): string
 // How a node is named in what grove says: HEAD by its branch (HEAD when
 // it's detached), a pull request as #<number>, an idea by its id.
 func NodeLabel(f: Forest, id: string): string = "prs_leaf.rs:node_label";
-// A viewed pull request's parent (PrParents), "" for HEAD.
+// A viewed pull request's parent (its base's node), "" for HEAD.
 func PrParentOf(prs: []Pr, main: string, id: string): string = "prs_leaf.rs:pr_parent_of";
 // Whether a viewed pull request hangs from HEAD only for want of a better
 // parent: its base is neither HEAD's branch nor a viewed pull request's.

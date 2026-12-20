@@ -21,57 +21,147 @@ grove --addr 127.0.0.1:9000
 > everything else works; nodes just show no status. The hooks do nothing
 > outside grove, since they check `$GROVE_URL` first.
 
-## Pins
+## HEAD and pull requests
 
-The middle of the map is the repository itself: a hub that pins lead out
-from. It isn't a git source, so nothing is branched from it or merged into
-it. Around it, on the first ring, are the **pins**, the git sources ideas
-are branched from:
+The middle of the map is **HEAD**: the branch checked out in the
+repository's own worktree, a large blue node with a ring. Ideas branch from
+it and merge into it. With a detached HEAD, ideas still branch from its
+commit, but there's no branch to merge into. Its name and sections are kept
+in `grove/root.toml`; the name is the branch's to begin with, and renaming
+it changes only grove's name for it.
 
-- A **branch** pin follows its branch. Ideas on it are merged into it.
-- A **tag** or **commit** pin stays where it is. Ideas on it can be
-  rebased onto it, but there's no branch to merge them into.
+Around it, on the first ring, are the **viewed pull requests**: the ones on
+GitHub you've chosen to see here, kept in grove's metadata (nothing on
+GitHub changes by viewing one). A pull request's details (title, author,
+head and base, checks, review, mergeability) are read with `gh pr list
+--json`. Each hangs from what its base is: HEAD, if its base is HEAD's
+branch, or the viewed pull request whose branch its base is, so stacked
+pull requests stack on the map too. One whose base is neither hangs from
+HEAD **loosely**, on a dashed edge; its tooltip names its base, and if
+that's an open pull request its menu offers to view it.
 
-A pin's id is its kind and what it pins: `branch@main`, `tag@v1.0`,
-`commit@<sha>`. It keeps its own name and sections, as an idea does, and
-has a worktree for its interiors and terminals: the one its branch is
-checked out in (the repository's own, for the checked-out branch), or else
-one of grove's in `grove/worktrees/`, made when it's pinned or first
-needed, detached for a tag or a commit.
+A viewed pull request's id is `pr@<number>`, and on the command line
+`#<number>`. It has a worktree with its branch checked out (the one it's
+checked out in already, else one of grove's in `grove/worktrees/pr@<n>`,
+made with `gh pr checkout`), sections of its own, and ideas: they branch
+from it and merge into it, by fast-forwarding its local branch, which then
+has commits to push.
 
-- **Pin** from the pin button in the sidebar, by right-clicking the hub,
-  or with `grove pin <branch|tag|commit>`. A name is a branch if there's
-  one, else a tag, else whatever commit git finds by it (`HEAD~2`,
-  `origin/main`, a sha); `refs/heads/<b>` and `refs/tags/<t>` say which.
-  An idea's own branch (`idea/...`) can't be pinned.
-- **Unpin** by right-clicking a pin, or with `grove unpin <pin>`. It
-  discards the ideas on the pin, as discarding does (below), so the tree
-  asks first, listing them, and nothing is unpinned if any of them has
-  changes that aren't committed (or grove's worktree for the pin has).
-  grove's worktree for the pin goes; the repository's own never does. The
-  branch, tag or commit itself stays in git, and the ideas keep their
-  branches: they hang from the pin they fork from (see below) until it's
-  pinned again. `grove unpin` refuses a pin with active ideas: discarding
-  is left to people.
+### Pull requests need gh
 
-The page pins and unpins with `POST /api/pins/pin {ref}` and
-`POST /api/pins/unpin {id}`, with the session's token.
+Pull requests are **on** when `gh` (GitHub's command line,
+https://cli.github.com) can tell which repository this is: `gh repo view
+--json nameWithOwner` succeeds. grove checks when it starts and on every
+refresh. Off, the map is HEAD and ideas only, and pull request commands fail
+saying why: `gh not found`, `gh auth login` (gh isn't logged in to the
+remote's host), or `no GitHub remote` (also when gh can't pick a repository:
+`gh repo set-default`).
 
-The checked-out branch is pinned to begin with (or, with a detached HEAD,
-its commit). A repository grove used
-before pins is moved over the first time it's read: the checked-out branch
-is pinned with the old root's name and sections (from `grove/root.toml`,
-which is left as it was), and the ideas that hung from the root hang from
-that pin, so the map looks the same, one ring out.
+When a remote is on a GitHub host but gh can't serve it, the page says once
+per run of grove, in a toast, what's missing: install gh, run `gh auth
+login --hostname <host>`, or run `gh repo set-default`. **Don't show again**
+turns that off for the repository (`toast_off` in `grove/prefs.toml`).
+
+The page refreshes the viewed pull requests when grove starts, every
+minute, when the window gets focus, and with the refresh button: grove
+fetches, reads the open pull requests with gh, and stores each viewed one's
+details. One that's no longer open goes (see
+[When a pull request goes](#when-a-pull-request-goes)).
+
+### Viewing one
+
+**Add a pull request** (the sidebar button, right-click HEAD, or
+Alt+Shift+P) opens the picker: the open pull requests, stacked by base as a
+tree, with a search (number, title, branch or author) and filters for the
+author (me, anyone, or someone picked), the status (draft, review required,
+approved, changes requested, checks failing) and when it was updated (the
+last 30 days, or any time). The filters are remembered for the repository.
+Pick one and **View** it: grove makes its node and worktree, which gets
+HEAD's sections, without their terminals.
+
+**Stop viewing** one by right-clicking it. It discards the ideas on it, as
+discarding does, so the tree asks first, listing them, and nothing changes
+if any of them, or its worktree, has changes that aren't committed. Its
+worktree goes if grove made it, and its terminals stop. The pull request
+and its branch stay as they are.
+
+### Opening one from an idea
+
+An idea hanging from HEAD or from a viewed pull request can become a pull
+request into that parent's branch: right-click it for **Open pull
+request**, or run `grove open-pr` in it. The dialog asks for:
+
+- the **branch** to push it as: a slug of the idea's name to begin with,
+  checked as you type to be a valid name that's free here and on the
+  remote;
+- the **title** (the idea's name) and the **description**;
+- the **base**, shown but not editable: it's the parent's branch;
+- whether it's a **draft**.
+
+grove renames the idea's branch (`idea/<id>`) to it, pushes it to the
+parent's remote, and runs `gh pr create --base <parent's branch>`. The
+idea's node becomes the pull request's, keeping its name, sections,
+worktree and terminals, and its ideas hang from it; its idea metadata goes.
+If a step fails, what was done is undone. An idea on another idea can't be
+opened as a pull request: merge it into its parent first.
+
+### Merging one
+
+**Merge pull request**, in a viewed one's menu, asks GitHub for its state
+and shows its checks, review and mergeability, with:
+
+- the **method**: squash, merge or rebase, those the repository allows,
+  starting from the one last used (`merge_method` in `grove/prefs.toml`);
+- **delete its branch**, on by default: here and on the remote, once it's
+  merged.
+
+It can't be merged while it's a draft, while it conflicts with its base, or
+with commits here that aren't pushed; failing checks need the override.
+grove runs `gh pr merge <n> --<method>`, and the pull request then goes as
+below.
+
+Its branch is **pushed** and **pulled** from its menu (or `grove push`,
+`grove pull`): pulling only fast-forwards, and pushing after a rebase
+forces, with a lease. **Rebase onto <parent>** replays its branch onto its
+parent's head, HEAD's or the pull request's it's stacked on.
+
+### When a pull request goes
+
+A viewed pull request merged on GitHub, by grove or anyone, goes the next
+time grove sees it: its node goes (it has no history on the map), its
+worktree closes if grove made it, and its terminals stop. grove fetches,
+and its parent's branch fast-forwards to its remote branch, in the parent's
+worktree; HEAD's, when its base is HEAD's branch. Its ideas move onto that
+parent and are rebased onto it, past its commits, even after a squash. If
+the parent can't fast-forward (it has commits of its own, or changes in the
+way), it's flagged for attention instead, and the ideas move without a
+rebase, flagged too. A pull request stacked on the merged one moves with
+its base: GitHub retargets it when the merged branch is deleted, and the
+next refresh hangs it from the new base.
+
+One closed without merging goes the same way, but its ideas move to HEAD,
+flagged for attention. One whose worktree has changes that aren't
+committed stays, flagged, until they're committed or removed.
+
+### From pins
+
+grove's pins (#35) are moved over the first time grove reads a repository
+that has them: the checked-out branch's pin gives HEAD its name and
+sections; a branch pin with an open pull request (when pull requests are
+on) becomes that viewed pull request, keeping its name and sections; and
+the other pins are dropped, grove's worktrees for them closed if they're
+clean. Ideas hang from HEAD or from the viewed pull request they fork from.
+`grove pin` and `grove unpin` are gone.
 
 ## Ideas
 
 An idea is a local branch `idea/<id>` with its own worktree. Each is
-branched from a pin or from another idea, at its head, and its base
-(`refs/worktree/base`, see #16) is set to the commit it was branched at.
-The pin at the top of an idea's line is **its pin**.
+branched from HEAD, a viewed pull request or another idea, at its head, and
+its base (`refs/worktree/base`, see #16) is set to the commit it was
+branched at. HEAD or the pull request at the top of an idea's line is **its
+top**.
 
-- **Branch** from any pin or idea: the branch button in the sidebar,
+- **Branch** from any node: the branch button in the sidebar,
   Alt+Shift+N, or right-click a node. The new idea gets its parent's
   sections, without their terminals.
 - **Discard** removes the idea's worktree, and those of every idea under
@@ -82,47 +172,55 @@ The pin at the top of an idea's line is **its pin**.
   menu in the history view. It removes the branch, remaining worktree and sessions, and
   idea metadata. Delete any child ideas first. Git protects uncommitted
   changes in a remaining worktree.
-- **Merge** an idea into its pin (see [Merging](#merging)).
-- **Rename** any pin or idea.
+- **Merge** an idea into its top (see [Merging](#merging)).
+- **Open a pull request** from an idea on HEAD or on a pull request (see
+  [Opening one from an idea](#opening-one-from-an-idea)).
+- **Rename** any node: for HEAD and a pull request, only grove's name for
+  it.
 
 Everything is private to the machine. grove keeps its metadata in the
 common git directory (`git rev-parse --git-common-dir`), under `grove/`:
 
 ```
-grove/pins/<id>.toml      a pin: kind, ref, name, sections (a / in the id
-                          is %2F in the file's name)
+grove/root.toml           HEAD's name and sections
+grove/prs/<number>.toml   a viewed pull request: its details from gh, its
+                          local branch, name and sections
 grove/ideas/<id>.toml     an idea: name, parent, fork point, sections
-grove/worktrees/<id>/     ideas' worktrees, and pins' that grove made
+grove/worktrees/<id>/     ideas' worktrees, and pull requests' that grove
+                          made (pr@<number>)
+grove/prefs.toml          the picker's filters, the last merge method,
+                          toast_off
 grove/interiors.toml      the repository's interiors (optional)
 grove/lock                held while a file is written
-grove/root.toml           the root's name and sections, from before pins
 ```
 
 The tree is rebuilt from git each time it's read: a branch `idea/<x>` made
-by hand (or an idea whose parent is gone) hangs from the pin it forks from,
-the one whose head has the most of its commits, or the checked-out
-branch's pin when that's unclear; an idea whose worktree was removed
-outside grove shows as discarded; one whose own commits are all in its pin
+by hand (or an idea whose parent is gone) hangs from the node it forks
+from, HEAD or the viewed pull request whose head has the most of its
+commits, or HEAD when that's unclear; an idea whose worktree was removed
+outside grove shows as discarded; one whose own commits are all in its top
 (merged by hand) shows as merged; and the page catches up every few
-seconds.
+seconds. Reading the tree never calls gh: a pull request's details are
+those the last refresh stored.
 
 ### Merging
 
-An idea is **based** on its parent (a pin or an idea) when it's built on
-the parent's latest commit (its fork is the parent's head). Merging takes
-an idea that's on its pin's head, so it's a fast-forward and can't
-conflict:
+An idea is **based** on its parent (HEAD, a pull request or an idea) when
+it's built on the parent's latest commit (its fork is the parent's head).
+Merging takes an idea that's on its top's head, so it's a fast-forward and
+can't conflict:
 
-1. The pin's branch fast-forwards to the idea, in the pin's worktree, so
-   its files change too; git refuses if that would overwrite changes
-   there. A tag or a commit pin has no branch, so its ideas can't be
-   merged.
+1. Its top's branch (HEAD's, or the pull request's local branch)
+   fast-forwards to the idea, in the top's worktree, so its files change
+   too; git refuses if that would overwrite changes there. A detached HEAD
+   has no branch, so its ideas can't be merged. A pull request's branch
+   then has commits to push.
 2. The idea is **merged**: its worktree closes, its terminals stop, its
-   branch stays. It leaves the map (the history button shows it), and the
-   pin's tooltip lists it.
-3. Its children become the pin's.
-4. Every other idea on the pin is rebased onto its parent, parents first,
-   so the pin's whole tree is on its new head. An idea that can't be
+   branch stays. It leaves the map (the history button shows it), and its
+   top's tooltip lists it.
+3. Its children become its top's.
+4. Every other idea on its top is rebased onto its parent, parents first,
+   so the top's whole tree is on its new head. An idea that can't be
    (changes not committed, or a conflict) is left exactly as it was, its
    rebase undone, and flagged for attention with why. An idea whose commits
    are all in its parent already (merged some other way, such as with git
@@ -131,29 +229,29 @@ conflict:
    it. An idea merged only partly that way replays just the commits its
    parent hasn't.
 
-An idea not on its pin's head can't merge until it's rebased: right-click
+An idea not on its top's head can't merge until it's rebased: right-click
 it for **Rebase onto <parent>**, which undoes itself on a conflict. An
 agent in the idea can do it with `grove rebase`, which stops on a conflict
 for it to resolve, then `grove rebase --continue`. A rebase only moves the
 idea's own branch, so it's safe for agents; merging and discarding are
-people's.
+people's. A pull request isn't merged into anything here: it's merged on
+GitHub (see [Merging one](#merging-one)).
 
 ## The window
 
-- **The map** (left): the repository in the middle, a small dot in the
-  theme's ink, its pins on the first ring, and each idea on a ring by its
-  depth, with edges leading out from its pin. There are no labels: hover
-  any node for its name, status, branch and head (the checked-out branch's
-  pin says **HEAD**; a pin's tooltip says which ideas were merged into it).
-  Click a pin or an idea to show it: the map turns so its history, from its
-  pin, runs straight up. Clicking the hub, double-clicking the map, or the
-  target button sees the whole map again. Drag or scroll to pan, pinch or
-  Ctrl+scroll to zoom. Right-click the hub to pin, a pin to branch from,
-  rename or unpin it, and an idea to branch, rename, rebase, merge, discard
-  or restore it. The history button shows merged and discarded ideas. The
-  sidebar can be resized, and hidden (Alt+Shift+B). Merge, discard, unpin
-  and permanent deletion ask for confirmation. Enter confirms and Escape
-  cancels.
+- **The map** (left): HEAD in the middle, the viewed pull requests and
+  HEAD's ideas on the first ring, and each node on a ring by its depth.
+  There are no labels: hover any node for its tooltip: its name, status,
+  branch and head; for a pull request `#42` and its title, author, head →
+  base, checks, review, mergeability and how many commits there are to push
+  or pull; for HEAD and a pull request, which ideas were merged into it.
+  Click a node to show it: the map turns so its history, from HEAD, runs
+  straight up. Double-clicking the map, or the target button, sees the
+  whole map again. Drag or scroll to pan, pinch or Ctrl+scroll to zoom.
+  Right-click a node for what it can do (below). The history button shows
+  merged and discarded ideas. The sidebar can be resized, and hidden
+  (Alt+Shift+B). Merging, discarding, stopping viewing and permanent
+  deletion ask for confirmation. Enter confirms and Escape cancels.
 
   A node shows what the agent in its idea last said (`grove status`): a
   spinner while it's **working**, amber with a pulse when it needs
@@ -162,25 +260,44 @@ people's.
   after either report. That acknowledgment applies across windows and
   reloads until the agent reports again. A failed rebase remains amber
   until rebased successfully or retried interactively. A stopped rebase
-  stays amber until it finishes or is aborted. A pin is a larger blue node
-  with a ring, dashed for a tag or a commit. A dashed edge means the idea
-  isn't on its parent's latest commit.
-- **Sections** (right): under a slim bar with the shown pin's or idea's
-  name, its interiors, stacked, each with a
+  stays amber until it finishes or is aborted. HEAD is the largest blue
+  node, with a ring. A pull request is a blue node with an outer arc for
+  its checks: green passing, red failing, amber pending, none without
+  checks; a draft's node is hollow and dashed. A dotted edge means the idea
+  isn't on its parent's latest commit; a dashed one, a pull request whose
+  base isn't viewed.
+- **Sections** (right): under a slim bar with the shown node's name, its
+  interiors, stacked, each with a
   header like VS Code's sidebar views. Click a header to collapse or expand
   it (several can be open at once, sharing the height), drag headers to
   reorder them, and close one with its ×. To open another, collapse every
   section: a line under them lists the interiors to pick from.
 
-Each pin and idea keeps its own sections, their order and which are
-expanded. Switching keeps the last four ones' sections alive, hidden, so
+Each node keeps its own sections, their order and which are expanded. Switching keeps the last four ones' sections alive, hidden, so
 switching back is instant.
 
 | Shortcut | |
 |---|---|
-| Alt+Shift+N | Branch a new idea from the shown pin or idea |
-| Alt+Shift+↑ / ↓ | Show the previous or next pin or idea in the tree |
+| Alt+Shift+N | Branch a new idea from the shown node |
+| Alt+Shift+P | Add a pull request: the picker |
+| Alt+Shift+↑ / ↓ | Show the previous or next node in the tree |
 | Alt+Shift+B | Show or hide the tree |
+
+What each node's menu has:
+
+| | HEAD | Pull request | Idea |
+|---|---|---|---|
+| Branch from here | yes | yes | yes |
+| Rename (grove's name for it) | yes | yes | yes |
+| Add a pull request | yes | | |
+| View #<base> (a loose one's open base) | | yes | |
+| Rebase onto its parent | | yes | when behind |
+| Push, Pull | | yes | |
+| Open on GitHub | | yes | |
+| Merge | | Merge pull request (on GitHub) | into its top |
+| Open pull request | | | on HEAD or a pull request |
+| Stop viewing (discarding its ideas) | | yes | |
+| Discard, Restore, Delete permanently | | | yes |
 
 ## Interiors
 
@@ -244,39 +361,49 @@ carrying `grove: 1`:
 an agent (Claude, say) in one of grove's terminals can grow the tree itself:
 
 ```
-grove list                          # the pins and ideas as a tree; * marks this one
-grove current                       # this pin or idea: id, name, branch, worktree, pin
+grove list                          # HEAD, the viewed pull requests and the ideas; * marks this one
+grove current                       # this node: id, name, branch, worktree, and a pull request's state
 grove branch "try a cache" --run 'claude "make lookups cached"'
-grove branch "on dev" --from dev    # from dev's pin
+grove branch "on #42" --from '#42'  # from a viewed pull request
 grove rename "cache, with eviction"
 grove restore <idea>
-grove pin release/2.0               # a branch, a tag or a commit
-grove unpin release/2.0
-grove run -- make test              # in this idea's terminal at its prompt
+grove run -- make test              # in this node's terminal at its prompt
 grove run --idea <idea> --new "npm run dev"
 grove status working "running the tests"   # shown on this idea's node
 grove rebase                        # onto its parent's latest commit
+grove prs --author any --status failing    # the open pull requests
+grove view 42                       # a node and a worktree for #42
+grove open-pr --title "Cache lookups" --body-file notes.md --draft
+grove push                          # this pull request's branch
+grove merge '#42' --method squash   # people only
+grove discard <idea>                # people only
 grove help
 ```
 
-Each command runs in the pin or idea whose worktree it's in (the
-repository's own is its checked-out branch's pin), unless `--from` (branch)
-or `--idea` (rename, run, status, rebase) names another: an idea by its id,
-a pin by its id or by what it pins (`main`, `v1.0`, a commit's first
-digits). It makes the change itself, through git and grove's metadata, so
-it works with no grove running; all but `run`, which types into grove's
-terminals and fails without `$GROVE_URL`. Then it tells grove, through `$GROVE_URL` and
-`$GROVE_TOKEN`. grove sets both in its terminals and in the interiors it
-starts. The page catches up at once and says which ideas are new.
+Each command runs in the node whose worktree it's in: HEAD in the
+repository's own, a viewed pull request in the one its branch is checked
+out in, an idea in its own. `--idea` (or `--from` for branch) names another:
+`HEAD`, `#<number>` for a pull request, or an idea's id; a bare
+`#<number>` argument does too. It makes the change itself, through git, gh
+and grove's metadata, so it works with no grove running; all but `run` and
+`status`, which go to grove's terminals and fail without `$GROVE_URL`. Then
+it tells grove, through `$GROVE_URL` and `$GROVE_TOKEN`. grove sets both in
+its terminals and in the interiors it starts. The page catches up at once
+and says which nodes are new.
+
+**--json**, on any command, prints what it did as JSON on stdout: the tree
+(`list`), the node (`current`), the picker's rows (`prs`), or
+`{"ok": true, "message", "id"}`; an error as `{"ok": false, "error"}`, with
+exit status 1.
 
 - **branch** makes a new idea from this one's head. grove opens a terminal
   in it, kept as one of its sections, and types `--run`'s command there.
   An agent's session can't follow it into another worktree, so the usual
   move is to start a fresh agent there: `--run 'claude "<prompt>"'`. Pass
   `--no-terminal` for just the idea.
-- **run** types a command, and a return, into one of the idea's terminals:
-  its first terminal section whose shell is at its prompt, else a new
-  terminal, kept as one of its sections (the page shows it at once).
+- **run** types a command, and a return, into one of the node's
+  terminals: its first terminal section whose shell is at its prompt, else
+  a new terminal, kept as one of its sections (the page shows it at once).
   `--new` always opens one. One argument is a command line for the shell
   (`grove run 'make test && echo ok'`); several, or the rest after `--`,
   are quoted as words. Flags go before the command: from its first word
@@ -286,9 +413,9 @@ starts. The page catches up at once and says which ideas are new.
     itself runs in) is passed over, since what's typed would go to that
     program: to an agent, as its prompt. There's no way to make it type
     into one.
-  - **Only the idea's own terminals**: one counts only if grove opened it,
-    since it started, in the idea's worktree, so a section's stale id (from
-    before grove restarted) never reaches another idea's terminal.
+  - **Only the node's own terminals**: one counts only if grove opened it,
+    since it started, in the node's worktree, so a section's stale id (from
+    before grove restarted) never reaches another node's terminal.
   - The page's `run` messages, from interiors, pick a terminal the same
     way.
 - **status** `working`, `attention` or `done`, with an optional message,
@@ -298,16 +425,40 @@ starts. The page catches up at once and says which ideas are new.
   agent's hooks, and like `run` it needs grove running. grove keeps
   statuses until it stops.
 - **rebase** moves this idea onto its parent's latest commit, replaying
-  its own commits there. On a conflict it stops for the agent (or you) to
-  resolve it in the worktree, `git add` the files, and run
-  `grove rebase --continue`. Afterwards the rebase warning clears.
-- **pin** and **unpin** pin a branch, a tag or a commit, and unpin one
-  (see [Pins](#pins)).
-- **Discarding and merging are left to people**, in the tree. `grove
-  discard` and `grove merge` refuse, as does `grove unpin` for a pin with
-  active ideas, and `$GROVE_TOKEN` is a token of its own that only the
-  agent routes take, not grove's other writes. An agent can't discard the
-  idea its own terminal lives in.
+  its own commits there, or a viewed pull request's branch onto its
+  parent's head. On a conflict it stops for the agent (or you) to resolve
+  it in the worktree, `git add` the files, and run `grove rebase
+  --continue`. Afterwards the rebase warning clears.
+- **prs** lists the open pull requests, stacked by base, `*` on the viewed
+  ones: `--author me|<login>|any`, `--status
+  any|draft|review|approved|changes|failing`, `--updated 30d|any`; without
+  them, the picker's last filters. `--viewed` lists just the viewed ones.
+- **view** `<number>` and **unview** `<number>` view a pull request and
+  stop viewing it (see [Viewing one](#viewing-one)); unviewing one with
+  ideas on it, which discards them, needs `--yes`.
+- **open-pr** opens a pull request from this idea (see
+  [Opening one from an idea](#opening-one-from-an-idea)): `--branch`
+  (a slug of its name by default), `--title` (its name), `--body` or
+  `--body-file`, `--draft`.
+- **push** and **pull** push this pull request's branch (with a lease
+  after a rebase) and pull it, fast-forward only.
+- **merge** `[#<number>|<idea>]` merges this node (or the one named): an
+  idea into its top, or a viewed pull request on GitHub, `--method
+  squash|merge|rebase` (the one last used by default), deleting its branch
+  unless `--keep-branch`; one with failing checks needs `--ignore-checks`.
+- **discard** `<idea>` discards an idea and those under it.
+
+Pull request commands fail without gh, saying why: `gh not found`,
+`gh auth login`, or `no GitHub remote` (see
+[Pull requests need gh](#pull-requests-need-gh)).
+
+**Agents can't merge, discard, or unview --yes.** Anything run with
+`$GROVE_TOKEN` set, as in grove's terminals, is an agent: `grove merge`,
+`grove discard` and `grove unview --yes` refuse there, as they're left to
+people (in the tree, or a terminal of their own). An agent can do
+everything else: branch, rebase, view pull requests, open one from its
+idea, push and pull. `$GROVE_TOKEN` is a token of its own that only the
+agent routes take, not grove's other writes.
 
 ### Status from agents' hooks
 
@@ -369,6 +520,14 @@ The routes behind it:
 - `GET /api/ideas/wait?v=`: the count of changes, as soon as it isn't `v`
   (up to 25 s). The page long-polls it.
 
+The page's pull request routes, with the session's token: `POST
+/api/prs/refresh`, `/api/prs/list {author, status, updated}`, `/api/prs/view
+{number}`, `/api/prs/unview {id, yes}`, `/api/prs/promote-info {id,
+branch}`, `/api/prs/open {id, branch, title, body, draft}`,
+`/api/prs/merge-info {id}`, `/api/prs/merge {id, method, keep, ignore}`,
+`/api/prs/push {id}`, `/api/prs/pull {id}`, and `/api/prefs {key,
+value}`.
+
 To have Claude use these on its own, tell it in a `CLAUDE.md`, for example:
 "If `$GROVE_URL` is set, you're in a grove idea: see `"$GROVE_BIN" help`,
 and branch with `"$GROVE_BIN" branch <name> --run 'claude \"<prompt>\"'` to
@@ -376,7 +535,7 @@ try an alternative in parallel."
 
 ## Not yet
 
-Compare, merging into an idea rather than its pin, ship, and restacking
+Compare, merging into an idea rather than its top, ship, and restacking
 onto a tracked branch (#26); restoring terminals after a restart, resume
 rules for agent CLIs, and idle stops (#27); terminals that keep running
 across a restart (#31); and the inbox (#29). Terminals die with grove for
