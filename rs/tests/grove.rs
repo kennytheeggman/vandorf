@@ -900,3 +900,79 @@ fn without_gh_pull_requests_are_off() {
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn opening_and_merging_pull_requests() {
+    let dir = repo_named("grove-open-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-open-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r","squashMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":true}"#);
+    w("pr-create", "https://github.com/o/r/pull/9\n");
+    w("pr-view-9", &gh_pr(9, "try-a-cache", "main", "me", "OPEN"));
+    // Merging on GitHub: the branch lands on main.
+    w("pr-merge-9.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/try-a-cache\n", origin.display()));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
+
+    // The Open PR dialog: a branch named after the idea, into HEAD's.
+    let a = id_of(&post("/api/ideas/branch", r#"{"from": "", "name": "Try a cache"}"#));
+    let r = post("/api/prs/promote-info", &format!(r#"{{"id": "{a}"}}"#));
+    assert_eq!(r, format!(r#"{{"base":"main","branch":"try-a-cache","error":"","id":"{a}","invalid":false,"local":false,"ok":true,"parent":"main","remote":false,"title":"Try a cache"}}"#));
+    assert!(post("/api/prs/promote-info", &format!(r#"{{"id": "{a}", "branch": "main"}}"#)).contains(r#""local":true"#));
+    let open = format!(r#"{{"id": "{a}", "body": "Faster."}}"#);
+    assert!(post("/api/prs/open", &open).contains("has no commits that main hasn't"), "nothing to open");
+    let wa = common.join("grove/worktrees").join(&a);
+    std::fs::write(wa.join("cache.txt"), "cache\n").unwrap();
+    git(&wa, &["add", "."]);
+    git(&wa, &["commit", "-qm", "cache"]);
+    let kid = id_of(&post("/api/ideas/branch", &format!(r#"{{"from": "{a}", "name": "kid"}}"#)));
+    // An idea on an idea isn't opened as a pull request.
+    assert!(post("/api/prs/open", &format!(r#"{{"id": "{kid}"}}"#)).contains("is an idea on an idea"));
+
+    // Opened: pushed, gh pr create into main, and the idea's node is the
+    // pull request's, in the same worktree, its idea on it.
+    assert_eq!(post("/api/prs/open", &open), r#"{"id":"pr@9","ok":true}"#);
+    let log = std::fs::read_to_string(gh.join("log")).unwrap();
+    assert!(log.contains("pr create --base main --head try-a-cache --title Try a cache --body Faster."), "{log}");
+    assert_eq!(git(&wa, &["rev-parse", "--abbrev-ref", "HEAD"]), "try-a-cache");
+    assert_eq!(git(&dir, &["ls-remote", "--heads", "origin", "try-a-cache"]).len() > 0, true);
+    assert!(!common.join(format!("grove/ideas/{a}.toml")).exists());
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    assert!(tree.contains(r#""id":"pr@9","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"Try a cache","number":9,"parent":"""#), "{tree}");
+    assert!(!tree.contains(&format!(r#""id":"{a}""#)), "{tree}");
+    assert_eq!(idea_in(port, "kid").4, "pr@9");
+
+    // Push and pull its branch.
+    std::fs::write(wa.join("more.txt"), "more\n").unwrap();
+    git(&wa, &["add", "."]);
+    git(&wa, &["commit", "-qm", "more"]);
+    assert_eq!(post("/api/prs/push", r#"{"id": "pr@9"}"#), r#"{"message":"pushed 1 commits","ok":true}"#);
+    assert_eq!(post("/api/prs/push", r##"{"id": "#9"}"##), r#"{"message":"nothing to push","ok":true}"#);
+    assert_eq!(post("/api/prs/pull", r#"{"id": "pr@9"}"#), r#"{"message":"up to date","ok":true}"#);
+
+    // The Merge PR dialog: the methods allowed, squash first.
+    let r = post("/api/prs/merge-info", r#"{"id": "pr@9"}"#);
+    assert!(r.contains(r#""block":"","checks":"passing""#) && r.contains(r#""method":"squash","methods":["squash","rebase"]"#), "{r}");
+    assert!(post("/api/prs/merge", r#"{"id": "pr@9", "method": "merge"}"#).contains("doesn't allow merge merges"));
+
+    // Merged: main fast-forwards, the branch goes here and on the remote,
+    // and its idea moves onto HEAD.
+    let r = post("/api/prs/merge", r#"{"id": "pr@9", "method": "rebase"}"#);
+    assert!(r.contains("merged #9 (rebase) on GitHub: #9 (PR 9) was merged into main; its idea moved to main"), "{r}");
+    assert!(!r.contains("kept here") && !r.contains("wasn't deleted"), "{r}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    assert!(git(&dir, &["ls-remote", "--heads", "origin", "try-a-cache"]).is_empty());
+    assert!(!wa.exists() && !common.join("grove/prs/9.toml").exists());
+    assert_eq!(idea_in(port, "kid").4, "");
+    assert!(std::fs::read_to_string(common.join("grove/prefs.toml")).unwrap().contains("merge_method = \"rebase\""));
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}

@@ -98,7 +98,7 @@ proc LoadTree(repo: Repo): Res<Json> {
 proc PrCounts(s: { repo: Repo, prs: []Pr, i: int, acc: map[string]string }): map[string]string {
 	PrCounts switch {
 		(this.s.i == this.s.prs.len) -> id(this.s.acc),
-		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + this.s.prs[this.s.i].branch + "...refs/heads/" + this.s.prs[this.s.i].branch + "@{upstream}"])
+		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + this.s.prs[this.s.i].branch + "..." + this.s.prs[this.s.i].branch + "@{upstream}"])
 	};
 	Grove.Git -> PrCounts(s = { ..PrCounts.s, i = PrCounts.s.i + 1, acc = PrCounts.s.acc + [PrCounts.s.prs[PrCounts.s.i].id: CountsOf(r = this)] });
 }

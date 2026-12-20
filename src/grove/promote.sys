@@ -1,0 +1,414 @@
+// Pull requests made and merged from grove (#44): opening one from an idea
+// on HEAD or on a viewed pull request, merging a viewed one on GitHub, and
+// pushing and pulling its branch.
+//   POST /api/prs/promote-info {id, branch?}   what the Open PR dialog starts from
+//   POST /api/prs/open {id, branch, title, body, draft}   opens it, its id
+//   POST /api/prs/merge-info {id}              what the Merge PR dialog shows
+//   POST /api/prs/merge {id, method?, keep?, ignore?}   merges it on GitHub
+//   POST /api/prs/push {id}, /api/prs/pull {id}   its branch pushed or pulled
+//
+// Opening a pull request from an idea renames its branch, idea/<id>, to the
+// branch asked for, pushes it, and runs `gh pr create --base <parent's
+// branch>`: the idea's node becomes the pull request's, keeping its name,
+// sections, worktree and terminals, and its ideas hang from it; its idea
+// metadata goes. An idea on an idea can't be opened as one.
+
+// The branch a pull request opened from an idea goes into: its parent's,
+// HEAD's branch or a viewed pull request's head branch. An error for an
+// idea on another idea (merge it into its parent first), on a detached
+// HEAD, or on a pull request from a fork.
+func PromoteBase(f: Forest, idea: Idea): Res<string> = "prs_leaf.rs:promote_base";
+// The local branch of an idea's parent (HEAD's branch, or a viewed pull
+// request's), whose upstream's remote a pull request from it is pushed to.
+func ParentBranch(f: Forest, idea: Idea): string = "prs_leaf.rs:parent_branch";
+// What the Open PR dialog starts from: the branch to push (the one asked
+// about, else a slug of the idea's name), whether that's taken here or on
+// the remote (local, remote) or isn't a valid branch name (invalid), the
+// title (the idea's name), the base and the parent it hangs from, and why
+// it can't be opened, if it can't (error).
+func PromoteJson(idea: Idea, branch: string, base: Res<string>, parent: string, valid: bool, local: bool, remote: bool): Json = "prs_leaf.rs:promote_json";
+// Why a branch can't be the one an idea's pull request is pushed as, or "":
+// it isn't a valid name, or it's taken here or on the remote.
+func BranchTaken(branch: string, valid: bool, local: bool, remote: bool): string = "prs_leaf.rs:branch_taken";
+// What the Merge PR dialog shows: the pull request fresh from gh (its
+// checks, review and mergeability), the methods the repository allows and
+// the one to start from, whether its branch has commits that aren't pushed,
+// and why it can't be merged now (block), if it can't.
+func MergeJson(p: Pr, allowed: []string, method: string, unpushed: int): Json = "prs_leaf.rs:merge_json";
+// A pull request just opened, as grove views it: what gh says of it if it
+// could (fresh), else what grove knows (number, base, head, title, draft),
+// named and laid out as the idea was, its local branch branch.
+func OpenedPr(fresh: Res<Pr>, number: int, base: string, branch: string, title: string, draft: bool, idea: Idea): Pr = "prs_leaf.rs:opened_pr";
+// A branch name from an idea's name: lower case, each run of anything but
+// letters, digits, '.' and '_' a '-', at most 60 characters ("idea" if
+// nothing's left).
+func Slug(name: string): string = "prs_leaf.rs:slug";
+// The remote of an upstream, as `git rev-parse --abbrev-ref <b>@{upstream}`
+// prints it (origin/main gives origin); origin for none.
+func RemoteOf(upstream: Res<string>): string = "prs_leaf.rs:remote_of";
+// The arguments of `gh pr create` for a promotion.
+func PrCreateArgs(base: string, head: string, title: string, body: string, draft: bool): []string = "prs_leaf.rs:pr_create_args";
+// The number at the end of a pull request's URL, as `gh pr create` prints
+// it; 0 if there's none.
+func PrNumberOf(url: string): int = "prs_leaf.rs:pr_number_of";
+// The merge methods a repository allows, from `gh repo view --json
+// squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`; all three if
+// that can't be told.
+func AllowedMethods(view: Res<string>): []string = "prs_leaf.rs:allowed_methods";
+// The method to merge with: want if given (an error if the repository
+// doesn't allow it, or it isn't one), else the one last used if it's
+// allowed, else the first allowed.
+func PickMethod(want: string, last: string, allowed: []string): Res<string> = "prs_leaf.rs:pick_method";
+// Why a pull request can't be merged now, or "": it's a draft, it conflicts
+// with its base, or (unless ignore) its checks are failing.
+func MergeBlock(p: Pr, ignore: bool): string = "prs_leaf.rs:merge_block";
+// How many commits ahead of its upstream a count (CountsOf) says.
+func AheadOf(c: string): int = "prs_leaf.rs:ahead_of";
+// How many commits behind its upstream a count (CountsOf) says.
+func BehindOf(c: string): int = "prs_leaf.rs:behind_of";
+
+// An idea about to become a pull request: the idea, the forest it's in, the
+// branch it goes into (or why it can't) and the remote to push to.
+type Promotion = { idea: Idea, forest: Forest, base: Res<string>, remote: string };
+
+// Finds the idea to open a pull request from, what it goes into
+// (PromoteBase) and the remote of its parent's branch's upstream.
+proc Promoting(s: { repo: Repo, id: string }): Res<Promotion> {
+	Promoting switch {
+		(this.s.id == "") -> id(Err(GroveErr(msg = "HEAD isn't opened as a pull request: open one from an idea on it"))),
+		(IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "it's a pull request already"))),
+		else -> LoadForest(repo = this.s.repo)
+	};
+	LoadForest switch {
+		Ok(f) -> id(FindIdea(xs = f.ideas, id = Promoting.s.id)) as Found,
+		Err(e) -> id(Err(e))
+	};
+	Found switch {
+		Ok(i) -> switch {
+			(i.status != "active") -> id(Err(GroveErr(msg = NameOf(i = i) + " isn't active: restore it first"))),
+			else -> Grove.Git(dir = Promoting.s.repo.top, args = ["rev-parse", "--abbrev-ref", ParentBranch(f = UnwrapForest(r = LoadForest), idea = i) + "@{upstream}"]) as Upstream
+		},
+		Err(e) -> id(Err(e))
+	};
+	Upstream -> id(Ok({ idea = UnwrapIdea(r = Found), forest = UnwrapForest(r = LoadForest), base = PromoteBase(f = UnwrapForest(r = LoadForest), idea = UnwrapIdea(r = Found)), remote = RemoteOf(upstream = this) }));
+}
+
+// The promotion in r, which must be Ok.
+func UnwrapPromotion(r: Res<Promotion>): Promotion = "prs_leaf.rs:unwrap_promotion";
+
+// Whether branch is free to push an idea as: a valid name, not a branch
+// here, not one on remote. Gives why not (BranchTaken), or "".
+proc BranchFree(s: { repo: Repo, branch: string, remote: string }): { valid: bool, local: bool, remote: bool } {
+	BranchFree -> Grove.Git(dir = this.s.repo.top, args = ["check-ref-format", "--branch", this.s.branch]) as Valid;
+	Valid switch {
+		Ok(_) -> Grove.Git(dir = BranchFree.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/" + BranchFree.s.branch]) as Local,
+		Err(_) -> id({ valid = false, local = false, remote = false })
+	};
+	Local -> Grove.Git(dir = BranchFree.s.repo.top, args = ["ls-remote", "--heads", BranchFree.s.remote, "refs/heads/" + BranchFree.s.branch]) as Remote;
+	Remote -> id({ valid = true, local = IsOk(r = Local), remote = OkOr(r = this, d = "") != "" });
+}
+
+// Whether r is Ok.
+func IsOk(r: Res<string>): bool = "prs_leaf.rs:is_ok";
+
+// What the Open PR dialog starts from (PromoteJson), for branch, or a slug
+// of the idea's name if it's "".
+proc PromoteInfo(s: { repo: Repo, id: string, branch: string }): Res<Json> {
+	PromoteInfo -> NeedPrs(repo = this.s.repo);
+	NeedPrs switch {
+		Ok(_) -> Promoting(s = { repo = PromoteInfo.s.repo, id = PromoteInfo.s.id }),
+		Err(e) -> id(Err(e))
+	};
+	Promoting switch {
+		Ok(p) -> id(OrStr(a = PromoteInfo.s.branch, d = Slug(name = NameOf(i = p.idea)))) as Branch,
+		Err(e) -> id(Err(e))
+	};
+	Branch -> BranchFree(s = { repo = PromoteInfo.s.repo, branch = this, remote = UnwrapPromotion(r = Promoting).remote });
+	BranchFree -> id(Ok(PromoteJson(idea = UnwrapPromotion(r = Promoting).idea, branch = Branch, base = UnwrapPromotion(r = Promoting).base, parent = NodeLabel(f = UnwrapPromotion(r = Promoting).forest, id = UnwrapPromotion(r = Promoting).idea.parent), valid = this.valid, local = this.local, remote = this.remote)));
+}
+
+// Opens a pull request from an idea on HEAD or on a viewed pull request:
+// renames its branch to branch (a slug of its name if ""), which must be
+// free (BranchFree), pushes it to its parent's remote, and runs `gh pr
+// create` into its parent's branch with title (its name if "") and body,
+// as a draft if draft. Then views it: its node, worktree, terminals and
+// ideas become the pull request's, and the idea's metadata goes. Something
+// failing on the way is undone. Gives the pull request's id.
+proc OpenPr(s: { repo: Repo, id: string, branch: string, title: string, body: string, draft: bool }): Res<string> {
+	OpenPr -> NeedPrs(repo = this.s.repo);
+	NeedPrs switch {
+		Ok(_) -> Promoting(s = { repo = OpenPr.s.repo, id = OpenPr.s.id }),
+		Err(e) -> id(Err(e))
+	};
+	Promoting switch {
+		Ok(p) -> switch {
+			(!IsOk(r = p.base)) -> id(Err(GroveErr(msg = UnwrapErr(r = p.base)))),
+			else -> id(p) as P
+		},
+		Err(e) -> id(Err(e))
+	};
+	P -> id(OrStr(a = OpenPr.s.branch, d = Slug(name = NameOf(i = this.idea)))) as Branch;
+	Branch -> BranchFree(s = { repo = OpenPr.s.repo, branch = this, remote = P.remote });
+	BranchFree switch {
+		(BranchTaken(branch = Branch, valid = this.valid, local = this.local, remote = this.remote) != "") -> id(Err(GroveErr(msg = BranchTaken(branch = Branch, valid = this.valid, local = this.local, remote = this.remote)))),
+		else -> NodeHead(s = { repo = OpenPr.s.repo, id = P.idea.parent })
+	};
+	NodeHead switch {
+		Ok(h) -> Grove.Git(dir = OpenPr.s.repo.top, args = ["rev-list", "--count", h + "..refs/heads/idea/" + OpenPr.s.id]) as Ahead,
+		Err(e) -> id(Err(e))
+	};
+	Ahead switch {
+		Ok(n) -> switch {
+			(n == "0") -> id(Err(GroveErr(msg = NameOf(i = P.idea) + " has no commits that " + NodeLabel(f = P.forest, id = P.idea.parent) + " hasn't: commit something first"))),
+			else -> Grove.Git(dir = OpenPr.s.repo.top, args = ["branch", "-m", "idea/" + OpenPr.s.id, Branch]) as Rename
+		},
+		Err(e) -> id(Err(e))
+	};
+	Rename switch {
+		Ok(_) -> Grove.Git(dir = OpenPr.s.repo.top, args = ["push", "--quiet", "-u", P.remote, "refs/heads/" + Branch + ":refs/heads/" + Branch]) as Push,
+		Err(e) -> id(Err(GroveErr(msg = "cannot rename idea/" + OpenPr.s.id + " to " + Branch + ": " + e.msg)))
+	};
+	Push switch {
+		Ok(_) -> Grove.Gh(dir = OpenPr.s.repo.top, args = PrCreateArgs(base = UnwrapR2(r = P.base), head = Branch, title = OrStr(a = OpenPr.s.title, d = NameOf(i = P.idea)), body = OpenPr.s.body, draft = OpenPr.s.draft)) as Create,
+		Err(e) -> Grove.Git(dir = OpenPr.s.repo.top, args = ["branch", "-m", Branch, "idea/" + OpenPr.s.id]) as UndoPush
+	};
+	UndoPush -> id(Err(GroveErr(msg = "cannot push " + Branch + " to " + P.remote + ": " + UnwrapErr(r = Push))));
+	Create switch {
+		Ok(out) -> switch {
+			(PrNumberOf(url = out) > 0) -> Grove.Gh(dir = OpenPr.s.repo.top, args = ["pr", "view", Itoa(i = PrNumberOf(url = out)), "--json", PrFields(n = 0)]) as Asked,
+			else -> id(Err(GroveErr(msg = "gh pr create didn't say which pull request it made: " + out)))
+		},
+		Err(e) -> Grove.Git(dir = OpenPr.s.repo.top, args = ["push", "--quiet", P.remote, "--delete", Branch]) as UndoRemote
+	};
+	UndoRemote -> Grove.Git(dir = OpenPr.s.repo.top, args = ["branch", "-m", Branch, "idea/" + OpenPr.s.id]) as UndoCreate;
+	UndoCreate -> id(Err(GroveErr(msg = "gh pr create failed: " + UnwrapErr(r = Create))));
+	Asked -> SavePr(s = { repo = OpenPr.s.repo, pr = OpenedPr(fresh = ParsePrView(text = OkOr(r = this, d = "")), number = PrNumberOf(url = UnwrapR2(r = Create)), base = UnwrapR2(r = P.base), branch = Branch, title = OrStr(a = OpenPr.s.title, d = NameOf(i = P.idea)), draft = OpenPr.s.draft, idea = P.idea) });
+	SavePr switch {
+		Ok(pid) -> Reparent(s = { repo = OpenPr.s.repo, xs = ChildrenOf(xs = P.forest.ideas, id = OpenPr.s.id), to = pid, i = 0 }),
+		Err(e) -> id(Err(e))
+	};
+	Reparent -> Grove.Remove(common = OpenPr.s.repo.common, path = MetaPath(common = OpenPr.s.repo.common, id = OpenPr.s.id));
+	Grove.Remove -> Grove.SetStatus(id = OpenPr.s.id, state = "", message = "");
+	Grove.SetStatus -> id(SavePr);
+}
+
+// Merges a viewed pull request on GitHub (`gh pr merge`) with method (the
+// one last used if "", if the repository allows it: PickMethod), unless
+// it can't be now (MergeBlock: a draft, conflicting, or failing checks
+// unless ignore) or its branch has commits that aren't pushed. Then it goes
+// as a merged pull request does (RetirePr), and its branch is deleted, on
+// the remote and here, unless keep. The method is remembered. Gives what it
+// did.
+proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bool }): Res<string> {
+	MergePr -> NeedPrs(repo = this.s.repo);
+	NeedPrs switch {
+		Ok(_) -> LoadPr(s = { repo = MergePr.s.repo, id = MergePr.s.id }),
+		Err(e) -> id(Err(e))
+	};
+	LoadPr switch {
+		Ok(p) -> Grove.Gh(dir = MergePr.s.repo.top, args = ["pr", "view", Itoa(i = p.number), "--json", PrFields(n = 0)]) as Asked,
+		Err(e) -> id(Err(e))
+	};
+	Asked switch {
+		Ok(text) -> id(ParsePrView(text = text)) as Fresh,
+		Err(e) -> id(Err(GroveErr(msg = "gh pr view: " + e.msg)))
+	};
+	Fresh switch {
+		Ok(p) -> switch {
+			(MergeBlock(p = p, ignore = MergePr.s.ignore) != "") -> id(Err(GroveErr(msg = MergeBlock(p = p, ignore = MergePr.s.ignore)))),
+			else -> Grove.Git(dir = MergePr.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + UnwrapOnePr(r = LoadPr).branch + "..." + UnwrapOnePr(r = LoadPr).branch + "@{upstream}"]) as Counts
+		},
+		Err(e) -> id(Err(e))
+	};
+	Counts switch {
+		(AheadOf(c = CountsOf(r = this)) > 0) -> id(Err(GroveErr(msg = "#" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + " has commits here that aren't pushed: push them (or drop them) first"))),
+		else -> Grove.Gh(dir = MergePr.s.repo.top, args = ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]) as Allowed
+	};
+	Allowed -> LoadPrefs(repo = MergePr.s.repo);
+	LoadPrefs -> id(PickMethod(want = MergePr.s.method, last = PrefOr(m = this, key = "merge_method", d = ""), allowed = AllowedMethods(view = Allowed))) as Method;
+	Method switch {
+		Ok(m) -> Grove.Gh(dir = MergePr.s.repo.top, args = ["pr", "merge", Itoa(i = UnwrapOnePr(r = LoadPr).number), "--" + m]) as Merge,
+		Err(e) -> id(Err(e))
+	};
+	Merge switch {
+		Ok(_) -> Grove.Store(common = MergePr.s.repo.common, path = PrefsPath(common = MergePr.s.repo.common), text = PrefsToml(m = LoadPrefs + ["merge_method": UnwrapR2(r = Method)])),
+		Err(e) -> id(Err(GroveErr(msg = "gh pr merge failed: " + e.msg)))
+	};
+	Grove.Store -> RetirePr(s = { repo = MergePr.s.repo, id = MergePr.s.id, merged = true });
+	RetirePr switch {
+		Ok(text) -> switch {
+			(MergePr.s.keep) -> id(text) as Done,
+			else -> Grove.Git(dir = MergePr.s.repo.top, args = ["rev-parse", "--abbrev-ref", UnwrapOnePr(r = LoadPr).branch + "@{upstream}"]) as Upstream
+		},
+		Err(e) -> id(Err(e))
+	};
+	Upstream -> Grove.Git(dir = MergePr.s.repo.top, args = ["push", "--quiet", RemoteOf(upstream = this), "--delete", UnwrapOnePr(r = Fresh).head]) as DeleteRemote;
+	DeleteRemote -> Grove.Git(dir = MergePr.s.repo.top, args = ["branch", "-D", UnwrapOnePr(r = LoadPr).branch]) as DeleteLocal;
+	DeleteLocal -> id(UnwrapR2(r = RetirePr) + DeletedText(branch = UnwrapOnePr(r = LoadPr).branch, local = DeleteLocal, remote = DeleteRemote)) as Done;
+	Done -> id(Ok("merged #" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + " (" + UnwrapR2(r = Method) + ") on GitHub: " + this));
+}
+
+// What deleting a merged pull request's branch did: "" if it went, here
+// and on the remote, else what's left.
+func DeletedText(branch: string, local: Res<string>, remote: Res<string>): string = "prs_leaf.rs:deleted_text";
+
+// What the Merge PR dialog shows (MergeJson), fresh from gh.
+proc MergeInfo(s: { repo: Repo, id: string }): Res<Json> {
+	MergeInfo -> NeedPrs(repo = this.s.repo);
+	NeedPrs switch {
+		Ok(_) -> LoadPr(s = { repo = MergeInfo.s.repo, id = MergeInfo.s.id }),
+		Err(e) -> id(Err(e))
+	};
+	LoadPr switch {
+		Ok(p) -> Grove.Gh(dir = MergeInfo.s.repo.top, args = ["pr", "view", Itoa(i = p.number), "--json", PrFields(n = 0)]) as Asked,
+		Err(e) -> id(Err(e))
+	};
+	Asked switch {
+		Ok(text) -> id(ParsePrView(text = text)) as Fresh,
+		Err(e) -> id(Err(GroveErr(msg = "gh pr view: " + e.msg)))
+	};
+	Fresh switch {
+		Ok(p) -> SavePr(s = { repo = MergeInfo.s.repo, pr = Refreshed(p = UnwrapOnePr(r = LoadPr), fresh = p, open = [p]) }),
+		Err(e) -> id(Err(e))
+	};
+	SavePr -> Grove.Gh(dir = MergeInfo.s.repo.top, args = ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]) as Allowed;
+	Allowed -> Grove.Git(dir = MergeInfo.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + UnwrapOnePr(r = LoadPr).branch + "..." + UnwrapOnePr(r = LoadPr).branch + "@{upstream}"]) as Counts;
+	Counts -> LoadPrefs(repo = MergeInfo.s.repo);
+	LoadPrefs -> id(Ok(MergeJson(p = UnwrapOnePr(r = Fresh), allowed = AllowedMethods(view = Allowed), method = OkOr(r = PickMethod(want = "", last = PrefOr(m = this, key = "merge_method", d = ""), allowed = AllowedMethods(view = Allowed)), d = "squash"), unpushed = AheadOf(c = CountsOf(r = Counts)))));
+}
+
+// Pushes a viewed pull request's branch to its remote branch, in its
+// worktree; with force-with-lease if it was rebased (it's behind too).
+// Gives what it did.
+proc PushPr(s: { repo: Repo, id: string }): Res<string> {
+	PushPr -> NeedPrs(repo = this.s.repo);
+	NeedPrs switch {
+		Ok(_) -> LoadPr(s = { repo = PushPr.s.repo, id = PushPr.s.id }),
+		Err(e) -> id(Err(e))
+	};
+	LoadPr switch {
+		Ok(p) -> Grove.Git(dir = PushPr.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + p.branch + "..." + p.branch + "@{upstream}"]) as Counts,
+		Err(e) -> id(Err(e))
+	};
+	Counts switch {
+		Err(_) -> id(Err(GroveErr(msg = "#" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + "'s branch " + UnwrapOnePr(r = LoadPr).branch + " has no remote branch to push to"))),
+		Ok(c) -> switch {
+			(AheadOf(c = CountsOf(r = Counts)) == 0) -> id(Ok("nothing to push")),
+			else -> IdeaWorktree(s = { repo = PushPr.s.repo, id = PushPr.s.id })
+		}
+	};
+	IdeaWorktree switch {
+		Ok(dir) -> switch {
+			(BehindOf(c = CountsOf(r = Counts)) > 0) -> Grove.Git(dir = dir, args = ["push", "--quiet", "--force-with-lease"]) as Force,
+			else -> Grove.Git(dir = dir, args = ["push", "--quiet"]) as Plain
+		},
+		Err(e) -> id(Err(e))
+	};
+	Force switch {
+		Ok(_) -> id(Ok("pushed " + Itoa(i = AheadOf(c = CountsOf(r = Counts))) + " commits, replacing " + Itoa(i = BehindOf(c = CountsOf(r = Counts))) + " (it was rebased)")),
+		Err(e) -> id(Err(GroveErr(msg = "cannot push: " + e.msg)))
+	};
+	Plain switch {
+		Ok(_) -> id(Ok("pushed " + Itoa(i = AheadOf(c = CountsOf(r = Counts))) + " commits")),
+		Err(e) -> id(Err(GroveErr(msg = "cannot push: " + e.msg)))
+	};
+}
+
+// Pulls a viewed pull request's remote branch into its local one, in its
+// worktree, only fast-forwarding: one with commits of its own as well is
+// refused. Gives what it did.
+proc PullPr(s: { repo: Repo, id: string }): Res<string> {
+	PullPr -> NeedPrs(repo = this.s.repo);
+	NeedPrs switch {
+		Ok(_) -> IdeaWorktree(s = { repo = PullPr.s.repo, id = PullPr.s.id }),
+		Err(e) -> id(Err(e))
+	};
+	IdeaWorktree switch {
+		Ok(dir) -> Grove.Git(dir = dir, args = ["fetch", "--quiet"]) as Fetch,
+		Err(e) -> id(Err(e))
+	};
+	Fetch switch {
+		Ok(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) as Counts,
+		Err(e) -> id(Err(GroveErr(msg = "cannot fetch: " + e.msg)))
+	};
+	Counts switch {
+		Err(_) -> id(Err(GroveErr(msg = "its branch has no remote branch to pull from"))),
+		Ok(_) -> switch {
+			(BehindOf(c = CountsOf(r = Counts)) == 0) -> id(Ok("up to date")),
+			(AheadOf(c = CountsOf(r = Counts)) > 0) -> id(Err(GroveErr(msg = "it has commits of its own that the remote branch hasn't: it can't be fast-forwarded (push, or rebase it)"))),
+			else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["merge", "--ff-only", "--quiet", "@{upstream}"]) as Merge
+		}
+	};
+	Merge switch {
+		Ok(_) -> id(Ok("pulled " + Itoa(i = BehindOf(c = CountsOf(r = Counts))) + " commits")),
+		Err(e) -> id(Err(GroveErr(msg = "cannot fast-forward: " + e.msg)))
+	};
+}
+
+// Serves POST /api/prs/promote-info {id, branch?}: what the Open PR dialog
+// starts from (PromoteInfo).
+proc PromoteInfoRoute(req: HttpRequest): HttpResponse {
+	PromoteInfoRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> PromoteInfo(s = { repo = w.repo, id = StrOr(j = w.j, key = "id", d = ""), branch = StrOr(j = w.j, key = "branch", d = "") })
+	};
+	PromoteInfo -> id(JsonAnswer(r = this));
+}
+
+// Serves POST /api/prs/open {id, branch, title, body, draft}: opens a pull
+// request from the idea (OpenPr), its id.
+proc OpenPrRoute(req: HttpRequest): HttpResponse {
+	OpenPrRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> OpenPr(s = { repo = w.repo, id = StrOr(j = w.j, key = "id", d = ""), branch = StrOr(j = w.j, key = "branch", d = ""), title = StrOr(j = w.j, key = "title", d = ""), body = StrOr(j = w.j, key = "body", d = ""), draft = BoolOr(j = w.j, key = "draft", d = false) })
+	};
+	OpenPr -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Answer(r = OpenPr, key = "id"));
+}
+
+// Serves POST /api/prs/merge-info {id}: what the Merge PR dialog shows
+// (MergeInfo).
+proc MergeInfoRoute(req: HttpRequest): HttpResponse {
+	MergeInfoRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> MergeInfo(s = { repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")) })
+	};
+	MergeInfo -> id(JsonAnswer(r = this));
+}
+
+// Serves POST /api/prs/merge {id, method?, keep?, ignore?}: merges the pull
+// request on GitHub (MergePr), saying what it did.
+proc MergePrRoute(req: HttpRequest): HttpResponse {
+	MergePrRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> MergePr(s = { repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")), method = StrOr(j = w.j, key = "method", d = ""), keep = BoolOr(j = w.j, key = "keep", d = false), ignore = BoolOr(j = w.j, key = "ignore", d = false) })
+	};
+	MergePr -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Answer(r = MergePr, key = "message"));
+}
+
+// Serves POST /api/prs/push {id}: pushes the pull request's branch (PushPr).
+proc PushRoute(req: HttpRequest): HttpResponse {
+	PushRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> PushPr(s = { repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")) })
+	};
+	PushPr -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Answer(r = PushPr, key = "message"));
+}
+
+// Serves POST /api/prs/pull {id}: pulls the pull request's branch (PullPr).
+proc PullRoute(req: HttpRequest): HttpResponse {
+	PullRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> PullPr(s = { repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")) })
+	};
+	PullPr -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Answer(r = PullPr, key = "message"));
+}

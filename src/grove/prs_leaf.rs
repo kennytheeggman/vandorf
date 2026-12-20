@@ -1307,3 +1307,196 @@ pub fn json_answer(r: ResJson) -> Result<HttpResponse, String> {
 pub fn live_count(xs: List<Idea>) -> Result<i64, String> {
     Ok(xs.iter().filter(|i| &*i.status == "active").count() as i64)
 }
+
+// ---- Opening a pull request from an idea, merging one, push and pull ----
+
+/// The branch a pull request opened from an idea goes into: its parent's,
+/// HEAD's branch or a viewed pull request's head branch. An error for an
+/// idea on another idea (merge it into its parent first), on a detached
+/// HEAD, or on a pull request from a fork.
+pub fn promote_base(f: Forest, idea: Idea) -> Result<ResString, String> {
+    let p = &idea.parent;
+    Ok(if p.is_empty() {
+        if f.main.is_empty() {
+            ResString::Err(no_span(
+                "HEAD is detached: there's no branch for a pull request to go into".into(),
+            ))
+        } else {
+            ResString::Ok(f.main)
+        }
+    } else if is_pr(p) {
+        match f.prs.iter().find(|x| x.id == *p) {
+            Some(x) if x.cross => ResString::Err(no_span(format!(
+                "#{} comes from a fork: a pull request can't go into its branch from here",
+                x.number
+            ))),
+            Some(x) => ResString::Ok(x.head.clone()),
+            None => ResString::Err(no_span(format!("{p} isn't viewed"))),
+        }
+    } else {
+        ResString::Err(no_span(format!(
+            "{} is an idea on an idea: merge it into its parent first, or open the pull request from that one",
+            if idea.name.is_empty() {
+                &idea.id
+            } else {
+                &idea.name
+            }
+        )))
+    })
+}
+
+/// The local branch of an idea's parent (HEAD's branch, or a viewed pull
+/// request's), whose upstream's remote a pull request from it is pushed to.
+pub fn parent_branch(f: Forest, idea: Idea) -> Result<Str, String> {
+    Ok(if idea.parent.is_empty() {
+        f.main
+    } else {
+        f.prs
+            .iter()
+            .find(|x| x.id == idea.parent)
+            .map_or(s(""), |x| x.branch.clone())
+    })
+}
+
+/// What the Open PR dialog starts from: the branch to push (the one asked
+/// about, else a slug of the idea's name), whether that's taken here or on
+/// the remote (local, remote) or isn't a valid branch name (invalid), the
+/// title (the idea's name), the base and the parent it hangs from, and why
+/// it can't be opened, if it can't (error).
+pub fn promote_json(
+    idea: Idea,
+    branch: Str,
+    base: ResString,
+    parent: Str,
+    valid: bool,
+    local: bool,
+    remote: bool,
+) -> Result<Json, String> {
+    let (base, error) = match base {
+        ResString::Ok(b) => (b, s("")),
+        ResString::Err(e) => (s(""), e.msg),
+    };
+    Ok(obj(vec![
+        ("base", jstr(&base)),
+        ("branch", jstr(&branch)),
+        ("error", jstr(&error)),
+        ("id", jstr(&idea.id)),
+        ("invalid", Json::Bool(!valid)),
+        ("local", Json::Bool(local)),
+        ("ok", Json::Bool(true)),
+        ("parent", jstr(&parent)),
+        ("remote", Json::Bool(remote)),
+        (
+            "title",
+            jstr(if idea.name.is_empty() {
+                &idea.id
+            } else {
+                &idea.name
+            }),
+        ),
+    ]))
+}
+
+/// Why a branch can't be the one an idea's pull request is pushed as, or "":
+/// it isn't a valid name, or it's taken here or on the remote.
+pub fn branch_taken(branch: Str, valid: bool, local: bool, remote: bool) -> Result<Str, String> {
+    Ok(if !valid {
+        format!("{branch} isn't a valid branch name").into()
+    } else if local {
+        format!("there's a branch {branch} here already: choose another name").into()
+    } else if remote {
+        format!("the remote has a branch {branch} already: choose another name").into()
+    } else {
+        s("")
+    })
+}
+
+/// What the Merge PR dialog shows: the pull request fresh from gh (its
+/// checks, review and mergeability), the methods the repository allows and
+/// the one to start from, whether its branch has commits that aren't pushed,
+/// and why it can't be merged now (block), if it can't.
+pub fn merge_json(p: Pr, allowed: List<Str>, method: Str, unpushed: i64) -> Result<Json, String> {
+    let block = merge_block(p.clone(), true)?;
+    Ok(obj(vec![
+        ("base", jstr(&p.base)),
+        ("block", jstr(&block)),
+        ("checks", jstr(&p.checks)),
+        ("draft", Json::Bool(p.draft)),
+        ("head", jstr(&p.head)),
+        ("id", jstr(&p.id)),
+        ("mergeable", jstr(&p.mergeable)),
+        ("method", jstr(&method)),
+        (
+            "methods",
+            Json::Arr(allowed.iter().map(|m| jstr(m)).collect()),
+        ),
+        ("number", Json::Num(p.number)),
+        ("ok", Json::Bool(true)),
+        ("review", jstr(&p.review)),
+        ("title", jstr(&p.title)),
+        ("unpushed", Json::Num(unpushed)),
+        ("url", jstr(&p.url)),
+    ]))
+}
+
+/// A pull request just opened, as grove views it: what gh says of it if it
+/// could (fresh), else what grove knows (number, base, head, title, draft),
+/// named and laid out as the idea was, its local branch branch.
+pub fn opened_pr(
+    fresh: ResPr,
+    number: i64,
+    base: Str,
+    branch: Str,
+    title: Str,
+    draft: bool,
+    idea: Idea,
+) -> Result<Pr, String> {
+    let mut p = match fresh {
+        ResPr::Ok(p) => p,
+        ResPr::Err(_) => {
+            let mut p = blank_pr(number);
+            p.base = base;
+            p.head = branch.clone();
+            p.title = title;
+            p.draft = draft;
+            p.state = s("OPEN");
+            p
+        }
+    };
+    p.name = if idea.name.is_empty() {
+        p.title.clone()
+    } else {
+        idea.name
+    };
+    p.sections = idea.sections;
+    p.branch = branch;
+    Ok(p)
+}
+
+/// The promotion in r, which must be Ok.
+pub fn unwrap_promotion(r: ResPromotion) -> Result<Promotion, String> {
+    match r {
+        ResPromotion::Ok(p) => Ok(p),
+        ResPromotion::Err(e) => Err(e.msg.to_string()),
+    }
+}
+
+/// Whether r is Ok.
+pub fn is_ok(r: ResString) -> Result<bool, String> {
+    Ok(matches!(r, ResString::Ok(_)))
+}
+
+/// What deleting a merged pull request's branch did: "" if it went, here
+/// and on the remote, else what's left.
+pub fn deleted_text(branch: Str, local: ResString, remote: ResString) -> Result<Str, String> {
+    let mut out = String::new();
+    if let ResString::Err(_) = remote {
+        out.push_str("; its remote branch wasn't deleted (it may be gone already)");
+    }
+    if let ResString::Err(_) = local {
+        out.push_str(&format!(
+            "; {branch} is kept here (it's checked out, or not merged here)"
+        ));
+    }
+    Ok(out.into())
+}
