@@ -1,0 +1,525 @@
+// grove's pull requests on GitHub (#44), through `gh`: whether they're on,
+// keeping the viewed ones up to date, viewing and stopping viewing one, the
+// picker's list, and preferences. Pull requests are on when gh resolves the
+// repository (`gh repo view`), checked when grove starts and on every
+// refresh; off, the page says nothing unless a remote is on a GitHub host
+// gh could serve, and then once, in a toast, what's missing.
+//   POST /api/prs/refresh {}                          mode, the toast, and viewed pull requests brought up to date
+//   POST /api/prs/list {author?, status?, updated?}   the picker's rows (filters remembered)
+//   POST /api/prs/view {number}                       views a pull request: a node and a worktree, its id
+//   POST /api/prs/unview {id, yes?}                   stops viewing one, discarding its ideas (yes: confirmed)
+//   POST /api/prefs {key, value}                      a preference
+//
+// A viewed pull request merged on GitHub, by grove or anyone else, goes when
+// grove next sees it (RetirePr): its node and worktree go, grove fetches,
+// its parent's branch (HEAD's, or the pull request it was stacked on)
+// fast-forwards to its remote branch, and its ideas move onto its parent,
+// rebased past its commits. One closed without merging goes the same way,
+// but its ideas just move to HEAD, flagged for attention.
+
+// What a refresh did: on, why (off) and the toast to show ("" for none),
+// and what happened to viewed pull requests (merged, closed), a line each.
+func RefreshJson(mode: PrMode, toast: string, said: []string): Json = "prs_leaf.rs:refresh_json";
+// The path of grove's preferences: grove/prefs.toml in the common git
+// directory.
+func PrefsPath(common: string): string = "prs_leaf.rs:prefs_path";
+// Reads grove/prefs.toml: its string keys.
+func ParsePrefs(text: string): map[string]string = "prs_leaf.rs:parse_prefs";
+// Writes preferences as TOML.
+func PrefsToml(m: map[string]string): string = "prs_leaf.rs:prefs_toml";
+// Whether key is a preference grove keeps: toast_off, picker_author,
+// picker_status, picker_updated or merge_method.
+func ValidPref(key: string): bool = "prs_leaf.rs:valid_pref";
+// The preference key in m, or d if it's missing or "".
+func PrefOr(m: map[string]string, key: string, d: string): string = "prs_leaf.rs:pref_or";
+// The pull request in what `gh pr view --json` printed.
+func ParsePrView(text: string): Res<Pr> = "prs_leaf.rs:parse_pr_view";
+// A viewed pull request with fresh details from gh (its title, base, checks
+// and the rest), keeping its name (unless that was its old title), sections
+// and local branch; base_pr is the number of the open pull request (in open)
+// whose branch its base is, 0 if none's is.
+func Refreshed(p: Pr, fresh: Pr, open: []Pr): Pr = "prs_leaf.rs:refreshed";
+// The pull request of prs with this number, as a one-item list, or none.
+func OpenOne(prs: []Pr, id: string): []Pr = "prs_leaf.rs:open_one";
+// What a command says when pull requests are off: why, as PrMode has it.
+func ModeError(m: PrMode): string = "prs_leaf.rs:mode_error";
+// The picker's rows: the open pull requests (prs) that pass the filters,
+// each stacked under the one whose branch its base is (depth), parents
+// before their children, the most recently updated first. author: me (the
+// viewer's), any, or logins separated by commas; status as the picker's;
+// updated: 30d (in the 30 days before now, in seconds) or any. viewed: the
+// ids of the viewed pull requests, marked. Also the authors of every open
+// pull request, for picking people, the viewer, and the filters used.
+func PrRows(prs: []Pr, viewer: string, author: string, status: string, updated: string, now: int, viewed: []string): Json = "prs_leaf.rs:pr_rows";
+// Whether filters are ones the picker knows; an error saying which isn't.
+func CheckFilters(author: string, status: string, updated: string): string = "prs_leaf.rs:check_filters";
+// The ids of prs.
+func PrIds(prs: []Pr): []string = "prs_leaf.rs:pr_ids";
+// The worktree that has branch checked out, in the output of `git worktree
+// list --porcelain`; "" if none has.
+func BranchWorktree(porcelain: string, branch: string): string = "prs_leaf.rs:branch_worktree";
+// Whether path is one of grove's worktrees: under grove/worktrees in the
+// common git directory.
+func IsGroveWorktree(common: string, path: string): bool = "prs_leaf.rs:is_grove_worktree";
+// What became of a viewed pull request that went: merged into its base or
+// closed, and where its ideas went.
+func RetiredText(p: Pr, merged: bool, to: string, moved: int, skipped: []string, kept: string): string = "prs_leaf.rs:retired_text";
+
+// Checks whether pull requests are on (PrModeOf), and keeps it for the tree:
+// "on", or why they're off.
+proc CheckMode(repo: Repo): PrMode {
+	CheckMode -> PrModeOf(repo = this.repo);
+	PrModeOf switch {
+		(this.on) -> Grove.Keep(key = "mode", value = "on"),
+		else -> Grove.Keep(key = "mode", value = this.why) as Off
+	};
+	Grove.Keep -> id(PrModeOf);
+	Off -> id(PrModeOf);
+}
+
+// Gives whether pull requests are on: on if grove last found them on (it
+// checks again on each refresh), else checking (CheckMode); an error
+// saying why (ModeError) if they're off.
+proc NeedPrs(repo: Repo): Res<string> {
+	NeedPrs -> Grove.Kept(key = "mode");
+	Grove.Kept switch {
+		(this == "on") -> id(Ok("on")),
+		else -> CheckMode(repo = NeedPrs.repo)
+	};
+	CheckMode switch {
+		(this.on) -> id(Ok("on")),
+		else -> id(Err(GroveErr(msg = ModeError(m = this))))
+	};
+}
+
+// Loads grove's preferences (grove/prefs.toml); none if it has none.
+proc LoadPrefs(repo: Repo): map[string]string {
+	LoadPrefs -> Files.Read(path = PrefsPath(common = this.repo.common));
+	Files.Read switch {
+		Ok(text) -> id(ParsePrefs(text = text)),
+		Err(_) -> id(ParsePrefs(text = ""))
+	};
+}
+
+// Stores a preference (ValidPref), giving its key.
+proc SetPref(s: { repo: Repo, key: string, value: string }): Res<string> {
+	SetPref switch {
+		(!ValidPref(key = this.s.key)) -> id(Err(GroveErr(msg = "no preference " + this.s.key))),
+		else -> LoadPrefs(repo = this.s.repo)
+	};
+	LoadPrefs -> Grove.Store(common = SetPref.s.repo.common, path = PrefsPath(common = SetPref.s.repo.common), text = PrefsToml(m = this + [SetPref.s.key: SetPref.s.value]));
+	Grove.Store switch {
+		Ok(_) -> id(Ok(SetPref.s.key)),
+		Err(e) -> id(Err(GroveErr(msg = "cannot save preferences: " + e.msg)))
+	};
+}
+
+// Brings the viewed pull requests up to date: checks whether pull requests
+// are on (CheckMode), and if so fetches, reads the open ones with gh, and
+// stores each viewed one's details (UpdatePrs), retiring those merged or
+// closed. Off, it gives the toast once per run of grove (unless it was
+// turned off for the repository, toast_off). Gives what it did
+// (RefreshJson).
+proc RefreshPrs(repo: Repo): Res<Json> {
+	RefreshPrs -> CheckMode(repo = this.repo);
+	CheckMode switch {
+		(this.on) -> LoadPrs(repo = RefreshPrs.repo),
+		else -> LoadPrefs(repo = RefreshPrs.repo)
+	};
+	LoadPrefs -> Grove.Kept(key = "toasted");
+	Grove.Kept switch {
+		(this == "" && CheckMode.toast != "" && PrefOr(m = LoadPrefs, key = "toast_off", d = "") != "1") -> Grove.Keep(key = "toasted", value = "1"),
+		else -> id(Ok(RefreshJson(mode = CheckMode, toast = "", said = [])))
+	};
+	Grove.Keep -> id(Ok(RefreshJson(mode = CheckMode, toast = CheckMode.toast, said = [])));
+	LoadPrs switch {
+		Ok(ps) -> switch {
+			(ps.len == 0) -> id(Ok(RefreshJson(mode = CheckMode, toast = "", said = []))),
+			else -> Grove.Git(dir = RefreshPrs.repo.top, args = ["fetch", "--all", "--prune", "--quiet"]) as Fetch
+		},
+		Err(e) -> id(Err(e))
+	};
+	Fetch -> Grove.Gh(dir = RefreshPrs.repo.top, args = ["pr", "list", "--state", "open", "--limit", "500", "--json", PrFields(n = 0)]) as Listed;
+	Listed switch {
+		Ok(text) -> id(ParsePrList(text = text)) as Open,
+		Err(e) -> id(Err(GroveErr(msg = "gh pr list: " + e.msg)))
+	};
+	Open switch {
+		Ok(xs) -> UpdatePrs(s = { repo = RefreshPrs.repo, prs = UnwrapPrs(r = LoadPrs), open = xs, i = 0, said = [] }),
+		Err(e) -> id(Err(e))
+	};
+	UpdatePrs -> id(Ok(RefreshJson(mode = CheckMode, toast = "", said = this)));
+}
+
+// Updates each viewed pull request of prs in turn: one still open (in open)
+// gets its fresh details (Refreshed); any other is asked about (`gh pr
+// view`), and retired (RetirePr) if it was merged or closed. Gives what
+// happened to those retired, or why they couldn't be.
+proc UpdatePrs(s: { repo: Repo, prs: []Pr, open: []Pr, i: int, said: []string }): []string {
+	UpdatePrs switch {
+		(this.s.i == this.s.prs.len) -> id(this.s.said),
+		(OpenOne(prs = this.s.open, id = this.s.prs[this.s.i].id).len > 0) -> SavePr(s = { repo = this.s.repo, pr = Refreshed(p = this.s.prs[this.s.i], fresh = OpenOne(prs = this.s.open, id = this.s.prs[this.s.i].id)[0], open = this.s.open) }),
+		else -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "view", Itoa(i = this.s.prs[this.s.i].number), "--json", PrFields(n = 0)]) as Asked
+	};
+	SavePr -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Saved;
+	Asked switch {
+		Ok(text) -> id(ParsePrView(text = text)) as Got,
+		Err(_) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Unknown
+	};
+	Got switch {
+		Ok(p) -> switch {
+			(p.state == "MERGED" || p.state == "CLOSED") -> RetirePr(s = { repo = UpdatePrs.s.repo, id = UpdatePrs.s.prs[UpdatePrs.s.i].id, merged = p.state == "MERGED" }),
+			else -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Open
+		},
+		Err(_) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Unreadable
+	};
+	RetirePr switch {
+		Ok(text) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1, said = UpdatePrs.s.said + [text] }) as Retired,
+		Err(e) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1, said = UpdatePrs.s.said + [e.msg] }) as Failed
+	};
+}
+
+// Takes away a viewed pull request that was merged or closed on GitHub: its
+// worktree closes if grove made it (unless it has changes that aren't
+// committed: then it stays viewed, flagged for attention, until they're
+// gone), what grove started there stops, and its node goes. Merged, grove
+// fetches and its parent's branch (HEAD's, or the viewed pull request's it
+// was stacked on) fast-forwards to its remote branch in the parent's
+// worktree; then its ideas move onto its parent and are rebased there
+// (Restack), past its commits even after a squash. If the parent couldn't
+// fast-forward (changes in the way), it's flagged, and the ideas only move,
+// flagged too. Closed, its ideas move to HEAD, flagged. Gives what it did.
+proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
+	RetirePr -> LoadForest(repo = this.s.repo) as Before;
+	Before switch {
+		Ok(f) -> id(FindPr(prs = f.prs, id = RetirePr.s.id)) as Found,
+		Err(e) -> id(Err(e))
+	};
+	Found switch {
+		Ok(p) -> id(p) as P,
+		Err(e) -> id(Err(e))
+	};
+	P -> Grove.Git(dir = RetirePr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	Worktrees switch {
+		Ok(out) -> id(PrWorktreeOf(porcelain = out, p = P)) as Wt,
+		Err(e) -> id(Err(e))
+	};
+	Wt switch {
+		(this != "" && IsGroveWorktree(common = RetirePr.s.repo.common, path = this)) -> Grove.Git(dir = this, args = ["status", "--porcelain"]) as Dirty,
+		else -> id(this) as Closed
+	};
+	Dirty switch {
+		Ok(out) -> switch {
+			(out != "") -> Grove.SetStatus(id = RetirePr.s.id, state = "attention", message = "#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ", but " + Wt + " has changes that aren't committed: commit or remove them, and grove closes it") as Busy,
+			else -> Grove.Git(dir = RetirePr.s.repo.top, args = ["worktree", "remove", Wt]) as Remove
+		},
+		Err(e) -> id(Err(e))
+	};
+	Busy -> id(Ok("#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ": it stays until the changes in " + Wt + " are committed or removed"));
+	Remove switch {
+		Ok(_) -> id(Wt) as Closed,
+		Err(e) -> id(Err(GroveErr(msg = "cannot close #" + Itoa(i = P.number) + "'s worktree: " + e.msg)))
+	};
+	Closed -> Interiors.Stop(worktree = this);
+	Interiors.Stop for each (P.sections) -> Term.Kill(id = this.term) as Killed;
+	Killed collect each (Killed) -> Grove.SetStatus(id = RetirePr.s.id, state = "", message = "");
+	Grove.SetStatus -> Grove.Remove(common = RetirePr.s.repo.common, path = PrPath(common = RetirePr.s.repo.common, id = RetirePr.s.id));
+	Grove.Remove switch {
+		Ok(_) -> switch {
+			(RetirePr.s.merged && !PrLoose(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id)) -> Grove.Git(dir = RetirePr.s.repo.top, args = ["fetch", "--all", "--prune", "--quiet"]) as Fetch,
+			else -> id(false) as Moved
+		},
+		Err(e) -> id(Err(GroveErr(msg = "cannot forget #" + Itoa(i = P.number) + ": " + e.msg)))
+	};
+	Fetch -> IdeaWorktree(s = { repo = RetirePr.s.repo, id = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id) }) as ParentDir;
+	ParentDir switch {
+		Ok(dir) -> Grove.Git(dir = dir, args = ["merge", "--ff-only", "--quiet", "@{upstream}"]) as Forward,
+		Err(e) -> id(false) as Moved
+	};
+	Forward switch {
+		Ok(_) -> id(true) as Moved,
+		Err(e) -> Grove.SetStatus(id = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id), state = "attention", message = "Not fast-forwarded after #" + Itoa(i = P.number) + " was merged: " + e.msg) as Stuck
+	};
+	Stuck -> id(false) as Moved;
+	Moved -> id(OrStr(a = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id), d = "")) as To;
+	To -> Reparent(s = { repo = RetirePr.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), to = Pick(yes = Moved, a = this, b = ""), i = 0 });
+	Reparent switch {
+		Ok(_) -> switch {
+			(Moved) -> LoadForest(repo = RetirePr.s.repo) as After,
+			else -> FlagEach(s = { repo = RetirePr.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), message = "#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ": this idea moved to " + NodeLabel(f = UnwrapForest(r = Before), id = "") + " without a rebase; check it's still wanted", i = 0 })
+		},
+		Err(e) -> id(Err(e))
+	};
+	FlagEach -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = ""), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = [], kept = "")));
+	After switch {
+		Ok(f) -> Restack(s = { repo = RetirePr.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = To)), i = 0, skipped = [] }),
+		Err(e) -> id(Err(e))
+	};
+	Restack -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = To), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = this, kept = "")));
+}
+
+// How many of xs are active, not discarded or merged.
+func LiveCount(xs: []Idea): int = "prs_leaf.rs:live_count";
+// merged or closed.
+func MergedOrClosed(merged: bool): string = "prs_leaf.rs:merged_or_closed";
+// a if yes, else b.
+func Pick(yes: bool, a: string, b: string): string = "prs_leaf.rs:pick";
+
+// Flags each idea of xs for attention with message.
+proc FlagEach(s: { repo: Repo, xs: []Idea, message: string, i: int }): int {
+	FlagEach switch {
+		(this.s.i == this.s.xs.len) -> id(this.s.i),
+		else -> Grove.SetStatus(id = this.s.xs[this.s.i].id, state = "attention", message = this.s.message)
+	};
+	Grove.SetStatus -> FlagEach(s = { ..FlagEach.s, i = FlagEach.s.i + 1 });
+}
+
+// Views an open pull request: asks gh for it, gives it a worktree (the one
+// its branch is checked out in already, or grove's, grove/worktrees/pr@<n>),
+// and stores it with HEAD's sections. A branch of the repository's own with
+// no local branch yet is fetched from HEAD's remote and checked out there
+// with git alone, tracking it; a fork's, or one with a local branch, by
+// `gh pr checkout`. Refuses one viewed already, and one that isn't open.
+// Gives its id.
+proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
+	ViewPr switch {
+		(this.s.number <= 0) -> id(Err(GroveErr(msg = "name a pull request by its number, such as 42"))),
+		else -> NeedPrs(repo = this.s.repo)
+	};
+	NeedPrs switch {
+		Ok(_) -> LoadPr(s = { repo = ViewPr.s.repo, id = PrId(number = ViewPr.s.number) }),
+		Err(e) -> id(Err(e))
+	};
+	LoadPr switch {
+		Ok(_) -> id(Err(GroveErr(msg = "#" + Itoa(i = ViewPr.s.number) + " is viewed already"))),
+		Err(_) -> Grove.Gh(dir = ViewPr.s.repo.top, args = ["pr", "view", Itoa(i = ViewPr.s.number), "--json", PrFields(n = 0)]) as Asked
+	};
+	Asked switch {
+		Ok(text) -> id(ParsePrView(text = text)) as Got,
+		Err(e) -> id(Err(GroveErr(msg = "cannot find #" + Itoa(i = ViewPr.s.number) + ": " + e.msg)))
+	};
+	Got switch {
+		Ok(p) -> switch {
+			(p.state != "OPEN") -> id(Err(GroveErr(msg = "#" + Itoa(i = ViewPr.s.number) + " is " + Lower(text = p.state) + ": only open pull requests are viewed"))),
+			else -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees
+		},
+		Err(e) -> id(Err(e))
+	};
+	Worktrees switch {
+		Ok(out) -> switch {
+			(!UnwrapOnePr(r = Got).cross && BranchWorktree(porcelain = out, branch = UnwrapOnePr(r = Got).head) != "") -> id(UnwrapOnePr(r = Got).head) as Branch,
+			(UnwrapOnePr(r = Got).cross) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add,
+			else -> Grove.Git(dir = ViewPr.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/" + UnwrapOnePr(r = Got).head]) as Local
+		},
+		Err(e) -> id(Err(e))
+	};
+	Local switch {
+		Ok(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add,
+		Err(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["rev-parse", "--abbrev-ref", "@{upstream}"]) as Up
+	};
+	Up -> id(RemoteOf(upstream = this)) as Remote;
+	Remote -> Grove.Git(dir = ViewPr.s.repo.top, args = ["fetch", "--quiet", this, "+refs/heads/" + UnwrapOnePr(r = Got).head + ":refs/remotes/" + this + "/" + UnwrapOnePr(r = Got).head]) as Fetched;
+	Fetched switch {
+		Ok(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--quiet", "--track", "-b", UnwrapOnePr(r = Got).head, PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number)), Remote + "/" + UnwrapOnePr(r = Got).head]) as Made,
+		Err(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add
+	};
+	Made switch {
+		Ok(_) -> id(UnwrapOnePr(r = Got).head) as Branch,
+		Err(e) -> id(Err(GroveErr(msg = "cannot make a worktree for #" + Itoa(i = ViewPr.s.number) + ": " + e.msg)))
+	};
+	Add switch {
+		Ok(_) -> Grove.Gh(dir = PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number)), args = ["pr", "checkout", Itoa(i = ViewPr.s.number)]) as Checkout,
+		Err(e) -> id(Err(GroveErr(msg = "cannot make a worktree for #" + Itoa(i = ViewPr.s.number) + ": " + e.msg)))
+	};
+	Checkout switch {
+		Ok(_) -> Grove.Git(dir = PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number)), args = ["symbolic-ref", "--short", "HEAD"]) as Checked,
+		Err(e) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "remove", "--force", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Undo
+	};
+	Undo -> id(Err(GroveErr(msg = "gh pr checkout " + Itoa(i = ViewPr.s.number) + " failed: " + UnwrapErr(r = Checkout))));
+	Checked switch {
+		Ok(b) -> id(b) as Branch,
+		Err(e) -> id(Err(GroveErr(msg = "gh pr checkout left no branch checked out: " + e.msg)))
+	};
+	Branch -> LoadIdea(s = { repo = ViewPr.s.repo, id = "" });
+	LoadIdea switch {
+		Ok(root) -> id(FreshSections(xs = root.sections)) as Secs,
+		Err(e) -> id(Err(e))
+	};
+	Secs -> id(UnwrapOnePr(r = Got)) as Fresh;
+	Fresh -> SavePr(s = { repo = ViewPr.s.repo, pr = { ..Fresh, sections = Secs, branch = Branch } });
+}
+
+// Lower case.
+func Lower(text: string): string = "prs_leaf.rs:lower";
+
+// Stops viewing a pull request: discards the ideas on it (DiscardEach), as
+// discarding does, closes its worktree if grove made it, stops what grove
+// started there, and forgets it. With ideas on it that are active, refuses
+// unless yes (confirmed). Refuses, changing nothing, if any of those ideas,
+// or its worktree, has changes that aren't committed. The pull request
+// itself, and its branch, are left as they are. Gives its id.
+proc UnviewPr(s: { repo: Repo, id: string, yes: bool }): Res<string> {
+	UnviewPr -> LoadForest(repo = this.s.repo);
+	LoadForest switch {
+		Ok(f) -> id(FindPr(prs = f.prs, id = UnviewPr.s.id)) as Found,
+		Err(e) -> id(Err(e))
+	};
+	Found switch {
+		Ok(p) -> id(p) as P,
+		Err(e) -> id(Err(e))
+	};
+	P -> Grove.Git(dir = UnviewPr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	Worktrees switch {
+		Ok(out) -> id(ActiveNames(xs = Beneath(xs = UnwrapForest(r = LoadForest).ideas, id = UnviewPr.s.id), porcelain = out)) as Live,
+		Err(e) -> id(Err(e))
+	};
+	Live switch {
+		(this.len > 0 && !UnviewPr.s.yes) -> id(Err(GroveErr(msg = "#" + Itoa(i = P.number) + " has ideas on it (" + JoinWith(xs = this, sep = ", ") + "): stopping viewing it discards them, so it needs confirming (grove unview " + Itoa(i = P.number) + " --yes, or in grove's tree)"))),
+		else -> DirtyOnes(s = { repo = UnviewPr.s.repo, xs = Beneath(xs = UnwrapForest(r = LoadForest).ideas, id = UnviewPr.s.id), i = 0, acc = [] })
+	};
+	DirtyOnes switch {
+		(this.len > 0) -> id(Err(GroveErr(msg = "nothing was changed: these have changes that aren't committed: " + JoinWith(xs = this, sep = ", ")))),
+		else -> id(PrWorktreeOf(porcelain = UnwrapR2(r = Worktrees), p = P)) as Wt
+	};
+	Wt switch {
+		(this != "" && IsGroveWorktree(common = UnviewPr.s.repo.common, path = this)) -> Grove.Git(dir = this, args = ["status", "--porcelain"]) as Dirty,
+		else -> DiscardEach(s = { repo = UnviewPr.s.repo, xs = Beneath(xs = UnwrapForest(r = LoadForest).ideas, id = UnviewPr.s.id), i = 0 })
+	};
+	Dirty switch {
+		Ok(out) -> switch {
+			(out != "") -> id(Err(GroveErr(msg = "nothing was changed: #" + Itoa(i = P.number) + " has changes that aren't committed in " + Wt))),
+			else -> DiscardEach(s = { repo = UnviewPr.s.repo, xs = Beneath(xs = UnwrapForest(r = LoadForest).ideas, id = UnviewPr.s.id), i = 0 })
+		},
+		Err(e) -> id(Err(e))
+	};
+	DiscardEach switch {
+		Ok(_) -> switch {
+			(Wt != "" && IsGroveWorktree(common = UnviewPr.s.repo.common, path = Wt)) -> Grove.Git(dir = UnviewPr.s.repo.top, args = ["worktree", "remove", Wt]) as Remove,
+			else -> id(Wt) as Closed
+		},
+		Err(e) -> id(Err(GroveErr(msg = "cannot stop viewing #" + Itoa(i = P.number) + ": " + e.msg)))
+	};
+	Remove switch {
+		Ok(_) -> id(Wt) as Closed,
+		Err(e) -> id(Err(GroveErr(msg = "cannot stop viewing #" + Itoa(i = P.number) + ": its ideas are discarded, but its worktree stays: " + e.msg)))
+	};
+	Closed -> Interiors.Stop(worktree = this);
+	Interiors.Stop for each (P.sections) -> Term.Kill(id = this.term) as Killed;
+	Killed collect each (Killed) -> Grove.SetStatus(id = P.id, state = "", message = "");
+	Grove.SetStatus -> Grove.Remove(common = UnviewPr.s.repo.common, path = PrPath(common = UnviewPr.s.repo.common, id = P.id));
+	Grove.Remove switch {
+		Ok(_) -> id(Ok(P.id)),
+		Err(e) -> id(Err(GroveErr(msg = "cannot forget #" + Itoa(i = P.number) + ": " + e.msg)))
+	};
+}
+
+// The filters the picker (or grove prs) uses: those given, each "" falling
+// back on the one remembered (picker_author, picker_status,
+// picker_updated), then on the defaults: me, any status, the last 30 days.
+type Filters = { author: string, status: string, updated: string };
+
+// The picker's rows (PrRows) for filters: the open pull requests, from gh,
+// that pass them, stacked by base, the viewed ones marked. With save, the
+// filters given are remembered for next time. An error if pull requests are
+// off, or a filter isn't one the picker knows.
+proc ListPrs(s: { repo: Repo, want: Filters, save: bool }): Res<Json> {
+	ListPrs switch {
+		(CheckFilters(author = this.s.want.author, status = this.s.want.status, updated = this.s.want.updated) != "") -> id(Err(GroveErr(msg = CheckFilters(author = this.s.want.author, status = this.s.want.status, updated = this.s.want.updated)))),
+		else -> NeedPrs(repo = this.s.repo)
+	};
+	NeedPrs switch {
+		Ok(_) -> LoadPrefs(repo = ListPrs.s.repo),
+		Err(e) -> id(Err(e))
+	};
+	LoadPrefs -> id({ author = OrStr(a = ListPrs.s.want.author, d = PrefOr(m = this, key = "picker_author", d = "me")), status = OrStr(a = ListPrs.s.want.status, d = PrefOr(m = this, key = "picker_status", d = "any")), updated = OrStr(a = ListPrs.s.want.updated, d = PrefOr(m = this, key = "picker_updated", d = "30d")) }) as F;
+	F switch {
+		(ListPrs.s.save) -> Grove.Store(common = ListPrs.s.repo.common, path = PrefsPath(common = ListPrs.s.repo.common), text = PrefsToml(m = LoadPrefs + ["picker_author": this.author, "picker_status": this.status, "picker_updated": this.updated])) as Saved,
+		else -> Grove.Kept(key = "viewer")
+	};
+	Saved -> Grove.Kept(key = "viewer");
+	Grove.Kept switch {
+		(this != "") -> id(this) as Viewer,
+		else -> Grove.Gh(dir = ListPrs.s.repo.top, args = ["api", "user", "--jq", ".login"]) as Login
+	};
+	Login switch {
+		Ok(l) -> Grove.Keep(key = "viewer", value = l),
+		Err(_) -> id("") as Viewer
+	};
+	Grove.Keep -> id(this) as Viewer;
+	Viewer -> Grove.Gh(dir = ListPrs.s.repo.top, args = ["pr", "list", "--state", "open", "--limit", "500", "--json", PrFields(n = 0)]) as Listed;
+	Listed switch {
+		Ok(text) -> id(ParsePrList(text = text)) as Open,
+		Err(e) -> id(Err(GroveErr(msg = "gh pr list: " + e.msg)))
+	};
+	Open switch {
+		Ok(xs) -> LoadPrs(repo = ListPrs.s.repo),
+		Err(e) -> id(Err(e))
+	};
+	LoadPrs switch {
+		Ok(ps) -> Grove.Now(n = 0),
+		Err(e) -> id(Err(e))
+	};
+	Grove.Now -> id(Ok(PrRows(prs = UnwrapPrs(r = Open), viewer = Viewer, author = F.author, status = F.status, updated = F.updated, now = this, viewed = PrIds(prs = UnwrapPrs(r = LoadPrs)))));
+}
+
+// A number in j, or d if it has none there.
+func IntOr(j: Json, key: string, d: int): int = "prs_leaf.rs:int_or";
+// The answer to a route that gives Json: it, or the error.
+func JsonAnswer(r: Res<Json>): HttpResponse = "prs_leaf.rs:json_answer";
+
+// Serves POST /api/prs/refresh {}: checks whether pull requests are on, and
+// brings the viewed ones up to date (RefreshPrs).
+proc PrRefreshRoute(req: HttpRequest): HttpResponse {
+	PrRefreshRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> RefreshPrs(repo = w.repo)
+	};
+	RefreshPrs -> Grove.Changed(n = 0);
+	Grove.Changed -> id(JsonAnswer(r = RefreshPrs));
+}
+
+// Serves POST /api/prs/list {author?, status?, updated?}: the picker's rows
+// (ListPrs), remembering the filters.
+proc PrListRoute(req: HttpRequest): HttpResponse {
+	PrListRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> ListPrs(s = { repo = w.repo, want = { author = StrOr(j = w.j, key = "author", d = ""), status = StrOr(j = w.j, key = "status", d = ""), updated = StrOr(j = w.j, key = "updated", d = "") }, save = true })
+	};
+	ListPrs -> id(JsonAnswer(r = this));
+}
+
+// Serves POST /api/prs/view {number}: views the pull request (ViewPr), its
+// id.
+proc PrViewRoute(req: HttpRequest): HttpResponse {
+	PrViewRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> ViewPr(s = { repo = w.repo, number = IntOr(j = w.j, key = "number", d = 0) })
+	};
+	ViewPr -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Answer(r = ViewPr, key = "id"));
+}
+
+// Serves POST /api/prs/unview {id, yes?}: stops viewing the pull request
+// (UnviewPr), its id. Confirming (yes) is for people only.
+proc PrUnviewRoute(req: HttpRequest): HttpResponse {
+	PrUnviewRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> UnviewPr(s = { repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")), yes = BoolOr(j = w.j, key = "yes", d = false) })
+	};
+	UnviewPr -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Answer(r = UnviewPr, key = "id"));
+}
+
+// Serves POST /api/prefs {key, value}: stores a preference (SetPref).
+proc PrefsRoute(req: HttpRequest): HttpResponse {
+	PrefsRoute -> GroveWrite(req = this.req);
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> SetPref(s = { repo = w.repo, key = StrOr(j = w.j, key = "key", d = ""), value = StrOr(j = w.j, key = "value", d = "") })
+	};
+	SetPref -> id(Answer(r = this, key = "key"));
+}

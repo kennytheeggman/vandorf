@@ -79,26 +79,22 @@ fn ideas_are_branches_with_worktrees() {
     let denied = req("POST", "/api/ideas/branch", "", "wrong", r#"{"from": ""}"#);
     assert_eq!(denied.status, 403);
 
-    // At first, the repository itself, a hub, and the checked-out branch,
-    // pinned, in the main worktree.
+    // At first, HEAD: the checked-out branch, in the repository's own
+    // worktree, named after it. Pull requests are off until grove checks.
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    let name = dir.file_name().unwrap().to_str().unwrap();
     let top = dir.to_str().unwrap();
-    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"","fork":"","head":"","id":"","kind":"hub","name":"{name}","parent":null,"pin":"","sections":[],"status":"active","worktree":"{top}"}},{{"agent":null,"behind":false,"branch":"main","fork":"","head":"{head}","id":"branch@main","kind":"branch","name":"main","parent":"","pin":"branch@main","ref":"main","sections":[],"status":"active","worktree":"{top}"}}]"#)), "{tree}");
+    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
     assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"}]"#), "{tree}");
-    let pin = std::fs::read_to_string(common.join("grove/pins/branch@main.toml")).unwrap();
-    assert!(pin.contains("id = \"branch@main\"\nkind = \"branch\"\nref = \"main\"\nname = \"main\"\n"), "{pin}");
+    assert!(tree.contains(r#""prs":{"on":false,"why":""}"#), "{tree}");
 
-    // Branching from a pin: a branch idea/<id>, a worktree with its base,
-    // metadata. The repository itself is no git source to branch from.
-    let hub = req("POST", "/api/ideas/branch", "", &token, r#"{"from": ""}"#);
-    assert_eq!(hub.body, r#"{"error":"the repository itself isn't a git source: branch from a pin or an idea","ok":false}"#);
-    let a = id_of(&req("POST", "/api/ideas/branch", "", &token, r#"{"from": "branch@main", "name": "first try"}"#).body);
+    // Branching from HEAD: a branch idea/<id>, a worktree with its base,
+    // metadata.
+    let a = id_of(&req("POST", "/api/ideas/branch", "", &token, r#"{"from": "", "name": "first try"}"#).body);
     let wt = common.join("grove/worktrees").join(&a);
     assert_eq!(git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]), format!("idea/{a}"));
     assert_eq!(git(&wt, &["rev-parse", "refs/worktree/base"]), head);
     let meta = std::fs::read_to_string(common.join(format!("grove/ideas/{a}.toml"))).unwrap();
-    assert!(meta.contains("name = \"first try\"\nparent = \"branch@main\"\n"), "{meta}");
+    assert!(meta.contains("name = \"first try\"\nparent = \"\"\n"), "{meta}");
 
     // A layout is stored, and a child idea starts with its parent's
     // interiors, without its terminals.
@@ -106,7 +102,7 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(lay.body, format!(r#"{{"id":"{a}","ok":true}}"#));
     let b = id_of(&req("POST", "/api/ideas/branch", "", &token, &format!(r#"{{"from": "{a}"}}"#)).body);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","pin":"branch@main","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active","top":"""#)), "{tree}");
     for (body, err) in [
         (r#"{"id": "../x", "sections": []}"#, "invalid idea id: ../x"),
         (r#"{"id": "nobranch", "sections": []}"#, "no such idea: nobranch"),
@@ -126,9 +122,9 @@ fn ideas_are_branches_with_worktrees() {
     assert!(!wt.exists());
     assert_eq!(git(&dir, &["rev-parse", &format!("idea/{a}")]), head);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"branch@main","pin":"branch@main","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","worktree":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
     // Its child went with it, and still hangs from it.
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","pin":"branch@main","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"""#)), "{tree}");
     let again = req("POST", "/api/ideas/discard", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.body.contains("has no worktree"), "{}", again.body);
     assert_eq!(req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#)).status, 200);
@@ -136,31 +132,30 @@ fn ideas_are_branches_with_worktrees() {
     let twice = req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert_eq!(twice.body, format!(r#"{{"error":"idea {a} isn't discarded","ok":false}}"#));
     let root = req("POST", "/api/ideas/discard", "", &token, r#"{"id": ""}"#);
-    assert_eq!(root.body, r#"{"error":"the repository itself can't be discarded","ok":false}"#);
+    assert_eq!(root.body, r#"{"error":"HEAD can't be discarded","ok":false}"#);
 
-    // Renaming, a pin too; a pin keeps its sections. The repository itself
-    // has neither.
-    assert_eq!(req("POST", "/api/ideas/rename", "", &token, r#"{"id": "branch@main", "name": "trunk"}"#).status, 200);
-    let lay = req("POST", "/api/ideas/layout", "", &token, r#"{"id": "branch@main", "sections": [{"interior": "terminal"}]}"#);
-    assert_eq!(lay.body, r#"{"id":"branch@main","ok":true}"#);
-    assert!(req("GET", "/api/ideas", "", "", "").body.contains(r#""id":"branch@main","kind":"branch","name":"trunk","parent":"","pin":"branch@main","ref":"main","sections":[{"expanded":true,"interior":"terminal","term":0}]"#));
-    let hub = req("POST", "/api/ideas/rename", "", &token, r#"{"id": "", "name": "x"}"#);
-    assert_eq!(hub.body, r#"{"error":"the repository itself isn't renamed: rename a pin or an idea","ok":false}"#);
+    // Renaming HEAD, and its sections, kept in root.toml.
+    assert_eq!(req("POST", "/api/ideas/rename", "", &token, r#"{"id": "", "name": "trunk"}"#).status, 200);
+    let lay = req("POST", "/api/ideas/layout", "", &token, r#"{"id": "", "sections": [{"interior": "terminal"}]}"#);
+    assert_eq!(lay.body, r#"{"id":"","ok":true}"#);
+    assert!(req("GET", "/api/ideas", "", "", "").body.contains(r#""id":"","kind":"head","name":"trunk","parent":null,"sections":[{"expanded":true,"interior":"terminal","term":0}]"#));
+    assert!(std::fs::read_to_string(common.join("grove/root.toml")).unwrap().contains("name = \"trunk\""));
     for (path, body, err) in [
-        ("discard", r#"{"id": "branch@main"}"#, "a pin isn't discarded: unpin it, which discards the ideas on it"),
-        ("merge", r#"{"id": "branch@main"}"#, "ideas are merged into their pin; a pin isn't merged into anything"),
-        ("rebase", r#"{"id": "branch@main"}"#, "a pin has no parent to rebase onto: its ideas rebase onto it"),
-        ("rename", r#"{"id": "branch@nope", "name": "x"}"#, "no pin branch@nope"),
+        ("discard", r#"{"id": "pr@7"}"#, "a pull request isn't discarded: stop viewing it, which discards the ideas on it"),
+        ("merge", r#"{"id": ""}"#, "ideas are merged into HEAD or a pull request; a pull request is merged on GitHub (Merge PR, grove merge #<number>)"),
+        ("rebase", r#"{"id": ""}"#, "HEAD has no parent to rebase onto: its ideas and pull requests rebase onto it"),
+        ("rename", r#"{"id": "pr@7", "name": "x"}"#, "#7 isn't viewed"),
+        ("branch", r#"{"from": "pr@7"}"#, "#7 isn't viewed"),
     ] {
         let r = req("POST", &format!("/api/ideas/{path}"), "", &token, body);
         assert_eq!((r.status, r.body), (400, format!(r#"{{"error":"{err}","ok":false}}"#)), "{path}");
     }
 
-    // A branch made outside grove is an idea too, hanging from the pin it
-    // forks from: here the only one.
+    // A branch made outside grove is an idea too, hanging from the node it
+    // forks from: here HEAD.
     git(&dir, &["branch", "idea/byhand"]);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"branch@main","pin":"branch@main","rebaseFailure":"","rebasing":false,"sections":[],"status":"discarded""#), "{tree}");
+    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"","rebaseFailure":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
 
     // Interiors from the repository's manifest: they can replace the IDE's
     // entry, not the terminal's, and add their own after.
@@ -331,17 +326,26 @@ fn agents_branch_from_the_command_line() {
     let common = dir.join(".git");
 
     // Without a grove running: the commands work on the repository, and say
-    // grove wasn't told. Discarding is left to people.
+    // grove wasn't told. Merging and discarding are left to people: not for
+    // agents, which have $GROVE_TOKEN.
     let (ok, out) = grove(&dir, &[], &["branch", "first", "--no-terminal"]);
-    assert!(ok && out.starts_with("branched idea ") && out.contains(" (first) from branch@main\n") && out.contains("grove wasn't told (no $GROVE_URL"), "{out}");
+    assert!(ok && out.starts_with("branched idea ") && out.contains(" (first) from HEAD\n") && out.contains("grove wasn't told (no $GROVE_URL"), "{out}");
     let a = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
     let wt = common.join("grove/worktrees").join(&a);
     let (ok, out) = grove(&wt, &[], &["current"]);
-    assert!(ok && out.starts_with(&format!("id:       {a}\nname:     first\nbranch:   idea/{a}\n")) && out.contains("\nparent:   branch@main\npin:      branch@main (branch main)\n"), "{out}");
+    assert!(ok && out.starts_with(&format!("id:        {a}\nname:      first\nbranch:    idea/{a}\n")) && out.contains("\nparent:    HEAD (main)\ntop:       HEAD (main)\n"), "{out}");
     let (ok, out) = grove(&wt, &[], &["list"]);
-    assert!(ok && out.starts_with("  branch@main  main\n") && out.contains(&format!("\n*   {a}")), "{out}");
-    let (ok, out) = grove(&wt, &[], &["discard"]);
+    assert!(ok && out.starts_with("  HEAD        main  (main)\n") && out.contains(&format!("\n*   {a}")), "{out}");
+    let (ok, out) = grove(&dir, &[], &["current"]);
+    assert!(ok && out.starts_with("id:        HEAD\nname:      main\nbranch:    main\n"), "{out}");
+    let (ok, out) = grove(&wt, &[("GROVE_TOKEN", "t")], &["discard", &a]);
     assert!(!ok && out.contains("discarding is left to people"), "{out}");
+    let (ok, out) = grove(&wt, &[("GROVE_TOKEN", "t")], &["merge", "--json"]);
+    assert_eq!((ok, out.split('\n').next().unwrap()), (false, r#"{"error":"merging is left to people: merge in grove's tree (right-click the node), or run grove merge outside grove's terminals; grove rebase gets an idea ready","ok":false}"#));
+    let (ok, out) = grove(&wt, &[], &["current", "--json"]);
+    assert!(ok && out.starts_with(&format!(r#"{{"agent":null,"behind":false,"branch":"idea/{a}","#)), "{out}");
+    let (ok, out) = grove(&wt, &[], &["prs"]);
+    assert!(!ok && out.contains("no GitHub remote"), "{out}");
     let (ok, out) = grove(&wt, &[], &["bogus"]);
     assert_eq!((ok, out.as_str()), (false, "error: unknown command bogus (see grove help)\n"));
     let (ok, out) = grove(&wt, &[], &["branch", "--run", "x", "--no-terminal"]);
@@ -522,8 +526,8 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert!(!wt(&b).exists());
     assert_eq!(idea_in(port, "B").0, "merged");
     assert!(wt(&c).join("idea-b.txt").exists() && wt(&c).join("idea-c.txt").exists());
-    assert_eq!(idea_in(port, "C"), ("active".into(), false, false, String::new(), "branch@main".into()));
-    assert_eq!(idea_in(port, "D"), ("active".into(), true, false, String::new(), "branch@main".into()));
+    assert_eq!(idea_in(port, "C"), ("active".into(), false, false, String::new(), "".into()));
+    assert_eq!(idea_in(port, "D"), ("active".into(), true, false, String::new(), "".into()));
     let failed_rebase = || call(port, "GET", "/api/ideas", "", "").1.contains("Not rebased onto its parent");
     assert!(failed_rebase());
     assert_eq!(git(&wt(&d), &["status", "--porcelain"]), "");
@@ -602,7 +606,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     git(&wt(&d), &["add", "idea-a.txt"]);
     let (ok, out) = grove(&wt(&d), &env, &["rebase", "--continue"]);
     assert!(ok && out.starts_with(&format!("rebased: {d}")), "{out}");
-    assert_eq!(idea_in(port, "D"), ("active".into(), false, false, String::new(), "branch@main".into()));
+    assert_eq!(idea_in(port, "D"), ("active".into(), false, false, String::new(), "".into()));
 
     // Discarding C takes the idea under it too.
     let (ok, out) = grove(&wt(&c), &env, &["branch", "E", "--no-terminal"]);
@@ -696,10 +700,10 @@ fn merging_leaves_ideas_merged_by_hand_alone() {
     assert_eq!(idea_in(port, "E").0, "merged");
     assert_eq!(head(&format!("idea/{h}")), h_head);
     assert_eq!(idea_in(port, "H").0, "merged");
-    assert_eq!(idea_in(port, "G"), ("active".into(), false, false, String::new(), "branch@main".into()));
+    assert_eq!(idea_in(port, "G"), ("active".into(), false, false, String::new(), "".into()));
     assert_eq!(std::fs::read_to_string(wt(&g).join("idea-e.txt")).unwrap(), "edited\n");
     assert!(wt(&g).join("idea-f.txt").exists() && wt(&g).join("idea-g.txt").exists());
-    assert_eq!(idea_in(port, "P"), ("active".into(), false, false, String::new(), "branch@main".into()));
+    assert_eq!(idea_in(port, "P"), ("active".into(), false, false, String::new(), "".into()));
     assert_eq!(git(&dir, &["rev-list", "--count", &format!("HEAD..idea/{p}")]), "1");
     assert_eq!(std::fs::read_to_string(wt(&p).join("idea-p.txt")).unwrap(), "edited\n");
 
@@ -716,219 +720,356 @@ fn merging_leaves_ideas_merged_by_hand_alone() {
 }
 
 #[test]
-fn pins_are_the_git_sources() {
+fn pins_move_over_to_head() {
     let dir = repo_named("grove-pins-test");
     let common = dir.join(".git");
     let wt = |id: &str| common.join("grove/worktrees").join(id);
     let head = git(&dir, &["rev-parse", "HEAD"]);
-    // A branch dev, a commit ahead of main, and an annotated tag at main.
+    // A branch dev, a commit ahead of main, and a tag at main.
     git(&dir, &["checkout", "-qb", "dev"]);
     std::fs::write(dir.join("dev.txt"), "dev\n").unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-qm", "dev"]);
     git(&dir, &["checkout", "-q", "main"]);
-    git(&dir, &["tag", "-a", "v1", "-m", "v1"]);
-    let dev0 = git(&dir, &["rev-parse", "dev"]);
+    git(&dir, &["tag", "v1"]);
 
-    // From before pins: the root's name and sections in root.toml, an idea
-    // on the root, and one on that.
-    std::fs::create_dir_all(common.join("grove/ideas")).unwrap();
-    std::fs::write(common.join("grove/root.toml"), "name = \"trunk\"\n\n[[sections]]\ninterior = \"terminal\"\nexpanded = false\nterm = 0\n").unwrap();
-    for (id, parent) in [("old", ""), ("kid", "old")] {
-        git(&dir, &["worktree", "add", "-q", "-b", &format!("idea/{id}"), wt(id).to_str().unwrap(), "HEAD"]);
-        std::fs::write(common.join(format!("grove/ideas/{id}.toml")), format!("id = \"{id}\"\nname = \"{id}\"\nparent = \"{parent}\"\nfork = \"{head}\"\nstatus = \"active\"\n")).unwrap();
-    }
-    let (_server, port, token) = serve(&dir, &[]);
-
-    // The first read pins the checked-out branch, with the root's name and
-    // sections, and the ideas on the root hang from it, one ring out.
-    let tree = call(port, "GET", "/api/ideas", "", "").1;
-    assert!(tree.contains(r#""id":"branch@main","kind":"branch","name":"trunk","parent":"","pin":"branch@main","ref":"main","sections":[{"expanded":false,"interior":"terminal","term":0}],"status":"active""#), "{tree}");
-    assert_eq!(idea_in(port, "old"), ("active".into(), false, false, String::new(), "branch@main".into()));
-    assert_eq!(idea_in(port, "kid").4, "old");
-    let meta = std::fs::read_to_string(common.join("grove/ideas/old.toml")).unwrap();
-    assert!(meta.contains("parent = \"branch@main\""), "{meta}");
-    assert!(common.join("grove/pins/branch@main.toml").exists());
-
-    // Pins in the metadata: a branch, a tag (named), a commit.
+    // Pins from #35: main's (renamed, with sections), dev's, and v1's with a
+    // worktree of grove's; an idea on main's pin, one on dev's, and one on
+    // that.
     let pins = common.join("grove/pins");
+    std::fs::create_dir_all(&pins).unwrap();
+    std::fs::create_dir_all(common.join("grove/ideas")).unwrap();
+    std::fs::write(pins.join("branch@main.toml"), "kind = \"branch\"\nref = \"main\"\nname = \"trunk\"\n\n[[sections]]\ninterior = \"terminal\"\nexpanded = false\nterm = 0\n").unwrap();
     std::fs::write(pins.join("branch@dev.toml"), "kind = \"branch\"\nref = \"dev\"\n").unwrap();
-    std::fs::write(pins.join("tag@v1.toml"), "kind = \"tag\"\nref = \"v1\"\nname = \"release\"\n").unwrap();
-    std::fs::write(pins.join(format!("commit@{dev0}.toml")), format!("kind = \"commit\"\nref = \"{dev0}\"\n")).unwrap();
+    std::fs::write(pins.join("tag@v1.toml"), "kind = \"tag\"\nref = \"v1\"\n").unwrap();
+    git(&dir, &["worktree", "add", "-q", "--detach", wt("tag@v1").to_str().unwrap(), "v1"]);
+    for (id, parent, at) in [("old", "branch@main", "main"), ("ondev", "branch@dev", "dev"), ("kid", "ondev", "dev")] {
+        git(&dir, &["worktree", "add", "-q", "-b", &format!("idea/{id}"), wt(id).to_str().unwrap(), at]);
+        let fork = git(&dir, &["rev-parse", at]);
+        std::fs::write(common.join(format!("grove/ideas/{id}.toml")), format!("id = \"{id}\"\nname = \"{id}\"\nparent = \"{parent}\"\nfork = \"{fork}\"\nstatus = \"active\"\n")).unwrap();
+    }
+    // No gh: pull requests are off, so no pin becomes one.
+    let (_server, port, _token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+
+    // The first read moves them over: main's pin gives HEAD its name and
+    // sections, and its idea hangs from HEAD; dev's and v1's are dropped,
+    // v1's worktree with it, and dev's ideas hang from the node they fork
+    // from, HEAD.
     let tree = call(port, "GET", "/api/ideas", "", "").1;
-    assert!(tree.contains(&format!(r#""head":"{dev0}","id":"branch@dev","kind":"branch","name":"dev","parent":"","pin":"branch@dev","ref":"dev","sections":[],"status":"active","worktree":"""#)), "{tree}");
-    assert!(tree.contains(&format!(r#""branch":"","fork":"","head":"{head}","id":"tag@v1","kind":"tag","name":"release""#)), "{tree}");
-    assert!(tree.contains(&format!(r#""id":"commit@{dev0}","kind":"commit","name":"{}""#, &dev0[..8])), "{tree}");
+    assert!(tree.contains(&format!(r#""head":"{head}","id":"","kind":"head","name":"trunk","parent":null,"sections":[{{"expanded":false,"interior":"terminal","term":0}}]"#)), "{tree}");
+    assert_eq!(idea_in(port, "old"), ("active".into(), false, false, String::new(), "".into()));
+    assert_eq!(idea_in(port, "ondev").4, "");
+    assert_eq!(idea_in(port, "kid").4, "ondev");
+    assert!(std::fs::read_to_string(common.join("grove/ideas/old.toml")).unwrap().contains("parent = \"\""));
+    assert!(!wt("tag@v1").exists());
+    assert_eq!(std::fs::read_dir(&pins).unwrap().count(), 0);
+    assert!(std::fs::read_to_string(common.join("grove/root.toml")).unwrap().contains("name = \"trunk\""));
 
-    // Hand-made idea branches hang from the pin they fork from, or the
-    // checked-out branch's when that's unclear.
-    git(&dir, &["branch", "idea/hand1", "dev"]);
-    git(&dir, &["branch", "idea/hand2", "main"]);
-    assert_eq!(idea_in(port, "hand1").4, "branch@dev");
-    assert_eq!(idea_in(port, "hand2").4, "branch@main");
+    // grove pin is gone.
+    let (ok, out) = grove(&dir, &[], &["pin", "dev"]);
+    assert!(!ok && out.contains("unknown command pin"), "{out}");
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
-    // Branching from dev, and merging into it: dev fast-forwards in a
-    // worktree of grove's, main stays, and the other idea on dev is rebased.
-    let branch = |from: &str, name: &str, file: &str| -> String {
-        let (_, out) = call(port, "POST", "/api/ideas/branch", &token, &format!(r#"{{"from": "{from}", "name": "{name}"}}"#));
-        let id = id_of(&out);
-        std::fs::write(wt(&id).join(file), format!("{name}\n")).unwrap();
-        git(&wt(&id), &["add", "."]);
-        git(&wt(&id), &["commit", "-qm", name]);
-        id
-    };
-    let x = branch("branch@dev", "X", "x.txt");
-    let y = branch("branch@dev", "Y", "y.txt");
-    assert_eq!(git(&wt(&x), &["rev-parse", "refs/worktree/base"]), dev0);
-    assert_eq!(idea_in(port, "X"), ("active".into(), false, false, String::new(), "branch@dev".into()));
-    let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{x}"}}"#));
-    assert_eq!(status, 200, "{merged}");
-    assert!(merged.contains("merged X into dev; every other idea on it is up to date"), "{merged}");
-    let dev1 = git(&dir, &["rev-parse", "dev"]);
-    assert_eq!(dev1, git(&dir, &["rev-parse", &format!("idea/{x}")]));
-    assert_eq!(git(&dir, &["rev-parse", "main"]), head);
-    let devwt = wt("branch@dev");
-    assert_eq!(git(&devwt, &["symbolic-ref", "HEAD"]), "refs/heads/dev");
-    assert!(devwt.join("x.txt").exists() && !dir.join("x.txt").exists());
-    assert!(call(port, "GET", "/api/ideas", "", "").1.contains(&format!(r#""worktree":"{}""#, devwt.display())));
-    assert_eq!(idea_in(port, "X").0, "merged");
-    assert_eq!(idea_in(port, "Y"), ("active".into(), false, false, String::new(), "branch@dev".into()));
-    assert!(wt(&y).join("x.txt").exists());
-    // The ideas on main were left alone.
-    assert_eq!(git(&wt("old"), &["rev-parse", "HEAD"]), head);
+// A gh that answers from files in a directory of its own: each call's key is
+// its first two arguments, and its third if that's a number (pr-view-7);
+// $FAKE_GH/<key>.sh is run if there's one, else <key> printed, else it
+// fails. Every call is logged to $FAKE_GH/log.
+fn fake_gh(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{tag}-gh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    let gh = dir.join("bin/gh");
+    std::fs::write(&gh, r#"#!/bin/sh
+key="$1-$2"
+case "$3" in ''|*[!0-9]*) ;; *) key="$key-$3";; esac
+echo "$key $*" >> "$FAKE_GH/log"
+if [ -f "$FAKE_GH/$key.sh" ]; then exec sh "$FAKE_GH/$key.sh" "$@"; fi
+if [ -f "$FAKE_GH/$key" ]; then cat "$FAKE_GH/$key"; exit 0; fi
+echo "fake gh: nothing for $key" >&2
+exit 1
+"#).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
 
-    // Rebasing onto a pin that moved on.
-    std::fs::write(devwt.join("more.txt"), "more\n").unwrap();
-    git(&devwt, &["add", "."]);
-    git(&devwt, &["commit", "-qm", "more"]);
-    assert!(idea_in(port, "Y").1);
-    let (status, rebased) = call(port, "POST", "/api/ideas/rebase", &token, &format!(r#"{{"id": "{y}"}}"#));
-    assert_eq!(status, 200, "{rebased}");
-    assert!(!idea_in(port, "Y").1);
-    assert_eq!(git(&wt(&y), &["rev-parse", "refs/worktree/base"]), git(&dir, &["rev-parse", "dev"]));
+// A pull request as gh pr list --json prints it.
+fn gh_pr(number: i64, head: &str, base: &str, author: &str, state: &str) -> String {
+    format!(r#"{{"author":{{"login":"{author}"}},"baseRefName":"{base}","headRefName":"{head}","isCrossRepository":false,"isDraft":false,"mergeable":"MERGEABLE","number":{number},"reviewDecision":"APPROVED","state":"{state}","statusCheckRollup":[{{"conclusion":"SUCCESS","status":"COMPLETED"}}],"title":"PR {number}","updatedAt":"2026-12-18T10:00:00Z","url":"https://github.com/o/r/pull/{number}"}}"#)
+}
 
-    // Merged by hand means its commits are all in its pin: Y, merged into dev
-    // with git, though not into main, can be deleted.
-    git(&devwt, &["merge", "-q", "--ff-only", &format!("idea/{y}")]);
-    assert_eq!(idea_in(port, "Y").0, "merged");
-    let (_, deleted) = call(port, "POST", "/api/ideas/delete", &token, &format!(r#"{{"id": "{y}"}}"#));
-    assert!(deleted.contains(r#""ok":true"#), "{deleted}");
+#[test]
+fn viewing_pull_requests() {
+    let dir = repo_named("grove-prs-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-prs-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    // feat, a pull request into main, and feat2 stacked on it.
+    git(&dir, &["checkout", "-qb", "feat"]);
+    std::fs::write(dir.join("feat.txt"), "feat\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "feat"]);
+    git(&dir, &["push", "-q", "origin", "feat"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "feat"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    w("api-user", "me\n");
+    w("pr-list", &format!("[{},{}]", gh_pr(7, "feat", "main", "alice", "OPEN"), gh_pr(8, "feat2", "feat", "me", "OPEN")));
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
 
-    // A tag (or a commit) has no branch to merge into; its worktree, made
-    // when it's needed, is detached at it.
-    let z = branch("tag@v1", "Z", "z.txt");
-    assert_eq!(idea_in(port, "Z").4, "tag@v1");
-    let (_, refused) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{z}"}}"#));
-    assert!(refused.contains("release is a tag, with no branch to merge into: its ideas can be rebased onto it, not merged"), "{refused}");
-    let (_, term) = call(port, "POST", "/api/term?idea=tag%40v1", &token, "");
-    assert!(term.contains(r#""ok":true"#), "{term}");
-    assert_eq!(git(&wt("tag@v1"), &["rev-parse", "HEAD"]), head);
-    assert!(!Command::new("git").args(["symbolic-ref", "-q", "HEAD"]).current_dir(wt("tag@v1")).status().unwrap().success());
-    let (_, term) = call(port, "POST", &format!("/api/term?idea=commit%40{dev0}"), &token, "");
-    assert!(term.contains(r#""ok":true"#), "{term}");
-    assert_eq!(git(&wt(&format!("commit@{dev0}")), &["rev-parse", "HEAD"]), dev0);
+    // gh resolves the repository: pull requests are on.
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains(r#""ok":true,"on":true,"said":[],"toast":"""#), "{r}");
+    assert!(call(port, "GET", "/api/ideas", "", "").1.contains(r#""prs":{"on":true,"why":""}"#));
 
+    // The picker: mine by default, stacked by base; anyone's remembered.
+    let r = post("/api/prs/list", "{}");
+    assert!(r.contains(r#""number":8"#) && !r.contains(r#""number":7"#) && r.contains(r#""viewer":"me""#), "{r}");
+    let r = post("/api/prs/list", r#"{"author": "any", "updated": "any"}"#);
+    assert!(r.contains(r#""depth":0,"draft":false,"head":"feat","number":7"#) && r.contains(r#""depth":1,"draft":false,"head":"feat2","number":8"#), "{r}");
+    assert!(r.find(r#""number":7"#) < r.find(r#""number":8"#), "{r}");
+    let prefs = std::fs::read_to_string(common.join("grove/prefs.toml")).unwrap();
+    assert!(prefs.contains("picker_author = \"any\""), "{prefs}");
+    assert!(post("/api/prs/list", r#"{"status": "sideways"}"#).contains(r#""ok":false"#));
+
+    // Viewing #7: a node hanging from HEAD, its branch checked out in a
+    // worktree of grove's, fetched and tracked by git alone (no local
+    // branch yet, and not a fork's), with no second ask whether gh works.
+    let before = std::fs::read_to_string(gh.join("log")).unwrap();
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    let wt7 = common.join("grove/worktrees/pr@7");
+    assert_eq!(git(&wt7, &["rev-parse", "--abbrev-ref", "HEAD"]), "feat");
+    assert_eq!(git(&wt7, &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feat");
+    let log = std::fs::read_to_string(gh.join("log")).unwrap();
+    assert_eq!(&log[before.len()..], "pr-view-7 pr view 7 --json number,title,author,headRefName,baseRefName,isDraft,state,reviewDecision,statusCheckRollup,mergeable,updatedAt,url,isCrossRepository\n");
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    assert!(tree.contains(r#""author":"alice","base":"main","basePr":0,"#), "{tree}");
+    assert!(tree.contains(r#""id":"pr@7","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"PR 7","number":7,"parent":"","#), "{tree}");
+    assert!(post("/api/prs/view", r#"{"number": 7}"#).contains("#7 is viewed already"));
+
+    // An idea on it merges into its branch, which then has commits to push.
+    let a = id_of(&post("/api/ideas/branch", r#"{"from": "pr@7", "name": "fix"}"#));
+    let wa = common.join("grove/worktrees").join(&a);
+    assert_eq!(git(&wa, &["rev-parse", "HEAD"]), git(&wt7, &["rev-parse", "HEAD"]));
+    std::fs::write(wa.join("fix.txt"), "fix\n").unwrap();
+    git(&wa, &["add", "."]);
+    git(&wa, &["commit", "-qm", "fix"]);
+    let r = post("/api/ideas/merge", &format!(r#"{{"id": "{a}"}}"#));
+    assert!(r.contains("merged fix into #7") && r.contains("has commits to push"), "{r}");
+    assert_eq!(git(&wt7, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", &format!("idea/{a}")]));
+
+    // Stopping viewing it needs confirming with an idea on it.
+    let b = id_of(&post("/api/ideas/branch", r#"{"from": "pr@7"}"#));
+    assert!(post("/api/prs/unview", r#"{"id": "pr@7"}"#).contains("needs confirming"));
+    assert_eq!(post("/api/prs/unview", r#"{"id": "pr@7", "yes": true}"#), r#"{"id":"pr@7","ok":true}"#);
+    assert!(!wt7.exists() && !common.join("grove/prs/7.toml").exists());
+    assert_eq!(idea_in(port, &b).0, "discarded");
+
+    // Viewed again, then merged on GitHub: the next refresh takes it away,
+    // fast-forwards main, and moves its idea onto HEAD.
+    git(&dir, &["branch", "-qD", "feat"]);
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    id_of(&post("/api/ideas/branch", r#"{"from": "pr@7", "name": "later"}"#));
+    git(&dir, &["push", "-q", "origin", "refs/remotes/origin/feat:refs/heads/main"]);
+    w("pr-list", "[]");
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "MERGED"));
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 (PR 7) was merged into main; its idea moved to main"), "{r}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    assert!(!common.join("grove/prs/7.toml").exists() && !wt7.exists());
+    assert_eq!(idea_in(port, "later").4, "");
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
+#[test]
+fn without_gh_pull_requests_are_off() {
+    let dir = repo_named("grove-nogh-test");
+    git(&dir, &["remote", "add", "origin", "https://github.com/o/r.git"]);
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
+    // A GitHub remote and no gh: the toast says what to install, once.
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains(r#""on":false"#) && r.contains(r#""toast":"Install gh"#) && r.contains(r#""why":"gh not found""#), "{r}");
+    assert!(post("/api/prs/refresh", "{}").contains(r#""toast":"""#));
+    assert!(post("/api/prs/list", "{}").contains(r#""error":"gh not found"#));
+    assert!(post("/api/prs/view", r#"{"number": 3}"#).contains(r#""ok":false"#));
+    assert_eq!(post("/api/prefs", r#"{"key": "toast_off", "value": "1"}"#), r#"{"key":"toast_off","ok":true}"#);
+    assert!(post("/api/prefs", r#"{"key": "nope", "value": "1"}"#).contains("no preference nope"));
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn pinning_and_unpinning() {
-    let dir = repo_named("grove-pin-test");
+fn opening_and_merging_pull_requests() {
+    let dir = repo_named("grove-open-test");
     let common = dir.join(".git");
-    let wt = |id: &str| common.join("grove/worktrees").join(id);
-    let first = git(&dir, &["rev-parse", "HEAD"]);
-    git(&dir, &["branch", "feature/x"]);
-    git(&dir, &["branch", "dev"]);
-    git(&dir, &["tag", "v1"]);
-    std::fs::write(dir.join("b.txt"), "b\n").unwrap();
-    git(&dir, &["add", "."]);
-    git(&dir, &["commit", "-qm", "second"]);
-    let (_server, port, token) = serve(&dir, &[]);
-    let pin = |r: &str| call(port, "POST", "/api/pins/pin", &token, &format!(r#"{{"ref": "{r}"}}"#)).1;
-    let unpin = |id: &str| call(port, "POST", "/api/pins/unpin", &token, &format!(r#"{{"id": "{id}"}}"#)).1;
-    let tree = || call(port, "GET", "/api/ideas", "", "").1;
-    let detached = |dir: &Path| !Command::new("git").args(["symbolic-ref", "-q", "HEAD"]).current_dir(dir).status().unwrap().success();
+    let gh = fake_gh("grove-open-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r","squashMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":true}"#);
+    w("pr-create", "https://github.com/o/r/pull/9\n");
+    w("pr-view-9", &gh_pr(9, "try-a-cache", "main", "me", "OPEN"));
+    // Merging on GitHub: the branch lands on main.
+    w("pr-merge-9.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/try-a-cache\n", origin.display()));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
 
-    // A branch (its name needn't make a file name), a tag and a commit (by
-    // anything git finds it by), each with a worktree of grove's.
-    assert_eq!(pin("feature/x"), r#"{"id":"branch@feature/x","ok":true}"#);
-    assert!(common.join("grove/pins/branch@feature%2Fx.toml").exists());
-    assert_eq!(git(&wt("branch@feature%2Fx"), &["symbolic-ref", "HEAD"]), "refs/heads/feature/x");
-    assert_eq!(pin("refs/tags/v1"), r#"{"id":"tag@v1","ok":true}"#);
-    assert!(detached(&wt("tag@v1")) && git(&wt("tag@v1"), &["rev-parse", "HEAD"]) == first);
-    assert_eq!(pin("HEAD~1"), format!(r#"{{"id":"commit@{first}","ok":true}}"#));
-    assert!(detached(&wt(&format!("commit@{first}"))));
-    assert!(tree().contains(&format!(r#""id":"commit@{first}","kind":"commit","name":"{}","parent":"","pin":"commit@{first}","ref":"{first}""#, &first[..8])));
+    // The Open PR dialog: a branch named after the idea, into HEAD's.
+    let a = id_of(&post("/api/ideas/branch", r#"{"from": "", "name": "Try a cache"}"#));
+    let r = post("/api/prs/promote-info", &format!(r#"{{"id": "{a}"}}"#));
+    assert_eq!(r, format!(r#"{{"base":"main","branch":"try-a-cache","error":"","id":"{a}","invalid":false,"local":false,"ok":true,"parent":"main","remote":false,"title":"Try a cache"}}"#));
+    assert!(post("/api/prs/promote-info", &format!(r#"{{"id": "{a}", "branch": "main"}}"#)).contains(r#""local":true"#));
+    let open = format!(r#"{{"id": "{a}", "body": "Faster."}}"#);
+    assert!(post("/api/prs/open", &open).contains("has no commits that main hasn't"), "nothing to open");
+    let wa = common.join("grove/worktrees").join(&a);
+    std::fs::write(wa.join("cache.txt"), "cache\n").unwrap();
+    git(&wa, &["add", "."]);
+    git(&wa, &["commit", "-qm", "cache"]);
+    let kid = id_of(&post("/api/ideas/branch", &format!(r#"{{"from": "{a}", "name": "kid"}}"#)));
+    // An idea on an idea isn't opened as a pull request.
+    assert!(post("/api/prs/open", &format!(r#"{{"id": "{kid}"}}"#)).contains("is an idea on an idea"));
 
-    // Refused: one pinned already, an idea's branch, nothing; and the
-    // session's token is needed.
-    git(&dir, &["branch", "idea/zz", "main"]);
-    for (r, err) in [
-        ("main", "main is pinned already, as main"),
-        ("feature/x", "feature/x is pinned already, as feature/x"),
-        ("idea/zz", "idea/zz is an idea's branch: branch from the idea instead"),
-        ("refs/tags/nope", "nothing to pin: there's no tag nope"),
-        ("refs/heads/v1", "nothing to pin: there's no branch v1"),
-        ("nope", "nothing to pin: nope isn't a branch, a tag or a commit"),
-        ("", "name a branch, a tag or a commit to pin"),
-    ] {
-        assert_eq!(pin(r), format!(r#"{{"error":"{err}","ok":false}}"#), "{r}");
-    }
-    assert_eq!(call(port, "POST", "/api/pins/pin", "wrong", r#"{"ref": "dev"}"#).0, 403);
-    assert_eq!(call(port, "POST", "/api/pins/unpin", "wrong", r#"{"id": "tag@v1"}"#).0, 403);
+    // Opened: pushed, gh pr create into main, and the idea's node is the
+    // pull request's, in the same worktree, its idea on it.
+    assert_eq!(post("/api/prs/open", &open), r#"{"id":"pr@9","ok":true}"#);
+    let log = std::fs::read_to_string(gh.join("log")).unwrap();
+    assert!(log.contains("pr create --base main --head try-a-cache --title Try a cache --body Faster."), "{log}");
+    assert_eq!(git(&wa, &["rev-parse", "--abbrev-ref", "HEAD"]), "try-a-cache");
+    assert_eq!(git(&dir, &["ls-remote", "--heads", "origin", "try-a-cache"]).len() > 0, true);
+    assert!(!common.join(format!("grove/ideas/{a}.toml")).exists());
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    assert!(tree.contains(r#""id":"pr@9","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"Try a cache","number":9,"parent":"""#), "{tree}");
+    assert!(!tree.contains(&format!(r#""id":"{a}""#)), "{tree}");
+    assert_eq!(idea_in(port, "kid").4, "pr@9");
 
-    // The command line: grove pin, then grove current in the pin's worktree,
-    // branching from it by what it pins, and grove list.
-    let (ok, out) = grove(&dir, &[], &["pin", "dev"]);
-    assert!(ok && out.starts_with(&format!("pinned branch@dev\nworktree: {}\ngrove wasn't told", wt("branch@dev").display())), "{out}");
-    let (ok, out) = grove(&wt("branch@dev"), &[], &["current"]);
-    assert!(ok && out.starts_with("id:       branch@dev\nname:     dev\nbranch:   dev\n") && out.contains("\npin:      branch@dev (branch dev)\n"), "{out}");
-    let (ok, out) = grove(&wt("tag@v1"), &[], &["current"]);
-    assert!(ok && out.contains("branch:   (none: detached at the tag v1)\n"), "{out}");
-    let (ok, out) = grove(&dir, &[], &["branch", "on dev", "--from", "dev", "--no-terminal"]);
-    assert!(ok && out.contains(" (on dev) from branch@dev\n"), "{out}");
-    let d = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
-    let (ok, out) = grove(&wt(&d), &[], &["current"]);
-    assert!(ok && out.contains("\nparent:   branch@dev\npin:      branch@dev (branch dev)\n"), "{out}");
-    let (ok, out) = grove(&dir, &[], &["list"]);
-    assert!(ok && out.starts_with(&format!("  branch@dev  dev\n    {d}    on dev\n")) && out.contains("\n* branch@main  main\n"), "{out}");
+    // Push and pull its branch.
+    std::fs::write(wa.join("more.txt"), "more\n").unwrap();
+    git(&wa, &["add", "."]);
+    git(&wa, &["commit", "-qm", "more"]);
+    assert_eq!(post("/api/prs/push", r#"{"id": "pr@9"}"#), r#"{"message":"pushed 1 commits","ok":true}"#);
+    assert_eq!(post("/api/prs/push", r##"{"id": "#9"}"##), r#"{"message":"nothing to push","ok":true}"#);
+    assert_eq!(post("/api/prs/pull", r#"{"id": "pr@9"}"#), r#"{"message":"up to date","ok":true}"#);
 
-    // grove unpin leaves a pin with ideas on it to people; any other goes,
-    // named by what it pins, its worktree too.
-    let (ok, out) = grove(&dir, &[], &["unpin", "dev"]);
-    assert!(!ok && out.contains("unpinning branch@dev discards the ideas on it (on dev), which is left to people"), "{out}");
-    let (ok, out) = grove(&dir, &[], &["unpin", "nope"]);
-    assert!(!ok && out.contains("no pin nope: grove list shows the pins"), "{out}");
-    let (ok, out) = grove(&dir, &[], &["unpin", &first[..7]]);
-    assert!(ok && out.starts_with(&format!("unpinned commit@{first}")), "{out}");
-    assert!(!wt(&format!("commit@{first}")).exists() && !tree().contains(&format!(r#""id":"commit@{first}""#)));
+    // The Merge PR dialog: the methods allowed, squash first.
+    let r = post("/api/prs/merge-info", r#"{"id": "pr@9"}"#);
+    assert!(r.contains(r#""block":"","checks":"passing""#) && r.contains(r#""method":"squash","methods":["squash","rebase"]"#), "{r}");
+    assert!(post("/api/prs/merge", r#"{"id": "pr@9", "method": "merge"}"#).contains("doesn't allow merge merges"));
 
-    // Unpinning in the tree discards the pin's ideas, refused if any of them,
-    // or grove's worktree for the pin, has changes that aren't committed.
-    std::fs::write(wt(&d).join("wip"), "x").unwrap();
-    assert_eq!(unpin("branch@dev"), r#"{"error":"nothing was unpinned: these have changes that aren't committed: on dev","ok":false}"#);
-    std::fs::remove_file(wt(&d).join("wip")).unwrap();
-    std::fs::write(wt("branch@dev").join("wip"), "x").unwrap();
-    assert!(unpin("branch@dev").contains("nothing was unpinned: dev has changes that aren't committed in "));
-    std::fs::remove_file(wt("branch@dev").join("wip")).unwrap();
-    assert!(wt(&d).exists() && common.join("grove/pins/branch@dev.toml").exists());
-    assert_eq!(unpin("branch@dev"), r#"{"id":"branch@dev","ok":true}"#);
-    assert!(!wt(&d).exists() && !wt("branch@dev").exists() && !common.join("grove/pins/branch@dev.toml").exists());
-    assert_eq!(git(&dir, &["rev-parse", &format!("idea/{d}")]), first);
-    assert_eq!(idea_in(port, "on dev").0, "discarded");
-    assert!(!tree().contains(r#""id":"branch@dev""#));
-    assert_eq!(unpin("branch@dev"), r#"{"error":"no pin branch@dev","ok":false}"#);
-
-    // Unpinning the checked-out branch leaves the repository's own worktree,
-    // which then isn't a pin's until it's pinned again.
-    assert_eq!(unpin("branch@main"), r#"{"id":"branch@main","ok":true}"#);
-    assert!(dir.join("b.txt").exists());
-    let (ok, out) = grove(&dir, &[], &["current"]);
-    assert!(!ok && out.contains("the repository's own worktree isn't a pin's: pin its branch with grove pin main"), "{out}");
-    let (ok, out) = grove(&dir, &[], &["pin", "main"]);
-    assert!(ok && out.starts_with(&format!("pinned branch@main\nworktree: {}\n", dir.display())), "{out}");
-
+    // Merged: main fast-forwards, the branch goes here and on the remote,
+    // and its idea moves onto HEAD.
+    let r = post("/api/prs/merge", r#"{"id": "pr@9", "method": "rebase"}"#);
+    assert!(r.contains("merged #9 (rebase) on GitHub: #9 (PR 9) was merged into main; its idea moved to main"), "{r}");
+    assert!(!r.contains("kept here") && !r.contains("wasn't deleted"), "{r}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    assert!(git(&dir, &["ls-remote", "--heads", "origin", "try-a-cache"]).is_empty());
+    assert!(!wa.exists() && !common.join("grove/prs/9.toml").exists());
+    assert_eq!(idea_in(port, "kid").4, "");
+    assert!(std::fs::read_to_string(common.join("grove/prefs.toml")).unwrap().contains("merge_method = \"rebase\""));
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
+#[test]
+fn pull_requests_from_the_command_line() {
+    let dir = repo_named("grove-prcli-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-prcli-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    git(&dir, &["checkout", "-qb", "feat"]);
+    std::fs::write(dir.join("feat.txt"), "feat\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "feat"]);
+    git(&dir, &["push", "-q", "origin", "feat"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    // feat stays as a local branch: viewing leaves it to gh pr checkout.
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    w("api-user", "me\n");
+    w("pr-list", &format!("[{}]", gh_pr(7, "feat", "main", "alice", "OPEN")));
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
+    w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q feat && git branch -q -u origin/feat\n");
+    w("pr-merge-7.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/feat\n", origin.display()));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let env = [("PATH", path.as_str()), ("FAKE_GH", gh.to_str().unwrap())];
+
+    // The open pull requests, anyone's.
+    let (ok, out) = grove(&dir, &env, &["prs", "--author", "any", "--updated", "any"]);
+    assert_eq!((ok, out.as_str()), (true, "  #7     PR 7  (alice, feat → main; passing, approved)\n"));
+    let (ok, out) = grove(&dir, &env, &["prs", "--status", "sideways"]);
+    assert!(!ok && out.contains("sideways"), "{out}");
+
+    // An agent views it, and works in its worktree: current, branch from
+    // it, and push what it commits.
+    let agent = [env[0], env[1], ("GROVE_TOKEN", "t")];
+    let (ok, out) = grove(&dir, &agent, &["view", "7", "--json"]);
+    assert!(ok && out.starts_with(r#"{"id":"pr@7","message":"viewing #7 in "#), "{out}");
+    let wt7 = common.join("grove/worktrees/pr@7");
+    assert!(std::fs::read_to_string(gh.join("log")).unwrap().contains("\npr-checkout-7 pr checkout 7\n"));
+    let (ok, out) = grove(&wt7, &env, &["current"]);
+    assert!(ok && out.starts_with("id:        #7\nname:      PR 7\nbranch:    feat\n") && out.contains("\nbase:      main\n") && out.contains("\nchecks:    passing\nreview:    approved\nmergeable: mergeable\nahead:     0\nbehind:    0\n"), "{out}");
+    let (ok, out) = grove(&dir, &env, &["current", "#7", "--json"]);
+    assert!(ok && out.contains(r#""id":"pr@7","kind":"pr""#), "{out}");
+    let (ok, out) = grove(&dir, &env, &["prs", "--viewed"]);
+    assert!(ok && out.starts_with("* #7 "), "{out}");
+    let (ok, out) = grove(&wt7, &agent, &["branch", "--no-terminal", "kid"]);
+    assert!(ok && out.contains("(kid) from #7"), "{out}");
+    std::fs::write(wt7.join("more.txt"), "more\n").unwrap();
+    git(&wt7, &["add", "."]);
+    git(&wt7, &["commit", "-qm", "more"]);
+    let (ok, out) = grove(&wt7, &agent, &["push"]);
+    assert!(ok && out.starts_with("pushed 1 commits"), "{out}");
+    let (ok, out) = grove(&dir, &agent, &["push"]);
+    assert!(!ok && out.contains("is for a viewed pull request's branch"), "{out}");
+
+    // main moves on: #7 rebases onto it, and has commits to push again.
+    std::fs::write(dir.join("main.txt"), "main\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "main"]);
+    git(&dir, &["push", "-q", "origin", "main"]);
+    let (ok, out) = grove(&dir, &agent, &["rebase", "#7"]);
+    assert!(ok && out.starts_with("rebased (push it to update the pull request)"), "{out}");
+    assert!(git(&dir, &["merge-base", "--is-ancestor", "main", "feat"]).is_empty());
+    let (ok, out) = grove(&wt7, &agent, &["push", "--json"]);
+    assert!(ok && out.starts_with(r#"{"id":"pr@7","message":"pushed 3 commits, replacing 2 (it was rebased)"#), "{out}");
+
+    // Agents can't merge it, or stop viewing it with its idea on it; people
+    // can.
+    let (ok, out) = grove(&dir, &agent, &["unview", "7", "--yes"]);
+    assert!(!ok && out.contains("left to people"), "{out}");
+    let (ok, out) = grove(&dir, &agent, &["merge", "#7"]);
+    assert!(!ok && out.contains("merging is left to people"), "{out}");
+    let (ok, out) = grove(&dir, &env, &["merge", "#7", "--method", "squash"]);
+    assert!(ok && out.starts_with("merged #7 (squash) on GitHub: #7 (PR 7) was merged into main; its idea moved to main"), "{out}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    let (ok, out) = grove(&dir, &env, &["list"]);
+    assert!(ok && out.starts_with("* HEAD        main  (main)\n    ") && out.contains(" kid") && !out.contains("#7"), "{out}");
+
+    // Without gh, pull request commands say so.
+    let (ok, out) = grove(&dir, &[("PATH", "/usr/bin:/bin")], &["view", "7", "--json"]);
+    assert!(!ok && out.starts_with(r#"{"error":"gh not found"#), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
 }

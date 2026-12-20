@@ -1,0 +1,473 @@
+// grove's map around HEAD (#44): the branch checked out in the repository's
+// own worktree is the middle of the map, ring 0, id "". Around it are the
+// pull requests a person chose to view, from `gh` (github.sys), each on the
+// ring after the one its base is on: HEAD's if its base is HEAD's branch, a
+// viewed pull request's if its base is that one's branch, else HEAD's, on a
+// loose edge. Ideas hang from HEAD, a pull request or another idea. HEAD
+// keeps its name and sections in grove/root.toml, a viewed pull request in
+// grove/prs/<number>.toml, as an idea does in grove/ideas/<id>.toml. A pull
+// request has a worktree for its interiors and terminals: the one its local
+// branch is checked out in, or else grove's, grove/worktrees/pr@<number>.
+//
+// A pull request's id is pr@<number>. An idea's id can't have an @, so the
+// two never meet. Pins (#35) are gone: the first time grove reads a
+// repository that has them (grove/pins), the checked-out branch's pin gives
+// HEAD its name and sections, a branch pin whose branch has an open pull
+// request becomes that viewed pull request, and the others are dropped, their
+// worktrees closed if grove made them and they're clean (MigratePins).
+
+// A viewed pull request, as stored (details as gh last gave them). number:
+// its number; name: grove's name for it, its title unless renamed; head and
+// base: its branch and the branch it's to merge into, on GitHub; base_pr: the
+// open pull request whose branch base is (0 for none); branch: the local
+// branch its worktree has checked out; state: OPEN, MERGED or CLOSED; checks:
+// passing, failing, pending or "" for none; review: APPROVED,
+// CHANGES_REQUESTED, REVIEW_REQUIRED or ""; mergeable: MERGEABLE,
+// CONFLICTING or UNKNOWN; updated: when it last changed (ISO 8601); cross:
+// whether its branch is in another repository (a fork's).
+type Pr = { id: string, number: int, name: string, title: string, author: string, head: string, base: string, base_pr: int, branch: string, url: string, draft: bool, state: string, checks: string, review: string, mergeable: string, updated: string, cross: bool, sections: []Section };
+
+// A pin, from before pull requests (#35): its id (kind@ref), its metadata's
+// file name in grove/pins, its kind (branch, tag or commit), ref, name and
+// sections.
+type OldPin = { id: string, file: string, kind: string, ref: string, name: string, sections: []Section };
+
+// HEAD, the viewed pull requests and the ideas, as grove reads them: root,
+// HEAD's name and sections (grove/root.toml); each node's head by id (HEAD's
+// commit for "", a pull request's local branch's; "" for none), each idea
+// with metadata or a branch, its parent resolved (LoadForest), the idea
+// branches (lines "refs/heads/idea/<id> <commit>" of `git for-each-ref`),
+// and main, the branch checked out in the repository's own worktree ("" when
+// it's detached).
+type Forest = { root: Idea, prs: []Pr, heads: map[string]string, ideas: []Idea, branches: string, main: string };
+
+// Whether pull requests are on: on when gh resolves the repository. Off, why
+// is what a command says (gh not found, gh auth login, gh repo set-default,
+// or no GitHub remote), toast what the page says once, "" for nothing, and
+// host the GitHub host concerned.
+type PrMode = { on: bool, why: string, toast: string, host: string };
+
+// Whether id is a viewed pull request's: pr@ and its number.
+func IsPrId(id: string): bool = "prs_leaf.rs:is_pr_id";
+// A pull request's id: pr@<number>.
+func PrId(number: int): string = "prs_leaf.rs:pr_id";
+// The pull request a name on the command line means: #42, 42 or pr@42 give
+// pr@42; "" for any other.
+func PrNamed(name: string): string = "prs_leaf.rs:pr_named";
+// The path of a viewed pull request's metadata: grove/prs/<number>.toml in
+// the common git directory.
+func PrPath(common: string, id: string): string = "prs_leaf.rs:pr_path";
+// The path grove gives a pull request's worktree when it makes one:
+// grove/worktrees/pr@<number> in the common git directory.
+func PrWorktreePath(common: string, id: string): string = "prs_leaf.rs:pr_worktree_path";
+// Reads a viewed pull request's metadata (file names it in errors), filling
+// what's missing (a name is its title, else #<number>).
+func ParsePr(text: string, file: string): Res<Pr> = "prs_leaf.rs:parse_pr";
+// Writes a viewed pull request's metadata as TOML.
+func PrToml(p: Pr): string = "prs_leaf.rs:pr_toml";
+// Finds a viewed pull request's worktree in the output of `git worktree list
+// --porcelain`: the one its local branch is checked out in; "" if there's
+// none.
+func PrWorktreeOf(porcelain: string, p: Pr): string = "prs_leaf.rs:pr_worktree_of";
+// The viewed pull request whose worktree (PrWorktreeOf) is top, in the
+// output of `git worktree list --porcelain`; "" if none's is.
+func PrAt(porcelain: string, prs: []Pr, top: string): string = "prs_leaf.rs:pr_at";
+// A pull request as an idea, for what they share: its id, name and
+// sections, with no parent or fork, active.
+func PrAsIdea(p: Pr): Idea = "prs_leaf.rs:pr_as_idea";
+// The node at the top of an idea's line in xs, its parents resolved: HEAD
+// ("") or the viewed pull request its line hangs from (id itself, if it's
+// one); "" for HEAD or when the line ends elsewhere.
+func TopOf(xs: []Idea, id: string): string = "prs_leaf.rs:top_of";
+// The viewed pull request of prs with this id; an error if there's none.
+func FindPr(prs: []Pr, id: string): Res<Pr> = "prs_leaf.rs:find_pr";
+// The ideas whose parent is neither HEAD (""), one of the viewed pull
+// requests, nor an idea with a branch (in lines of `git for-each-ref`, as
+// IdsOf reads them), or is the idea itself: made by hand, from pins, or
+// whose parent is gone.
+func Orphans(ideas: []Idea, prs: []Pr, branches: string): []Idea = "prs_leaf.rs:orphans";
+// The node an idea forks from, of ids (HEAD "" and the viewed pull
+// requests), given for each how many of the idea's commits it hasn't
+// (dists, -1 for one it can't be compared with): the one that has the most
+// of them; HEAD when that's unclear and HEAD is among the tied (or none can
+// be compared), else the first of the tie.
+func Nearest(ids: []string, dists: []int): string = "prs_leaf.rs:nearest";
+// The candidates an orphan idea may hang from: HEAD ("") and each viewed
+// pull request.
+func Candidates(prs: []Pr): []string = "prs_leaf.rs:candidates";
+// The pull requests in what `gh pr list --json` printed.
+func ParsePrList(text: string): Res<[]Pr> = "prs_leaf.rs:parse_pr_list";
+// The fields grove asks gh for, for `gh pr list --json` and `gh pr view
+// --json`.
+func PrFields(n: int): string = "prs_leaf.rs:pr_fields";
+// Whether pull requests are on, and if not why, from what gh and git said:
+// view, `gh repo view --json nameWithOwner` in the repository (on if it
+// worked); remotes, `git remote -v`; auth, `gh auth status`. Off, a remote
+// on github.com or a host gh knows gives a toast saying what's missing
+// (install gh, log in to the host, or set the default repository); with no
+// such remote it says nothing. why is what a command says: gh not found, gh
+// auth login, gh repo set-default, or no GitHub remote.
+func ModeOf(view: Res<string>, remotes: string, auth: Res<string>): PrMode = "prs_leaf.rs:mode_of";
+// Reads a pin's metadata, from before pull requests (file names it in
+// errors): its kind (branch, tag or commit), ref, name and sections.
+func ParseOldPin(text: string, file: string): Res<OldPin> = "prs_leaf.rs:parse_old_pin";
+// The path grove gave a pin's worktree: grove/worktrees/<file>, file being
+// its id with what isn't a letter, a digit, '.', '_', '-' or '@'
+// percent-encoded.
+func OldPinWorktree(common: string, id: string): string = "prs_leaf.rs:old_pin_worktree";
+// Whether the output of `git worktree list --porcelain` lists a worktree at
+// path.
+func HasWorktree(porcelain: string, path: string): bool = "prs_leaf.rs:has_worktree";
+// The head of the node id in heads, or "" if it has none.
+func HeadOf(heads: map[string]string, id: string): string = "grove_leaf.rs:head_of";
+// The head of an idea's branch, from lines of `git for-each-ref` as IdsOf
+// reads them; "" if it has none.
+func BranchHead(branches: string, id: string): string = "grove_leaf.rs:branch_head";
+// The ideas of xs, each whose id is in parents with that parent instead.
+func Adopted(xs: []Idea, parents: map[string]string): []Idea = "grove_leaf.rs:adopted";
+// The idea of xs with this id; an error if there's none.
+func FindIdea(xs: []Idea, id: string): Res<Idea> = "grove_leaf.rs:find_idea";
+// Every idea under id (HEAD, a pull request or an idea) in xs, children
+// before their parents.
+func Beneath(xs: []Idea, id: string): []Idea = "grove_leaf.rs:beneath";
+// The number git printed, or -1 if it failed.
+func CountOf(r: Res<string>): int = "grove_leaf.rs:count_of";
+// Whether a file name is a metadata file's: it ends in .toml.
+func IsToml(name: string): bool = "grove_leaf.rs:is_toml";
+// The names of the ideas of xs that are active: that have a worktree
+// (WorktreeOf) in the output of `git worktree list --porcelain`.
+func ActiveNames(xs: []Idea, porcelain: string): []string = "grove_leaf.rs:active_names";
+func UnwrapPrs(r: Res<[]Pr>): []Pr = "prs_leaf.rs:unwrap_prs";
+func UnwrapOnePr(r: Res<Pr>): Pr = "prs_leaf.rs:unwrap_pr";
+func UnwrapForest(r: Res<Forest>): Forest = "grove_leaf.rs:unwrap_forest";
+
+// Loads the viewed pull requests, in their files' order.
+proc LoadPrs(repo: Repo): Res<[]Pr> {
+	LoadPrs -> Grove.List(dir = JoinP(a = this.repo.common, b = "grove/prs"));
+	Grove.List -> ReadPrs(s = { repo = LoadPrs.repo, files = this, i = 0, acc = [] });
+}
+
+// Reads each viewed pull request's metadata (the files that end in .toml) in
+// turn.
+proc ReadPrs(s: { repo: Repo, files: []string, i: int, acc: []Pr }): Res<[]Pr> {
+	ReadPrs switch {
+		(this.s.i == this.s.files.len) -> id(Ok(this.s.acc)),
+		(!IsToml(name = this.s.files[this.s.i])) -> ReadPrs(s = { ..this.s, i = this.s.i + 1 }) as Skip,
+		else -> Files.Read(path = JoinP(a = JoinP(a = this.s.repo.common, b = "grove/prs"), b = this.s.files[this.s.i]))
+	};
+	Files.Read switch {
+		Ok(text) -> id(ParsePr(text = text, file = ReadPrs.s.files[ReadPrs.s.i])) as Parsed,
+		Err(e) -> id(Err(GroveErr(msg = "cannot read pull request " + ReadPrs.s.files[ReadPrs.s.i] + ": " + e.msg)))
+	};
+	Parsed switch {
+		Ok(p) -> ReadPrs(s = { ..ReadPrs.s, i = ReadPrs.s.i + 1, acc = ReadPrs.s.acc + [p] }),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// Loads a viewed pull request's metadata; an error if it isn't viewed.
+proc LoadPr(s: { repo: Repo, id: string }): Res<Pr> {
+	LoadPr switch {
+		(!IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "not a pull request: " + this.s.id))),
+		else -> Files.Read(path = PrPath(common = this.s.repo.common, id = this.s.id))
+	};
+	Files.Read switch {
+		Ok(text) -> id(ParsePr(text = text, file = LoadPr.s.id)),
+		Err(_) -> id(Err(GroveErr(msg = "#" + Itoa(i = PrNumber(id = LoadPr.s.id)) + " isn't viewed")))
+	};
+}
+
+// The number of a pull request's id (pr@<number>), 0 for none.
+func PrNumber(id: string): int = "prs_leaf.rs:pr_number_of_id";
+
+// Stores a viewed pull request's metadata, giving its id.
+proc SavePr(s: { repo: Repo, pr: Pr }): Res<string> {
+	SavePr -> Grove.Store(common = this.s.repo.common, path = PrPath(common = this.s.repo.common, id = this.s.pr.id), text = PrToml(p = this.s.pr));
+	Grove.Store switch {
+		Ok(_) -> id(Ok(SavePr.s.pr.id)),
+		Err(e) -> id(Err(GroveErr(msg = "cannot save #" + Itoa(i = SavePr.s.pr.number) + ": " + e.msg)))
+	};
+}
+
+// Gives a node's head: HEAD's commit for "", a pull request's local
+// branch's, an idea's branch's; an error if it has none.
+proc NodeHead(s: { repo: Repo, id: string }): Res<string> {
+	NodeHead switch {
+		(this.s.id == "") -> Grove.Git(dir = this.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) as Head,
+		(IsPrId(id = this.s.id)) -> LoadPr(s = this.s),
+		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/idea/" + this.s.id + "^{commit}"]) as Head
+	};
+	LoadPr switch {
+		Ok(p) -> Grove.Git(dir = NodeHead.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/" + p.branch + "^{commit}"]) as Head,
+		Err(e) -> id(Err(e))
+	};
+	Head switch {
+		Ok(h) -> id(Ok(h)),
+		Err(_) -> id(Err(GroveErr(msg = NoHead(id = NodeHead.s.id))))
+	};
+}
+
+// Why a node has no head: HEAD has no commit yet, a pull request's local
+// branch is gone, an idea has no branch.
+func NoHead(id: string): string = "prs_leaf.rs:no_head";
+
+// Each viewed pull request's head (NodeHead), by id, added to acc: "" for
+// one whose branch is gone.
+proc PrHeads(s: { repo: Repo, prs: []Pr, i: int, acc: map[string]string }): map[string]string {
+	PrHeads switch {
+		(this.s.i == this.s.prs.len) -> id(this.s.acc),
+		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/" + this.s.prs[this.s.i].branch + "^{commit}"])
+	};
+	Grove.Git -> PrHeads(s = { ..PrHeads.s, i = PrHeads.s.i + 1, acc = PrHeads.s.acc + [PrHeads.s.prs[PrHeads.s.i].id: OkOr(r = this, d = "")] });
+}
+
+// Gives a viewed pull request's worktree (PrWorktreeOf), first making
+// grove's if it has none: grove/worktrees/pr@<number> (PrWorktreePath) with
+// its local branch checked out.
+proc PrWorktree(s: { repo: Repo, pr: Pr }): Res<string> {
+	PrWorktree -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	Worktrees switch {
+		Ok(out) -> switch {
+			(PrWorktreeOf(porcelain = out, p = PrWorktree.s.pr) != "") -> id(Ok(PrWorktreeOf(porcelain = out, p = PrWorktree.s.pr))),
+			(PrWorktree.s.pr.branch == "") -> id(Err(GroveErr(msg = "#" + Itoa(i = PrWorktree.s.pr.number) + " has no local branch: stop viewing it and view it again"))),
+			else -> Grove.Git(dir = PrWorktree.s.repo.top, args = ["worktree", "add", PrWorktreePath(common = PrWorktree.s.repo.common, id = PrWorktree.s.pr.id), PrWorktree.s.pr.branch]) as Add
+		},
+		Err(e) -> id(Err(e))
+	};
+	Add switch {
+		Ok(_) -> id(Ok(PrWorktreePath(common = PrWorktree.s.repo.common, id = PrWorktree.s.pr.id))),
+		Err(e) -> id(Err(GroveErr(msg = "cannot make a worktree for #" + Itoa(i = PrWorktree.s.pr.number) + ": " + e.msg)))
+	};
+}
+
+// Reads HEAD, the viewed pull requests and the ideas (Forest), first moving
+// over pins if there are any (MigratePins). An idea hanging from HEAD, a
+// viewed pull request, or an idea with a branch keeps its parent; any other
+// (a branch idea/<x> made by hand, one from a pin, or one whose parent is
+// gone) hangs from the node it forks from (Nearest), so every idea is on a
+// line from HEAD or a pull request.
+proc LoadForest(repo: Repo): Res<Forest> {
+	LoadForest -> MigratePins(repo = this.repo);
+	MigratePins switch {
+		Ok(_) -> LoadPrs(repo = LoadForest.repo),
+		Err(e) -> id(Err(e))
+	};
+	LoadPrs switch {
+		Ok(ps) -> Grove.Git(dir = LoadForest.repo.top, args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) as Head,
+		Err(e) -> id(Err(e))
+	};
+	Head -> PrHeads(s = { repo = LoadForest.repo, prs = UnwrapPrs(r = LoadPrs), i = 0, acc = ["": OkOr(r = this, d = "")] });
+	PrHeads -> Grove.Git(dir = LoadForest.repo.top, args = ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/idea/"]) as Branches;
+	Branches switch {
+		Ok(_) -> Grove.List(dir = JoinP(a = LoadForest.repo.common, b = "grove/ideas")),
+		Err(e) -> id(Err(e))
+	};
+	Grove.List -> LoadIdeas(s = { repo = LoadForest.repo, ids = IdsOf(files = this, branches = UnwrapR2(r = Branches)), i = 0, acc = [] });
+	LoadIdeas switch {
+		Ok(_) -> Grove.Git(dir = LoadForest.repo.top, args = ["symbolic-ref", "--quiet", "--short", "HEAD"]) as Checked,
+		Err(e) -> id(Err(e))
+	};
+	Checked -> LoadIdea(s = { repo = LoadForest.repo, id = "" }) as Root;
+	Root switch {
+		Ok(_) -> Adopt(s = { repo = LoadForest.repo, xs = Orphans(ideas = UnwrapIdeas(r = LoadIdeas), prs = UnwrapPrs(r = LoadPrs), branches = UnwrapR2(r = Branches)), ids = Candidates(prs = UnwrapPrs(r = LoadPrs)), heads = PrHeads, branches = UnwrapR2(r = Branches), i = 0, acc = [:] }),
+		Err(e) -> id(Err(e))
+	};
+	Adopt -> id(Ok({ root = UnwrapIdea(r = Root), prs = UnwrapPrs(r = LoadPrs), heads = PrHeads, ideas = Adopted(xs = UnwrapIdeas(r = LoadIdeas), parents = this), branches = UnwrapR2(r = Branches), main = OkOr(r = Checked, d = "") }));
+}
+
+// Finds the node each idea of xs forks from (Nearest, of ids), by id.
+proc Adopt(s: { repo: Repo, xs: []Idea, ids: []string, heads: map[string]string, branches: string, i: int, acc: map[string]string }): map[string]string {
+	Adopt switch {
+		(this.s.i == this.s.xs.len) -> id(this.s.acc),
+		else -> Distances(s = { repo = this.s.repo, head = BranchHead(branches = this.s.branches, id = this.s.xs[this.s.i].id), ids = this.s.ids, heads = this.s.heads, i = 0, acc = [] })
+	};
+	Distances -> Adopt(s = { ..Adopt.s, i = Adopt.s.i + 1, acc = Adopt.s.acc + [Adopt.s.xs[Adopt.s.i].id: Nearest(ids = Adopt.s.ids, dists = this)] });
+}
+
+// How many of the commits at head each node of ids hasn't (`git rev-list
+// --count <its head>..<head>`), in their order: -1 for one with no head, or
+// for every one when head is "".
+proc Distances(s: { repo: Repo, head: string, ids: []string, heads: map[string]string, i: int, acc: []int }): []int {
+	Distances switch {
+		(this.s.i == this.s.ids.len) -> id(this.s.acc),
+		(this.s.head == "" || HeadOf(heads = this.s.heads, id = this.s.ids[this.s.i]) == "") -> Distances(s = { ..this.s, i = this.s.i + 1, acc = this.s.acc + [-1] }) as Skip,
+		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-list", "--count", HeadOf(heads = this.s.heads, id = this.s.ids[this.s.i]) + ".." + this.s.head])
+	};
+	Grove.Git -> Distances(s = { ..Distances.s, i = Distances.s.i + 1, acc = Distances.s.acc + [CountOf(r = this)] });
+}
+
+// For each node of ids with a head (HEAD and the viewed pull requests), the
+// idea branches whose commits are all in it (lines of `git for-each-ref
+// --merged <head>`), by id.
+proc MergedInto(s: { repo: Repo, ids: []string, heads: map[string]string, i: int, acc: map[string]string }): map[string]string {
+	MergedInto switch {
+		(this.s.i == this.s.ids.len) -> id(this.s.acc),
+		(HeadOf(heads = this.s.heads, id = this.s.ids[this.s.i]) == "") -> MergedInto(s = { ..this.s, i = this.s.i + 1 }) as Skip,
+		else -> Grove.Git(dir = this.s.repo.top, args = ["for-each-ref", "--merged", HeadOf(heads = this.s.heads, id = this.s.ids[this.s.i]), "--format=%(refname)", "refs/heads/idea/"])
+	};
+	Grove.Git -> MergedInto(s = { ..MergedInto.s, i = MergedInto.s.i + 1, acc = MergedInto.s.acc + [MergedInto.s.ids[MergedInto.s.i]: OkOr(r = this, d = "")] });
+}
+
+// Loads a node's name and sections, as an idea's: HEAD's (grove/root.toml),
+// a viewed pull request's (PrAsIdea), or an idea's metadata (LoadIdea).
+proc LoadNode(s: { repo: Repo, id: string }): Res<Idea> {
+	LoadNode switch {
+		(IsPrId(id = this.s.id)) -> LoadPr(s = this.s),
+		else -> LoadIdea(s = this.s)
+	};
+	LoadPr switch {
+		Ok(p) -> id(Ok(PrAsIdea(p = p))),
+		Err(e) -> id(Err(e))
+	};
+	LoadIdea -> id(this);
+}
+
+// Stores a node's name and sections: HEAD's in grove/root.toml, a viewed
+// pull request's in its metadata, an idea's (SaveIdea). Gives its id.
+proc SaveNode(s: { repo: Repo, idea: Idea }): Res<string> {
+	SaveNode switch {
+		(IsPrId(id = this.s.idea.id)) -> LoadPr(s = { repo = this.s.repo, id = this.s.idea.id }),
+		else -> SaveIdea(s = this.s)
+	};
+	LoadPr switch {
+		Ok(p) -> SavePr(s = { repo = SaveNode.s.repo, pr = { ..p, name = SaveNode.s.idea.name, sections = SaveNode.s.idea.sections } }),
+		Err(e) -> id(Err(e))
+	};
+	SavePr -> id(this);
+	SaveIdea -> id(this);
+}
+
+// Whether pull requests are on (PrMode): gh resolves the repository (`gh
+// repo view`); if not, why, from its remotes and `gh auth status`.
+proc PrModeOf(repo: Repo): PrMode {
+	PrModeOf -> Grove.Gh(dir = this.repo.top, args = ["repo", "view", "--json", "nameWithOwner"]) as View;
+	View switch {
+		Ok(_) -> id(ModeOf(view = this, remotes = "", auth = Ok(""))),
+		Err(_) -> Grove.Git(dir = PrModeOf.repo.top, args = ["remote", "-v"]) as Remotes
+	};
+	Remotes -> Grove.Gh(dir = PrModeOf.repo.top, args = ["auth", "status"]) as Auth;
+	Auth -> id(ModeOf(view = View, remotes = OkOr(r = Remotes, d = ""), auth = this));
+}
+
+// Moves a repository's pins (#35) over, the first time grove reads it with
+// any left in grove/pins: the checked-out branch's pin gives HEAD its name
+// and sections, a branch pin whose branch has an open pull request (when
+// pull requests are on) becomes that viewed pull request, keeping its name
+// and sections, and every other pin is dropped, its worktree removed if
+// grove made it and it's clean. The ideas on a pin that's moved hang from
+// what it became; those on a dropped one from the node they fork from (as
+// orphans do). Each pin's file goes once it's moved. Gives how many there
+// were, as text.
+proc MigratePins(repo: Repo): Res<string> {
+	MigratePins -> Grove.List(dir = JoinP(a = this.repo.common, b = "grove/pins"));
+	Grove.List switch {
+		(Tomls(names = this).len == 0) -> id(Ok("")),
+		else -> ReadOldPins(s = { repo = MigratePins.repo, files = Tomls(names = this), i = 0, acc = [] })
+	};
+	ReadOldPins switch {
+		Ok(_) -> Grove.Git(dir = MigratePins.repo.top, args = ["symbolic-ref", "--quiet", "--short", "HEAD"]) as Checked,
+		Err(e) -> id(Err(e))
+	};
+	Checked -> PrModeOf(repo = MigratePins.repo);
+	PrModeOf -> Grove.List(dir = JoinP(a = MigratePins.repo.common, b = "grove/ideas")) as IdeaFiles;
+	IdeaFiles -> LoadIdeas(s = { repo = MigratePins.repo, ids = IdsOf(files = this, branches = ""), i = 0, acc = [] });
+	LoadIdeas switch {
+		Ok(xs) -> MovePins(s = { repo = MigratePins.repo, pins = UnwrapOldPins(r = ReadOldPins), main = OkOr(r = Checked, d = ""), on = PrModeOf.on, ideas = xs, i = 0 }),
+		Err(e) -> id(Err(e))
+	};
+	MovePins switch {
+		Ok(_) -> id(Ok(Itoa(i = Tomls(names = Grove.List).len))),
+		Err(e) -> id(Err(GroveErr(msg = "cannot move the pins over: " + e.msg)))
+	};
+}
+
+// The names of the metadata files (IsToml) of names.
+func Tomls(names: []string): []string = "prs_leaf.rs:tomls";
+func UnwrapOldPins(r: Res<[]OldPin>): []OldPin = "prs_leaf.rs:unwrap_old_pins";
+// The first pull request of prs (gh's, for a pin's branch) as the pin
+// becomes it: viewed, with the pin's name and sections and its branch as
+// the local one.
+func PinAsPr(prs: []Pr, pin: OldPin): Pr = "prs_leaf.rs:pin_as_pr";
+
+// Reads each pin's metadata in turn.
+proc ReadOldPins(s: { repo: Repo, files: []string, i: int, acc: []OldPin }): Res<[]OldPin> {
+	ReadOldPins switch {
+		(this.s.i == this.s.files.len) -> id(Ok(this.s.acc)),
+		else -> Files.Read(path = JoinP(a = JoinP(a = this.s.repo.common, b = "grove/pins"), b = this.s.files[this.s.i]))
+	};
+	Files.Read switch {
+		Ok(text) -> id(ParseOldPin(text = text, file = ReadOldPins.s.files[ReadOldPins.s.i])) as Parsed,
+		Err(e) -> id(Err(GroveErr(msg = "cannot read pin " + ReadOldPins.s.files[ReadOldPins.s.i] + ": " + e.msg)))
+	};
+	Parsed switch {
+		Ok(p) -> ReadOldPins(s = { ..ReadOldPins.s, i = ReadOldPins.s.i + 1, acc = ReadOldPins.s.acc + [p] }),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// Moves each pin over in turn (MovePin).
+proc MovePins(s: { repo: Repo, pins: []OldPin, main: string, on: bool, ideas: []Idea, i: int }): Res<string> {
+	MovePins switch {
+		(this.s.i == this.s.pins.len) -> id(Ok("")),
+		else -> MovePin(s = { repo = this.s.repo, pin = this.s.pins[this.s.i], main = this.s.main, on = this.s.on, ideas = this.s.ideas })
+	};
+	MovePin switch {
+		Ok(_) -> MovePins(s = { ..MovePins.s, i = MovePins.s.i + 1 }),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// Moves one pin over: the checked-out branch's (main's) to HEAD, a branch
+// whose open pull request gh finds (when on) to that viewed pull request,
+// anything else dropped, its worktree removed if grove made it and it's
+// clean. The ideas on it (of ideas) hang from what it became; a dropped
+// one's are left to hang from the node they fork from. Then its file goes.
+// Gives its id.
+proc MovePin(s: { repo: Repo, pin: OldPin, main: string, on: bool, ideas: []Idea }): Res<string> {
+	MovePin switch {
+		(this.s.pin.kind == "branch" && this.s.main != "" && this.s.pin.ref == this.s.main) -> LoadIdea(s = { repo = this.s.repo, id = "" }),
+		(this.s.pin.kind == "branch" && this.s.on) -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "list", "--head", this.s.pin.ref, "--state", "open", "--limit", "1", "--json", PrFields(n = 0)]) as Open,
+		else -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees
+	};
+	LoadIdea switch {
+		Ok(root) -> SaveIdea(s = { repo = MovePin.s.repo, idea = { ..root, name = MovePin.s.pin.name, sections = MovePin.s.pin.sections } }),
+		Err(e) -> id(Err(e))
+	};
+	SaveIdea switch {
+		Ok(_) -> id("") as To,
+		Err(e) -> id(Err(e))
+	};
+	Open switch {
+		Ok(text) -> id(ParsePrList(text = text)) as Listed,
+		Err(_) -> Grove.Git(dir = MovePin.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees
+	};
+	Listed switch {
+		Ok(ps) -> switch {
+			(ps.len > 0) -> SavePr(s = { repo = MovePin.s.repo, pr = PinAsPr(prs = ps, pin = MovePin.s.pin) }),
+			else -> Grove.Git(dir = MovePin.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees
+		},
+		Err(_) -> Grove.Git(dir = MovePin.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees
+	};
+	SavePr switch {
+		Ok(pid) -> id(pid) as To,
+		Err(e) -> id(Err(e))
+	};
+	Worktrees switch {
+		Ok(out) -> switch {
+			(HasWorktree(porcelain = out, path = OldPinWorktree(common = MovePin.s.repo.common, id = MovePin.s.pin.id))) -> Grove.Git(dir = MovePin.s.repo.top, args = ["worktree", "remove", OldPinWorktree(common = MovePin.s.repo.common, id = MovePin.s.pin.id)]) as Remove,
+			else -> id(MovePin.s.pin.id) as Dropped
+		},
+		Err(_) -> id(MovePin.s.pin.id) as Dropped
+	};
+	Remove -> id(MovePin.s.pin.id) as Dropped;
+	Dropped -> Grove.Remove(common = MovePin.s.repo.common, path = JoinP(a = JoinP(a = MovePin.s.repo.common, b = "grove/pins"), b = MovePin.s.pin.file)) as Forget;
+	To -> Reparent(s = { repo = MovePin.s.repo, xs = ChildrenOf(xs = MovePin.s.ideas, id = MovePin.s.pin.id), to = this, i = 0 });
+	Reparent switch {
+		Ok(_) -> Grove.Remove(common = MovePin.s.repo.common, path = JoinP(a = JoinP(a = MovePin.s.repo.common, b = "grove/pins"), b = MovePin.s.pin.file)) as Forget,
+		Err(e) -> id(Err(e))
+	};
+	Forget switch {
+		Ok(_) -> id(Ok(MovePin.s.pin.id)),
+		Err(e) -> id(Err(e))
+	};
+}

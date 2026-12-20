@@ -1,28 +1,31 @@
-// An idea's life after branching: merging it into its pin, rebasing ideas
-// onto their parents, discarding a whole subtree, and the status agents
-// report. Merging and discarding are people's (WriteGate); agents rebase
-// their own idea and report their status (`grove rebase`, `grove status`).
-//   POST /api/ideas/merge {id}                  fast-forwards its pin's branch to it, then restacks
-//   POST /api/ideas/rebase {id}                 onto its parent's head
+// An idea's life after branching: merging it into its top (HEAD, or the
+// pull request its line hangs from), rebasing ideas and pull requests onto
+// their parents, discarding a whole subtree, and the status agents report.
+// Merging and discarding are people's (WriteGate); agents rebase their own
+// idea and report their status (`grove rebase`, `grove status`).
+//   POST /api/ideas/merge {id}                  fast-forwards its top's branch to it, then restacks
+//   POST /api/ideas/rebase {id}                 onto its parent's head (an idea's or a pull request's)
 //   POST /api/agent/status {idea, state, message}   working, attention, done, or "" to clear
 //   POST /api/ideas/seen {id}                   a person has seen the idea's done or attention status
 //
-// An idea is based on its parent (an idea, or a pin) when its fork (the
-// parent's commit it's built on) is the parent's head. Merging needs the
-// idea built on its pin's head, so it's a fast-forward of the pin's branch
-// and can't conflict; the pin then moves on, so every other idea on it is
-// rebased onto its parent in turn, parents first. One that can't be
-// (uncommitted changes, or a conflict) is left as it was, its rebase undone,
-// and flagged for attention. A tag or a commit has no branch to merge into.
+// An idea is based on its parent (an idea, a pull request or HEAD) when its
+// fork (the parent's commit it's built on) is the parent's head. Merging
+// needs the idea built on its top's head, so it's a fast-forward of the
+// top's branch (HEAD's, or the pull request's local branch, which then has
+// commits to push) and can't conflict; the top then moves on, so every
+// other idea on it is rebased onto its parent in turn, parents first. One
+// that can't be (uncommitted changes, or a conflict) is left as it was, its
+// rebase undone, and flagged for attention. A detached HEAD has no branch to
+// merge into.
 
 // What an agent last said of its idea: state is working, attention or done.
 // seen: whether a person has shown the idea since it reported done or attention.
 // Any new status unsets it.
 type AgentStatus = { state: string, message: string, seen: bool, report: int };
 
-// Ideas in the tree's order, parents before children, from the pins: the
-// active ones only (one whose parent isn't among them comes first, as on
-// a pin).
+// Ideas in the tree's order, parents before children, from HEAD and the
+// pull requests: the active ones only (one whose parent isn't among them
+// comes first, as on HEAD).
 func TreeOrder(xs: []Idea): []Idea = "grove_leaf.rs:tree_order";
 // An idea and every idea under it, in xs, children before their parents
 // (the idea itself last); none if xs hasn't it.
@@ -34,9 +37,18 @@ func WithParents(xs: []Idea, from: string, to: string): []Idea = "grove_leaf.rs:
 // Whether state is one an agent can report: working, attention, done, or
 // "" (none).
 func ValidState(state: string): bool = "grove_leaf.rs:valid_state";
-// What a merge says it did: the idea merged, the pin it was merged into, and
-// the ideas that couldn't be rebased onto the pin's new head, each with why.
-func MergedText(name: string, into: string, skipped: []string): string = "grove_leaf.rs:merged_text";
+// What a merge says it did: the idea merged, what it was merged into (and
+// whether that's a pull request, whose branch then has commits to push),
+// and the ideas that couldn't be rebased onto its new head, each with why.
+func MergedText(name: string, into: string, pr: bool, skipped: []string): string = "grove_leaf.rs:merged_text";
+// How a node is named in what grove says: HEAD by its branch (HEAD when
+// it's detached), a pull request as #<number>, an idea by its id.
+func NodeLabel(f: Forest, id: string): string = "prs_leaf.rs:node_label";
+// A viewed pull request's parent (its base's node), "" for HEAD.
+func PrParentOf(prs: []Pr, main: string, id: string): string = "prs_leaf.rs:pr_parent_of";
+// Whether a viewed pull request hangs from HEAD only for want of a better
+// parent: its base is neither HEAD's branch nor a viewed pull request's.
+func PrLoose(prs: []Pr, main: string, id: string): bool = "prs_leaf.rs:pr_loose";
 // An idea's name, or its id if it has none.
 func NameOf(i: Idea): string = "grove_leaf.rs:name_of";
 
@@ -59,22 +71,11 @@ proc ResolvedIdea(s: { repo: Repo, id: string }): Res<Idea> {
 	};
 }
 
-// The head of an idea's parent: a pin's (PinHead), or an idea's branch's;
-// an error if it has none.
+// The head of an idea's parent: HEAD's commit, a pull request's local
+// branch's, or an idea's branch's (NodeHead); an error if it has none.
 proc ParentHead(s: { repo: Repo, parent: string }): Res<string> {
-	ParentHead switch {
-		(IsPinId(id = this.s.parent)) -> LoadPin(s = { repo = this.s.repo, id = this.s.parent }),
-		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/idea/" + this.s.parent]) as Branch
-	};
-	LoadPin switch {
-		Ok(p) -> PinHead(s = { repo = ParentHead.s.repo, pin = p }),
-		Err(e) -> id(Err(e))
-	};
-	PinHead -> id(this);
-	Branch switch {
-		Ok(h) -> id(Ok(h)),
-		Err(_) -> id(Err(GroveErr(msg = "its parent " + OrStr(a = ParentHead.s.parent, d = "(none)") + " has no branch")))
-	};
+	ParentHead -> NodeHead(s = { repo = this.s.repo, id = this.s.parent });
+	NodeHead -> id(this);
 }
 
 // Rebases an idea onto its parent's head, in its worktree: the commits it
@@ -217,15 +218,15 @@ proc Retire(s: { repo: Repo, idea: Idea, dir: string }): Res<string> {
 	Grove.SetStatus -> SaveIdea(s = { repo = Retire.s.repo, idea = { ..Retire.s.idea, status = "merged", sections = FreshSections(xs = Retire.s.idea.sections) } });
 }
 
-// Merges an idea into its pin (the pin its line hangs from): the pin's
-// branch fast-forwards to it in the pin's worktree (it must be built on the
-// pin's head, with nothing uncommitted), it's retired as merged, its
-// children become the pin's, and every other idea on the pin is rebased
-// onto its parent (Restack). A tag or a commit has no branch to merge into.
-// Gives what it did.
+// Merges an idea into its top (HEAD, or the pull request its line hangs
+// from): the top's branch fast-forwards to it in the top's worktree (it must
+// be built on the top's head, with nothing uncommitted), it's retired as
+// merged, its children become the top's, and every other idea on the top is
+// rebased onto its parent (Restack). A detached HEAD has no branch to merge
+// into. Gives what it did.
 proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 	MergeIdea switch {
-		(this.s.id == "" || IsPinId(id = this.s.id)) -> id(Err(GroveErr(msg = "ideas are merged into their pin; a pin isn't merged into anything"))),
+		(this.s.id == "" || IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "ideas are merged into HEAD or a pull request; a pull request is merged on GitHub (Merge PR, grove merge #<number>)"))),
 		else -> LoadForest(repo = this.s.repo) as Before
 	};
 	Before switch {
@@ -236,13 +237,9 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 		Ok(i) -> id(i) as I,
 		Err(e) -> id(Err(e))
 	};
-	I -> id(FindPin(pins = UnwrapForest(r = Before).pins, id = PinOf(xs = UnwrapForest(r = Before).ideas, id = this.id))) as Into;
+	I -> id(TopOf(xs = UnwrapForest(r = Before).ideas, id = this.id)) as Into;
 	Into switch {
-		Ok(p) -> id(p) as P,
-		Err(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " hangs from no pin: pin a branch to merge it into")))
-	};
-	P switch {
-		(this.kind != "branch") -> id(Err(GroveErr(msg = this.name + " is a " + this.kind + ", with no branch to merge into: its ideas can be rebased onto it, not merged"))),
+		(this == "" && UnwrapForest(r = Before).main == "") -> id(Err(GroveErr(msg = "HEAD is detached: there's no branch to merge " + NameOf(i = I) + " into"))),
 		else -> IdeaWorktree(s = MergeIdea.s)
 	};
 	IdeaWorktree switch {
@@ -252,39 +249,39 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 	Dirty switch {
 		Ok(out) -> switch {
 			(out != "") -> id(Err(GroveErr(msg = NameOf(i = I) + " has changes that aren't committed: commit them (or discard them) first"))),
-			else -> PinHead(s = { repo = MergeIdea.s.repo, pin = P })
+			else -> NodeHead(s = { repo = MergeIdea.s.repo, id = Into })
 		},
 		Err(e) -> id(Err(e))
 	};
-	PinHead switch {
+	NodeHead switch {
 		Ok(h) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["rev-parse", "refs/heads/idea/" + MergeIdea.s.id]) as Head,
 		Err(e) -> id(Err(e))
 	};
 	Head switch {
 		Ok(h) -> switch {
-			(h == UnwrapR2(r = PinHead)) -> id(Err(GroveErr(msg = NameOf(i = I) + " has nothing to merge: it's at " + P.name + "'s head"))),
-			else -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-base", "--is-ancestor", UnwrapR2(r = PinHead), h]) as Based
+			(h == UnwrapR2(r = NodeHead)) -> id(Err(GroveErr(msg = NameOf(i = I) + " has nothing to merge: it's at " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head"))),
+			else -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-base", "--is-ancestor", UnwrapR2(r = NodeHead), h]) as Based
 		},
 		Err(e) -> id(Err(e))
 	};
 	Based switch {
-		Ok(_) -> PinWorktree(s = { repo = MergeIdea.s.repo, pin = P }),
-		Err(_) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-base", "--is-ancestor", UnwrapR2(r = Head), UnwrapR2(r = PinHead)]) as InPin
+		Ok(_) -> IdeaWorktree(s = { repo = MergeIdea.s.repo, id = Into }) as Target,
+		Err(_) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-base", "--is-ancestor", UnwrapR2(r = Head), UnwrapR2(r = NodeHead)]) as InTop
 	};
-	InPin switch {
-		Ok(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " has nothing to merge: it's in " + P.name + " already"))),
-		Err(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " isn't built on " + P.name + "'s head: rebase it onto its parent first")))
+	InTop switch {
+		Ok(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " has nothing to merge: it's in " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + " already"))),
+		Err(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " isn't built on " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head: rebase it onto its parent first")))
 	};
-	PinWorktree switch {
+	Target switch {
 		Ok(dir) -> Grove.Git(dir = dir, args = ["merge", "--ff-only", "--quiet", "refs/heads/idea/" + MergeIdea.s.id]) as Merge,
-		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + P.name + ": " + e.msg)))
+		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": " + e.msg)))
 	};
 	Merge switch {
 		Ok(_) -> Retire(s = { repo = MergeIdea.s.repo, idea = I, dir = UnwrapR2(r = IdeaWorktree) }),
-		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + P.name + ": " + e.msg)))
+		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": " + e.msg)))
 	};
 	Retire switch {
-		Ok(_) -> Reparent(s = { repo = MergeIdea.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = MergeIdea.s.id), to = P.id, i = 0 }),
+		Ok(_) -> Reparent(s = { repo = MergeIdea.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = MergeIdea.s.id), to = Into, i = 0 }),
 		Err(e) -> id(Err(e))
 	};
 	Reparent switch {
@@ -292,20 +289,67 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	After switch {
-		Ok(f) -> Restack(s = { repo = MergeIdea.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = P.id)), i = 0, skipped = [] }),
+		Ok(f) -> Restack(s = { repo = MergeIdea.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = Into)), i = 0, skipped = [] }),
 		Err(e) -> id(Err(e))
 	};
-	Restack -> id(Ok(MergedText(name = NameOf(i = I), into = P.name, skipped = this)));
+	Restack -> id(Ok(MergedText(name = NameOf(i = I), into = NodeLabel(f = UnwrapForest(r = Before), id = Into), pr = IsPrId(id = Into), skipped = this)));
 }
 
-// Rebases one idea onto its parent's head (RebaseIdea), undoing it on a
-// conflict, or with keep leaving it stopped there. Clears the rebase
-// warning once it succeeds. Gives what it did.
+// Rebases a viewed pull request's local branch onto its parent's head (HEAD's
+// commit, or the pull request whose branch its base is), in its worktree,
+// replaying the commits its parent hasn't. Refuses one that hangs from HEAD
+// only loosely, and one with changes that aren't committed. On a conflict,
+// undoes the rebase and fails, or with keep leaves it stopped there to
+// resolve. Its branch then has commits to push. Gives what it did.
+proc RebasePr(s: { repo: Repo, id: string, keep: bool }): Res<string> {
+	RebasePr -> LoadForest(repo = this.s.repo);
+	LoadForest switch {
+		Ok(f) -> switch {
+			(PrLoose(prs = f.prs, main = f.main, id = RebasePr.s.id)) -> id(Err(GroveErr(msg = NodeLabel(f = f, id = RebasePr.s.id) + "'s base isn't HEAD's branch or a viewed pull request's: there's nothing here to rebase it onto"))),
+			else -> IdeaWorktree(s = { repo = RebasePr.s.repo, id = RebasePr.s.id })
+		},
+		Err(e) -> id(Err(e))
+	};
+	IdeaWorktree switch {
+		Ok(dir) -> Grove.Git(dir = dir, args = ["status", "--porcelain"]) as Dirty,
+		Err(e) -> id(Err(e))
+	};
+	Dirty switch {
+		Ok(out) -> switch {
+			(out != "") -> id(Err(GroveErr(msg = "it has changes that aren't committed"))),
+			else -> NodeHead(s = { repo = RebasePr.s.repo, id = PrParentOf(prs = UnwrapForest(r = LoadForest).prs, main = UnwrapForest(r = LoadForest).main, id = RebasePr.s.id) })
+		},
+		Err(e) -> id(Err(e))
+	};
+	NodeHead switch {
+		Ok(h) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["merge-base", "--is-ancestor", h, "HEAD"]) as Based,
+		Err(e) -> id(Err(e))
+	};
+	Based switch {
+		Ok(_) -> id(Ok("up to date")),
+		Err(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rebase", "--quiet", UnwrapR2(r = NodeHead)]) as Rebase
+	};
+	Rebase switch {
+		Ok(_) -> id(Ok("rebased (push it to update the pull request)")),
+		Err(_) -> switch {
+			(RebasePr.s.keep) -> id(Err(GroveErr(msg = "the rebase stopped on a conflict in " + UnwrapR2(r = IdeaWorktree) + ": resolve it, git add the files, and run grove rebase --continue (or git rebase --abort to give up)"))),
+			else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rebase", "--abort"]) as Abort
+		}
+	};
+	Abort -> id(Err(GroveErr(msg = "rebasing onto its parent conflicts")));
+}
+
+// Rebases one idea onto its parent's head (RebaseIdea), or a pull request
+// onto its parent's (RebasePr), undoing it on a conflict, or with keep
+// leaving it stopped there. Clears the rebase warning once it succeeds.
+// Gives what it did.
 proc RebaseOne(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 	RebaseOne switch {
-		(this.s.id == "" || IsPinId(id = this.s.id)) -> id(Err(GroveErr(msg = "a pin has no parent to rebase onto: its ideas rebase onto it"))),
+		(this.s.id == "") -> id(Err(GroveErr(msg = "HEAD has no parent to rebase onto: its ideas and pull requests rebase onto it"))),
+		(IsPrId(id = this.s.id)) -> RebasePr(s = this.s),
 		else -> ResolvedIdea(s = { repo = this.s.repo, id = this.s.id })
 	};
+	RebasePr -> id(this);
 	ResolvedIdea switch {
 		Ok(i) -> RebaseIdea(s = { repo = RebaseOne.s.repo, idea = i, keep = RebaseOne.s.keep }),
 		Err(e) -> id(Err(e))
@@ -324,9 +368,20 @@ proc RebaseOne(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 }
 
 // Finishes a rebase stopped on a conflict, once it's resolved, in an idea's
-// worktree, and records its fork. Gives what it did.
+// worktree, and records its fork; or in a pull request's. Gives what it did.
 proc ContinueRebase(s: { repo: Repo, id: string }): Res<string> {
-	ContinueRebase -> ResolvedIdea(s = this.s);
+	ContinueRebase switch {
+		(IsPrId(id = this.s.id)) -> IdeaWorktree(s = this.s) as PrDir,
+		else -> ResolvedIdea(s = this.s)
+	};
+	PrDir switch {
+		Ok(dir) -> Grove.Git(dir = dir, args = ["-c", "core.editor=true", "rebase", "--continue"]) as PrCont,
+		Err(e) -> id(Err(e))
+	};
+	PrCont switch {
+		Ok(_) -> id(Ok("rebased (push it to update the pull request)")),
+		Err(e) -> id(Err(GroveErr(msg = "the rebase can't go on yet: " + e.msg)))
+	};
 	ResolvedIdea switch {
 		Ok(i) -> IdeaWorktree(s = ContinueRebase.s),
 		Err(e) -> id(Err(e))
@@ -356,8 +411,8 @@ func UnwrapIdea(r: Res<Idea>): Idea = "grove_leaf.rs:unwrap_idea";
 // them, so none is discarded. Gives its id.
 proc DiscardTree(s: { repo: Repo, id: string }): Res<string> {
 	DiscardTree switch {
-		(this.s.id == "") -> id(Err(GroveErr(msg = "the repository itself can't be discarded"))),
-		(IsPinId(id = this.s.id)) -> id(Err(GroveErr(msg = "a pin isn't discarded: unpin it, which discards the ideas on it"))),
+		(this.s.id == "") -> id(Err(GroveErr(msg = "HEAD can't be discarded"))),
+		(IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "a pull request isn't discarded: stop viewing it, which discards the ideas on it"))),
 		else -> IdeaWorktree(s = this.s)
 	};
 	IdeaWorktree switch {
@@ -419,8 +474,8 @@ proc DiscardEach(s: { repo: Repo, xs: []Idea, i: int }): Res<string> {
 	Grove.SetStatus -> DiscardEach(s = { ..DiscardEach.s, i = DiscardEach.s.i + 1 }) as Next;
 }
 
-// Serves POST /api/ideas/merge {id}: merges the idea into the root
-// (MergeIdea). People only.
+// Serves POST /api/ideas/merge {id}: merges the idea into its top, HEAD or
+// a pull request (MergeIdea). People only.
 proc MergeRoute(req: HttpRequest): HttpResponse {
 	MergeRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
