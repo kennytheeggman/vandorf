@@ -1179,3 +1179,131 @@ pub fn pin_as_pr(prs: List<Pr>, pin: OldPin) -> Result<Pr, String> {
         ..p
     })
 }
+
+/// What a refresh did: on, why (off) and the toast to show ("" for none),
+/// and what happened to viewed pull requests (merged, closed), a line each.
+pub fn refresh_json(mode: PrMode, toast: Str, said: List<Str>) -> Result<Json, String> {
+    Ok(obj(vec![
+        ("host", jstr(&mode.host)),
+        ("ok", Json::Bool(true)),
+        ("on", Json::Bool(mode.on)),
+        ("said", Json::Arr(said.iter().map(|x| jstr(x)).collect())),
+        ("toast", jstr(&toast)),
+        ("why", jstr(&mode.why)),
+    ]))
+}
+
+/// The path of grove's preferences: grove/prefs.toml in the common git
+/// directory.
+pub fn prefs_path(common: Str) -> Result<Str, String> {
+    Ok(format!("{common}/grove/prefs.toml").into())
+}
+
+/// The ids of prs.
+pub fn pr_ids(prs: List<Pr>) -> Result<List<Str>, String> {
+    Ok(prs.iter().map(|p| p.id.clone()).collect())
+}
+
+/// The worktree that has branch checked out, in the output of `git worktree
+/// list --porcelain`; "" if none has.
+pub fn branch_worktree(porcelain: Str, branch: Str) -> Result<Str, String> {
+    let want = format!("refs/heads/{branch}");
+    Ok(worktrees(&porcelain)
+        .into_iter()
+        .find(|w| w.branch == want)
+        .map_or(s(""), |w| w.path.as_str().into()))
+}
+
+/// Whether path is one of grove's worktrees: under grove/worktrees in the
+/// common git directory.
+pub fn is_grove_worktree(common: Str, path: Str) -> Result<bool, String> {
+    let root = std::path::Path::new(&*common).join("grove/worktrees");
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    Ok(std::path::Path::new(&*path).starts_with(&root))
+}
+
+/// What became of a viewed pull request that went: merged into its base or
+/// closed, and where its ideas went.
+pub fn retired_text(
+    p: Pr,
+    merged: bool,
+    to: Str,
+    moved: i64,
+    skipped: List<Str>,
+    kept: Str,
+) -> Result<Str, String> {
+    let mut out = format!(
+        "#{} ({}) was {}",
+        p.number,
+        p.title,
+        if merged {
+            format!("merged into {}", p.base)
+        } else {
+            "closed without merging".into()
+        }
+    );
+    if moved > 0 {
+        out.push_str(&format!(
+            "; its {} moved to {to}",
+            if moved == 1 {
+                "idea".to_string()
+            } else {
+                format!("{moved} ideas")
+            }
+        ));
+        if !merged {
+            out.push_str(", flagged");
+        }
+    }
+    if !skipped.is_empty() {
+        out.push_str(&format!(
+            "; not rebased, so flagged: {}",
+            skipped
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
+    if !kept.is_empty() {
+        out.push_str(&format!("; {kept}"));
+    }
+    Ok(out.into())
+}
+
+/// merged or closed.
+pub fn merged_or_closed(merged: bool) -> Result<Str, String> {
+    Ok(s(if merged { "merged" } else { "closed" }))
+}
+
+/// a if yes, else b.
+pub fn pick(yes: bool, a: Str, b: Str) -> Result<Str, String> {
+    Ok(if yes { a } else { b })
+}
+
+/// Lower case.
+pub fn lower(text: Str) -> Result<Str, String> {
+    Ok(text.to_lowercase().into())
+}
+
+/// A number in j, or d if it has none there.
+pub fn int_or(j: Json, key: Str, d: i64) -> Result<i64, String> {
+    Ok(match field(&j, &key) {
+        Some(Json::Num(n)) => *n,
+        Some(Json::Str(x)) => x.trim_start_matches('#').parse().unwrap_or(d),
+        _ => d,
+    })
+}
+
+/// The answer to a route that gives Json: it, or the error.
+pub fn json_answer(r: ResJson) -> Result<HttpResponse, String> {
+    match r {
+        ResJson::Ok(j) => super::ide_leaf::api(j),
+        ResJson::Err(e) => super::ide_leaf::api_err(e.msg),
+    }
+}
+
+/// How many of xs are active, not discarded or merged.
+pub fn live_count(xs: List<Idea>) -> Result<i64, String> {
+    Ok(xs.iter().filter(|i| &*i.status == "active").count() as i64)
+}

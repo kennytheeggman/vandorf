@@ -764,3 +764,139 @@ fn pins_move_over_to_head() {
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A gh that answers from files in a directory of its own: each call's key is
+// its first two arguments, and its third if that's a number (pr-view-7);
+// $FAKE_GH/<key>.sh is run if there's one, else <key> printed, else it
+// fails. Every call is logged to $FAKE_GH/log.
+fn fake_gh(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{tag}-gh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    let gh = dir.join("bin/gh");
+    std::fs::write(&gh, r#"#!/bin/sh
+key="$1-$2"
+case "$3" in ''|*[!0-9]*) ;; *) key="$key-$3";; esac
+echo "$key $*" >> "$FAKE_GH/log"
+if [ -f "$FAKE_GH/$key.sh" ]; then exec sh "$FAKE_GH/$key.sh" "$@"; fi
+if [ -f "$FAKE_GH/$key" ]; then cat "$FAKE_GH/$key"; exit 0; fi
+echo "fake gh: nothing for $key" >&2
+exit 1
+"#).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+// A pull request as gh pr list --json prints it.
+fn gh_pr(number: i64, head: &str, base: &str, author: &str, state: &str) -> String {
+    format!(r#"{{"author":{{"login":"{author}"}},"baseRefName":"{base}","headRefName":"{head}","isCrossRepository":false,"isDraft":false,"mergeable":"MERGEABLE","number":{number},"reviewDecision":"APPROVED","state":"{state}","statusCheckRollup":[{{"conclusion":"SUCCESS","status":"COMPLETED"}}],"title":"PR {number}","updatedAt":"2026-12-18T10:00:00Z","url":"https://github.com/o/r/pull/{number}"}}"#)
+}
+
+#[test]
+fn viewing_pull_requests() {
+    let dir = repo_named("grove-prs-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-prs-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    // feat, a pull request into main, and feat2 stacked on it.
+    git(&dir, &["checkout", "-qb", "feat"]);
+    std::fs::write(dir.join("feat.txt"), "feat\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "feat"]);
+    git(&dir, &["push", "-q", "origin", "feat"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "feat"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    w("api-user", "me\n");
+    w("pr-list", &format!("[{},{}]", gh_pr(7, "feat", "main", "alice", "OPEN"), gh_pr(8, "feat2", "feat", "me", "OPEN")));
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
+    w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q -b feat --track origin/feat\n");
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
+
+    // gh resolves the repository: pull requests are on.
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains(r#""ok":true,"on":true,"said":[],"toast":"""#), "{r}");
+    assert!(call(port, "GET", "/api/ideas", "", "").1.contains(r#""prs":{"on":true,"why":""}"#));
+
+    // The picker: mine by default, stacked by base; anyone's remembered.
+    let r = post("/api/prs/list", "{}");
+    assert!(r.contains(r#""number":8"#) && !r.contains(r#""number":7"#) && r.contains(r#""viewer":"me""#), "{r}");
+    let r = post("/api/prs/list", r#"{"author": "any", "updated": "any"}"#);
+    assert!(r.contains(r#""depth":0,"draft":false,"head":"feat","number":7"#) && r.contains(r#""depth":1,"draft":false,"head":"feat2","number":8"#), "{r}");
+    assert!(r.find(r#""number":7"#) < r.find(r#""number":8"#), "{r}");
+    let prefs = std::fs::read_to_string(common.join("grove/prefs.toml")).unwrap();
+    assert!(prefs.contains("picker_author = \"any\""), "{prefs}");
+    assert!(post("/api/prs/list", r#"{"status": "sideways"}"#).contains(r#""ok":false"#));
+
+    // Viewing #7: a node hanging from HEAD, its branch checked out in a
+    // worktree of grove's.
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    let wt7 = common.join("grove/worktrees/pr@7");
+    assert_eq!(git(&wt7, &["rev-parse", "--abbrev-ref", "HEAD"]), "feat");
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    assert!(tree.contains(r#""author":"alice","base":"main","basePr":0,"#), "{tree}");
+    assert!(tree.contains(r#""id":"pr@7","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"PR 7","number":7,"parent":"","#), "{tree}");
+    assert!(post("/api/prs/view", r#"{"number": 7}"#).contains("#7 is viewed already"));
+
+    // An idea on it merges into its branch, which then has commits to push.
+    let a = id_of(&post("/api/ideas/branch", r#"{"from": "pr@7", "name": "fix"}"#));
+    let wa = common.join("grove/worktrees").join(&a);
+    assert_eq!(git(&wa, &["rev-parse", "HEAD"]), git(&wt7, &["rev-parse", "HEAD"]));
+    std::fs::write(wa.join("fix.txt"), "fix\n").unwrap();
+    git(&wa, &["add", "."]);
+    git(&wa, &["commit", "-qm", "fix"]);
+    let r = post("/api/ideas/merge", &format!(r#"{{"id": "{a}"}}"#));
+    assert!(r.contains("merged fix into #7") && r.contains("has commits to push"), "{r}");
+    assert_eq!(git(&wt7, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", &format!("idea/{a}")]));
+
+    // Stopping viewing it needs confirming with an idea on it.
+    let b = id_of(&post("/api/ideas/branch", r#"{"from": "pr@7"}"#));
+    assert!(post("/api/prs/unview", r#"{"id": "pr@7"}"#).contains("needs confirming"));
+    assert_eq!(post("/api/prs/unview", r#"{"id": "pr@7", "yes": true}"#), r#"{"id":"pr@7","ok":true}"#);
+    assert!(!wt7.exists() && !common.join("grove/prs/7.toml").exists());
+    assert_eq!(idea_in(port, &b).0, "discarded");
+
+    // Viewed again, then merged on GitHub: the next refresh takes it away,
+    // fast-forwards main, and moves its idea onto HEAD.
+    git(&dir, &["branch", "-qD", "feat"]);
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    id_of(&post("/api/ideas/branch", r#"{"from": "pr@7", "name": "later"}"#));
+    git(&dir, &["push", "-q", "origin", "refs/remotes/origin/feat:refs/heads/main"]);
+    w("pr-list", "[]");
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "MERGED"));
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 (PR 7) was merged into main; its idea moved to main"), "{r}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    assert!(!common.join("grove/prs/7.toml").exists() && !wt7.exists());
+    assert_eq!(idea_in(port, "later").4, "");
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
+#[test]
+fn without_gh_pull_requests_are_off() {
+    let dir = repo_named("grove-nogh-test");
+    git(&dir, &["remote", "add", "origin", "https://github.com/o/r.git"]);
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
+    // A GitHub remote and no gh: the toast says what to install, once.
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains(r#""on":false"#) && r.contains(r#""toast":"Install gh"#) && r.contains(r#""why":"gh not found""#), "{r}");
+    assert!(post("/api/prs/refresh", "{}").contains(r#""toast":"""#));
+    assert!(post("/api/prs/list", "{}").contains(r#""error":"gh not found"#));
+    assert!(post("/api/prs/view", r#"{"number": 3}"#).contains(r#""ok":false"#));
+    assert_eq!(post("/api/prefs", r#"{"key": "toast_off", "value": "1"}"#), r#"{"key":"toast_off","ok":true}"#);
+    assert!(post("/api/prefs", r#"{"key": "nope", "value": "1"}"#).contains("no preference nope"));
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
