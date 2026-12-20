@@ -28,11 +28,14 @@ vcc, the compiler, is itself written in vandorf (`src/`) and builds itself.
 ## Getting started
 
 You need Rust (for vcc), and Go if you build the Go backend. vcc's generated
-Rust isn't checked in, so the first build needs a bootstrap compiler; see
-[Bootstrapping](docs/bootstrapping.md). After that, vcc rebuilds itself:
+Rust isn't checked in, so the first build walks a chain of older compilers,
+from the hand-written reference to the checked-out commit;
+[`bootstrap.sh`](bootstrap.sh) does it (see
+[Bootstrapping](docs/bootstrapping.md)). After that, vcc rebuilds itself:
 
 ```
-rs/target/debug/vcc build        # regenerate rs/src/vcc, then cargo build
+./bootstrap.sh                   # from a fresh clone: vcc in rs/target/debug/vcc
+rs/target/debug/vcc build        # later: regenerate rs/src/vcc, then cargo build
 export PATH="$PWD/rs/target/debug:$PATH"   # vcc, ide and grove
 ```
 

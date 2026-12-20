@@ -3,102 +3,77 @@
 vcc compiles itself: `vcc build` in the repository root turns `src/` into
 the Rust in `rs/src/vcc` and `rs/src/bin`, then builds it. That generated
 Rust isn't checked in, so a fresh clone needs some vcc to start from.
+[`bootstrap.sh`](../bootstrap.sh), in the repository root, builds one:
 
-## From the reference compiler
+```
+./bootstrap.sh                  # vcc for the checked-out commit, in rs/target/debug/vcc
+./bootstrap.sh --from <vcc>     # start from a vcc you already have, skipping the chain
+./bootstrap.sh --verify         # also check the fixed point
+./bootstrap.sh --force          # run even with uncommitted changes in src/ or rs/
+```
+
+It needs `git` and `cargo` (and Go, only if a commit it builds has a Go
+backend; none does yet), the clone's full history (in a shallow clone, `git
+fetch --unshallow` first), and POSIX `sh`.
+
+## The reference compiler
 
 Up to commit `caf0938`, the repository also held the **reference
 compiler**: a hand-written Rust implementation of vandorf in `src/`, which
 vcc was checked against until it reached a fixed point. Comments in `src/`
 that mention "the reference" mean that code (`src/sema.rs` in the
-reference, for example).
-
-The reference reads this layout too, so it can build the first vcc:
-
-```
-git worktree add /tmp/vandorf-ref caf0938
-cargo build --release --manifest-path /tmp/vandorf-ref/Cargo.toml
-/tmp/vandorf-ref/target/release/vandorf build     # in this repo's root: generates rs/, builds vcc
-rs/target/debug/vcc build                          # vcc rebuilds itself
-git worktree remove /tmp/vandorf-ref
-```
-
-The second build regenerates the same code: the reference and vcc agree
-on vcc's own sources.
-
-## From an older vcc
-
-Once `src/` uses a feature the reference doesn't have, the reference can't
-build it any more. Then bootstrap in steps: build vcc at the last commit the
-reference can build, and use that vcc to build later commits, up to the one
-you want.
-
-```
-git worktree add /tmp/vandorf-old <older commit>
-# ... build vcc there, from the reference or an older vcc ...
-/tmp/vandorf-old/rs/target/debug/vcc build        # in this repo's root
-```
-
-A commit that adds a language feature and uses it in `src/` in the same
-commit breaks this chain, so add the feature first and use it in a later
-commit.
+reference, for example). Everything starts from it: `cargo build --release`
+at `caf0938` builds the reference, the reference builds the first vcc, and
+each vcc builds a later commit's.
 
 ## The chain
 
-Every commit from the reference onward, with the compiler that builds it.
-Each row was checked from a fresh worktree: the compiler in the second
-column builds the commit, and the vcc that comes out rebuilds the same
-commit identically (the fixed point).
+Once `src/` uses a language feature, only a compiler that has it can build
+`src/`, so there is a chain of compilers from the reference to the
+checked-out commit. The chain is data in `bootstrap.sh`, its `CHAIN`
+variable, and the script is the source of truth: each row is a compiler and
+the commit it builds, and the vcc that row builds is the next row's
+compiler. The rows are the shortest route: a row is there only where the
+compiler before it can't build later commits.
 
-| Step | Compiler | From commit | Builds commit | What the commit changes |
-|---|---|---|---|---|
-| 0 | `cargo build --release` | (none) | `caf0938` | The last commit with the reference (`vandorf`, in the repository root; vcc was then in `selfhost/`). |
-| 1 | reference (`vandorf`) | `caf0938` | `9873da7` | vcc moved to the root, the reference removed (`c9ae09f`), docs and IDE fixes. No language change. |
-| 2 | vcc | `9873da7` | `974a19e` | Adds procs declared with their signature, `proc P(a: int)`, and `id(..) as N`. The old `proc P(Entry)` still parses; `src/` still uses it. |
-| 3 | vcc | `974a19e` | `ce82afb` | Names a signature's generated types after its proc (`PS`, `PArgs`). `src/` still uses the old form. |
-| 4 | vcc | `ce82afb` | `03f49e2` | Moves `src/` and the demo to the new form. Leaves name the new types (`RCoerceS`), so this needs a vcc with step 3's naming. |
-| 5 | vcc | `03f49e2` | `ae049bc` | Drops the `proc P(Entry)` form. |
-| 6 | vcc | `ae049bc` | `1a3020a` | The visualizer's signature node; the doc's signature node is type 3. |
-| 7 | vcc | `1a3020a` | `ee29567` | Docs. |
-| 8 | vcc | `9df0c57` | `09bcd3a` | Doc comments: parsed, and carried to the doc, the IDE and codegen. No change in syntax: the comments directly above declarations become their docs. |
-| 9 | vcc | `09bcd3a` | `850a185` | The visualizer's doc lines. |
-| 10 | vcc | `850a185` | `c049816` | Leaves' docs and parameter names match their declarations (comments and renames). |
-| 11 | vcc | `c049816` | `4d62edd` | `vcc build` checks implementations' signatures and docs. The vcc that comes out checks its own leaves as it rebuilds itself, so this needs step 10's sources. |
+`bootstrap.sh` takes the rows whose commit is an ancestor of the checked-out
+one, and then:
 
-Some steps can be skipped:
+1. Builds each row's compiler in a temporary worktree (in `$TMPDIR`), from
+   the commit it names, with the row before's. A `trap` removes the
+   worktrees on exit, failures included.
+2. Caches what it builds by commit, in
+   `${XDG_CACHE_HOME:-~/.cache}/vandorf/bootstrap/<sha>/vcc` (for
+   `caf0938`, that is the reference). A later run starts from the latest
+   cached compiler, so after a pull it only builds what's new. Delete the
+   directory to build the chain again.
+3. Builds the checked-out commit in the working tree with the last row's
+   vcc (or `--from`'s), then has the vcc that comes out rebuild itself, so
+   the generated code in `rs/src` is its own. This is the only step that
+   touches the working tree, so the script refuses to run with uncommitted
+   changes in `src/` or `rs/`, unless `--force`.
+4. With `--verify`, rebuilds once more and checks the generated code didn't
+   change: the [fixed point](#the-fixed-point).
 
-- The reference builds `974a19e` and `ce82afb` directly, since their
-  sources are still in the old form.
-- vcc from `9873da7` builds `ce82afb` directly.
-- vcc from `ce82afb` builds every later commit, up to `ee29567`.
-- vcc from `9df0c57` builds `4d62edd` directly.
+Each step says what it's doing, such as `[3/6] vcc@ce82afb builds 9df0c57`,
+and a failing one says which step it was and the command to rerun it by
+hand.
 
-So the shortest route from the reference is two builds:
+### Keeping it working
 
-| Compiler | From commit | Builds commit |
-|---|---|---|
-| reference | `caf0938` | `ce82afb` |
-| vcc | `ce82afb` | `ee29567` (or any commit after `ce82afb`, up to `9df0c57`) |
-| vcc | `9df0c57` | `4d62edd` (or any commit after `9df0c57`) |
-
-Nothing before `ce82afb` builds `03f49e2` or later. vcc from `9873da7`
-can't parse the new form (`expected ) after the entry, found ':'`). vcc
-from `974a19e` parses it but generates the old type names, so the
-migrated leaves don't compile (``cannot find type `RCoerceS` ``).
-
-Each step, from the repository root:
-
-```
-git worktree add /tmp/vandorf-from <compiler's commit>
-# ... build the compiler there: step 0's cargo build, or the step before ...
-git checkout <commit to build>
-/tmp/vandorf-from/rs/target/debug/vcc build     # the reference: /tmp/vandorf-from/target/release/vandorf build
-git worktree remove /tmp/vandorf-from
-```
+A commit that adds a language feature and uses it in `src/` in the same
+commit breaks the chain: no earlier compiler can build it. So add the
+feature in one commit and use it in a later one; then the commit that added
+it is the compiler for the commits after it. When the last row's vcc can't
+build `src/` any more, add a row to `CHAIN`: the commit with the feature,
+built by the last row's commit. See [Contributing](contributing.md#commits).
+A CI job (`.github/workflows/bootstrap.yml`) runs `./bootstrap.sh --verify`
+from a fresh clone.
 
 ## The fixed point
 
 After bootstrapping, or after any change to the compiler, vcc should
-rebuild itself identically:
+rebuild itself identically. `./bootstrap.sh --verify` checks it; by hand:
 
 ```
 cp -R rs/src/vcc /tmp/vcc-gen
