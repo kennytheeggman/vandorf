@@ -289,8 +289,9 @@ GitHub (see [Merging one](#merging-one)).
   A node shows what the agent in its idea last said (`grove status`): a
   spinner while it's **working**, amber with a pulse when it needs
   **attention** (also when a rebase stopped or couldn't be made), green
-  when it's **done**, and a quieter blue once someone views the idea
-  after either report. That acknowledgment applies across windows and
+  when it's **done**. Once someone views the idea, a done report's node
+  looks idle again (hollow), and an attention report's turns a quieter
+  blue. That acknowledgment applies across windows and
   reloads until the agent reports again. A failed rebase remains amber
   until rebased successfully or retried interactively. A stopped rebase
   stays amber until it finishes or is aborted. HEAD is the largest blue

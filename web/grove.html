@@ -56,8 +56,9 @@ body{ background:var(--app) }
 .n .arc.passing{ stroke:var(--ok) } .n .arc.failing{ stroke:var(--err) } .n .arc.pending{ stroke:var(--dirty) }
 .n.pr:hover .arc, .n.pr.on .arc{ transform:scale(1.15) }
 .n.done .dot{ fill:var(--ok); stroke:var(--ok) }
-/* Done, and someone has shown it since: a quieter blue, so the done ideas
-   no one has looked at yet stay green. */
+/* Needed attention, and someone has shown it since: a quieter blue. (Done
+   and shown since is 'cleared', drawn as idle, so only the done ideas no
+   one has looked at yet stand out, in green.) */
 .n.seen .dot{ fill:var(--seen); stroke:var(--seen) }
 .n.att .dot{ fill:var(--dirty); stroke:var(--dirty) }
 .n.att .halo{ fill:var(--dirty); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
@@ -510,7 +511,8 @@ function stateOf(i){
   if (i.status === 'discarded') return 'gone';
   if (i.rebasing || i.rebaseFailure || attention[i.id]) return 'att';
   if (i.agent && i.agent.state === 'working') return 'working';
-  if (i.agent && i.agent.state === 'done') return i.agent.seen ? 'seen' : 'done';
+  // A done report once seen looks idle: 'cleared' has no style of its own.
+  if (i.agent && i.agent.state === 'done') return i.agent.seen ? 'cleared' : 'done';
   if (i.agent && i.agent.state === 'attention') return i.agent.seen ? 'seen' : 'att';
   return '';
 }
@@ -682,7 +684,8 @@ function tip(e, i){
     att: i.rebasing ? 'Rebase stopped on a conflict' : i.rebaseFailure ? 'Rebase failed' : 'Needs attention',
     working: 'Working',
     done: 'Done',
-    seen: i.agent && i.agent.state === 'attention' ? 'Attention (seen)' : 'Done (seen)'
+    seen: 'Attention (seen)',
+    cleared: 'Done (seen)'
   }[st] || (isHead(i) ? (i.branch ? 'HEAD: ideas branch from it and merge into it' : 'HEAD is detached: ideas branch from it, but nothing merges into it') :
     isPr(i) ? (i.draft ? 'Draft pull request' : 'Pull request') + (i.name !== i.title ? ' “' + i.name + '” here' : '') :
     i.behind ? 'Behind ' + (parent ? labelOf(parent) : 'its parent') + ': rebase it' : 'Idle');
