@@ -4,14 +4,16 @@
 // interior): a terminal, an editor, anything a manifest can start. Served as
 // [http.grove] in vandorf.toml: each path is a raw route to its own proc.
 //
-// The middle of the tree is the repository itself, id "": a hub, no git
-// source. Around it are the pins (pins.sys), the branches, tags and commits
-// ideas are branched from, and around them the ideas. grove keeps its
-// metadata in the common git directory (`git rev-parse --git-common-dir`),
-// under grove/: an idea's in ideas/<id>.toml, a pin's in pins/<file>.toml,
-// and the worktrees grove makes in worktrees/. Nothing is committed or
-// pushed. Writes, terminals and the session token are the IDE's (ide.sys):
-// WriteGate, TermGate and Session.Token.
+// The middle of the tree is HEAD, id "": the branch checked out in the
+// repository's own worktree. Around it are the pull requests a person
+// chose to view (prs.sys, github.sys), and around both the ideas. grove
+// keeps its metadata in the common git directory (`git rev-parse
+// --git-common-dir`), under grove/: HEAD's in root.toml, an idea's in
+// ideas/<id>.toml, a pull request's in prs/<number>.toml, preferences in
+// prefs.toml, and the worktrees grove makes in worktrees/. Nothing is
+// committed or pushed but what a person (or an agent) asks for: a pull
+// request opened or pushed. Writes, terminals and the session token are the
+// IDE's (ide.sys): WriteGate, TermGate and Session.Token.
 
 // The repository grove serves: its main worktree and its common git
 // directory, both absolute.
@@ -21,8 +23,8 @@ type Repo = { top: string, common: string };
 // expanded, and for a terminal its id while it runs (0 for none).
 type Section = { interior: string, expanded: bool, term: int };
 
-// An idea's metadata, as stored. parent: the idea or the pin it was
-// branched from ("" from before pins, for the root). fork: the commit it was
+// An idea's metadata, as stored. parent: the idea or the pull request it
+// was branched from, or "" for HEAD. fork: the commit it was
 // branched at. status: active, discarded or merged. sections: its
 // interiors, in order.
 type Idea = { id: string, name: string, parent: string, fork: string, status: string, sections: []Section };
@@ -35,6 +37,20 @@ interface Grove {
 	// Runs git in dir with args, giving its output without trailing
 	// whitespace, or its error output as the error.
 	func Git(dir: string, args: []string): Res<string> = "grove_io.rs:git";
+	// Runs gh (GitHub's command line) in dir with args, never prompting,
+	// giving its output without trailing whitespace, or its error output as
+	// the error: "gh not found" when there's no gh to run.
+	func Gh(dir: string, args: []string): Res<string> = "grove_io.rs:gh";
+	// Whether this runs as an agent: $GROVE_TOKEN is set, as in grove's
+	// terminals and interiors.
+	func Agent(n: int): bool = "grove_io.rs:agent";
+	// The time, in seconds since 1970.
+	func Now(n: int): int = "grove_io.rs:now";
+	// Keeps value as key for as long as grove runs (what gh said, say),
+	// giving it.
+	func Keep(key: string, value: string): string = "grove_io.rs:keep";
+	// What was kept as key, or "".
+	func Kept(key: string): string = "grove_io.rs:kept";
 	// Makes a new idea id: eight random hex digits.
 	func NewId(n: int): string = "grove_io.rs:new_id";
 	// Lists the names of the files in dir, sorted; none if there's no such
@@ -47,7 +63,7 @@ interface Grove {
 	// Removes the file at path if there's one, holding grove's lock while it
 	// does.
 	func Remove(common: string, path: string): Res<string> = "grove_io.rs:remove";
-	// Deletes a discarded or merged leaf, merged meaning in base, its pin's
+	// Deletes a discarded or merged leaf, merged meaning in base, its top's
 	// head ("" for none). Keep its metadata until after Git succeeds so a
 	// failed cleanup can be retried, and let Git protect uncommitted changes.
 	func Delete(repo: Repo, id: string, base: string): Res<string> = "grove_io.rs:delete";
@@ -112,8 +128,7 @@ func ParseIdea(text: string, id: string): Res<Idea> = "grove_leaf.rs:parse_idea"
 // Writes an idea's metadata as TOML.
 func IdeaToml(i: Idea): string = "grove_leaf.rs:idea_toml";
 // The metadata of an idea that has none stored: named after its id, with no
-// parent (so it hangs from the pin it forks from), active, with no
-// sections.
+// parent (so it hangs from HEAD), active, with no sections.
 func NewIdea(id: string): Idea = "grove_leaf.rs:new_idea";
 // The ids of the ideas: those with metadata (file names <id>.toml) and those
 // with a branch (lines "refs/heads/idea/<id> <commit>" from `git
@@ -141,22 +156,22 @@ proc GrovePageRoute(req: HttpRequest): HttpResponse {
 	Pages.Get -> id(PageResponse(text = this, token = Session.Token));
 }
 
-// Gives the worktree an idea lives in: the one with its branch checked out,
-// or an error if it has none (it's discarded, or its worktree was removed
-// outside grove). A pin's is its own (PinWorktree, which makes grove's if
-// it has none), and the repository itself ("") has its main worktree.
+// Gives the worktree a node lives in: HEAD ("") has the repository's own, a
+// viewed pull request its own (PrWorktree, which makes grove's if it has
+// none), and an idea the one with its branch checked out, or an error if it
+// has none (it's discarded, or its worktree was removed outside grove).
 proc IdeaWorktree(s: { repo: Repo, id: string }): Res<string> {
 	IdeaWorktree switch {
 		(this.s.id == "") -> id(Ok(this.s.repo.top)),
-		(IsPinId(id = this.s.id)) -> LoadPin(s = this.s),
+		(IsPrId(id = this.s.id)) -> LoadPr(s = this.s),
 		(!ValidId(id = this.s.id)) -> id(Err(GroveErr(msg = "invalid idea id: " + this.s.id))),
 		else -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"])
 	};
-	LoadPin switch {
-		Ok(p) -> PinWorktree(s = { repo = IdeaWorktree.s.repo, pin = p }),
+	LoadPr switch {
+		Ok(p) -> PrWorktree(s = { repo = IdeaWorktree.s.repo, pr = p }),
 		Err(e) -> id(Err(e))
 	};
-	PinWorktree -> id(this);
+	PrWorktree -> id(this);
 	Grove.Git switch {
 		Ok(out) -> switch {
 			(WorktreeOf(porcelain = out, id = IdeaWorktree.s.id) == "") -> id(Err(GroveErr(msg = "idea " + IdeaWorktree.s.id + " has no worktree"))),

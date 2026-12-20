@@ -109,6 +109,81 @@ pub fn git(dir: Str, args: List<Str>) -> Result<ResString, String> {
     })
 }
 
+/// Runs gh (GitHub's command line) in dir with args, never prompting,
+/// giving its output without trailing whitespace, or its error output as
+/// the error: "gh not found" when there's no gh to run.
+pub fn gh(dir: Str, args: List<Str>) -> Result<ResString, String> {
+    let args: Vec<&str> = args.iter().map(|a| &**a).collect();
+    let out = Command::new("gh")
+        .args(&args)
+        .current_dir(&*dir)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_SPINNER_DISABLED", "1")
+        .env("NO_COLOR", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output();
+    Ok(match out {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err_str("gh not found".into()),
+        Err(e) => err_str(format!("gh not found: cannot run it: {e}")),
+        Ok(out) if out.status.success() => {
+            ResString::Ok(String::from_utf8_lossy(&out.stdout).trim_end().into())
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let err = if err.is_empty() {
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            } else {
+                err
+            };
+            err_str(if err.is_empty() {
+                format!("gh {} failed: {}", args.join(" "), out.status)
+            } else {
+                err
+            })
+        }
+    })
+}
+
+/// Whether this runs as an agent: $GROVE_TOKEN is set, as in grove's
+/// terminals and interiors.
+pub fn agent(_n: i64) -> Result<bool, String> {
+    Ok(std::env::var("GROVE_TOKEN").is_ok_and(|t| !t.is_empty()))
+}
+
+/// The time, in seconds since 1970.
+pub fn now(_n: i64) -> Result<i64, String> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64))
+}
+
+fn kept_map() -> &'static Mutex<HashMap<String, Str>> {
+    static KEPT: OnceLock<Mutex<HashMap<String, Str>>> = OnceLock::new();
+    KEPT.get_or_init(Default::default)
+}
+
+/// Keeps value as key for as long as grove runs (what gh said, say),
+/// giving it.
+pub fn keep(key: Str, value: Str) -> Result<Str, String> {
+    kept_map()
+        .lock()
+        .unwrap()
+        .insert(key.to_string(), value.clone());
+    Ok(value)
+}
+
+/// What was kept as key, or "".
+pub fn kept(key: Str) -> Result<Str, String> {
+    Ok(kept_map()
+        .lock()
+        .unwrap()
+        .get(&*key)
+        .cloned()
+        .unwrap_or_default())
+}
+
 /// Makes a new idea id: eight random hex digits.
 pub fn new_id(_n: i64) -> Result<Str, String> {
     let mut b = [0u8; 4];
@@ -670,7 +745,7 @@ pub fn rebase_failures(_n: i64) -> Result<Map<Str, Str>, String> {
         .collect())
 }
 
-/// Deletes a discarded or merged leaf, merged meaning in base, its pin's
+/// Deletes a discarded or merged leaf, merged meaning in base, its top's
 /// head ("" for none). Keep its metadata until after Git succeeds so a
 /// failed cleanup can be retried, and let Git protect uncommitted changes.
 pub fn delete(repo: Repo, id: Str, base: Str) -> Result<ResString, String> {

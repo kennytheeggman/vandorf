@@ -1,8 +1,8 @@
 // grove's idea routes: the tree, and branching, discarding, restoring,
-// renaming and laying out ideas (rename and layout take pins too). Reads are
-// open; writes pass WriteGate.
-//   GET  /api/ideas                      the repository, its pins and ideas, and the interiors
-//   POST /api/ideas/branch {from, name?} a new idea at from's head (a pin's or an idea's), its id
+// renaming and laying out ideas (rename and layout take HEAD and pull
+// requests too). Reads are open; writes pass WriteGate.
+//   GET  /api/ideas                      HEAD, the viewed pull requests and the ideas, and the interiors
+//   POST /api/ideas/branch {from, name?} a new idea at from's head (HEAD's, a pull request's or an idea's), its id
 //   POST /api/ideas/discard {id}         removes its worktree and its subtree's, keeps their branches
 //   POST /api/ideas/delete {id}          permanently deletes a discarded or merged idea without children
 //   POST /api/ideas/restore {id}         a discarded idea's worktree back
@@ -13,17 +13,24 @@
 // response that turns it away.
 type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 
-// Builds the tree's JSON: the repository itself (id "", kind hub), each pin
-// (kind branch, tag or commit: its ref, head, worktree and sections), each
-// idea that has a branch (kind idea: its parent, the pin its line hangs
-// from, its worktree, head and sections; one with no worktree is
-// discarded), and the interiors that can be opened. An idea is merged when
-// its metadata says so, or when its branch has commits of its own (its head
-// isn't its fork, or with no fork, its pin's head) and they're all in its
-// pin (merged: by pin, `git for-each-ref --merged <head>` lines). It's
-// behind when it's active and its fork isn't its parent's head. agents:
-// what agents said of each pin and idea.
-func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, failures: map[string]string): Json = "grove_leaf.rs:tree_json";
+// Builds the tree's JSON: HEAD (id "", kind head: the branch checked out in
+// the repository's own worktree, its name and sections), each viewed pull
+// request (kind pr: its number, title, author, branches, base and parent,
+// whether it hangs from HEAD loosely, its checks, review and mergeability,
+// its worktree and sections, and how far its branch is ahead of and behind
+// its remote branch, from counts), each idea that has a branch (kind idea:
+// its parent, top (HEAD or the pull request its line hangs from), worktree,
+// head and sections; one with no worktree is discarded), whether pull
+// requests are on (mode), and the interiors that can be opened. An idea is
+// merged when its metadata says so, or when its branch has commits of its
+// own (its head isn't its fork, or with no fork, its top's head) and
+// they're all in its top (merged: by top, `git for-each-ref --merged
+// <head>` lines). It's behind when it's active and its fork isn't its
+// parent's head. agents: what agents said of each node.
+func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, failures: map[string]string, mode: PrMode): Json = "grove_leaf.rs:tree_json";
+// Whether pull requests are on, as kept (KeepMode): "on", or why they're
+// off; "" before grove has checked.
+func KeptMode(kept: string): PrMode = "prs_leaf.rs:kept_mode";
 // Answers with {"ok": true, key: value}, or the error.
 func Answer(r: Res<string>, key: string): HttpResponse = "grove_leaf.rs:answer";
 // a, or d if a is "".
@@ -47,8 +54,8 @@ proc GroveWrite(req: HttpRequest): Writing {
 	};
 }
 
-// Serves GET /api/ideas: the repository, its pins and ideas, and the
-// interiors that can be opened.
+// Serves GET /api/ideas: HEAD, the viewed pull requests and the ideas, and
+// the interiors that can be opened.
 proc IdeasRoute(req: HttpRequest): HttpResponse {
 	IdeasRoute -> Grove.Repo(n = 0);
 	Grove.Repo switch {
@@ -61,8 +68,10 @@ proc IdeasRoute(req: HttpRequest): HttpResponse {
 	};
 }
 
-// Loads the tree's JSON (TreeJson): the repository, its pins and ideas
-// (LoadForest), and the interiors that can be opened.
+// Loads the tree's JSON (TreeJson): HEAD, the viewed pull requests and the
+// ideas (LoadForest), how far each pull request's branch is from its
+// remote's (PrCounts), whether pull requests are on as last checked, and
+// the interiors that can be opened.
 proc LoadTree(repo: Repo): Res<Json> {
 	LoadTree -> Grove.Git(dir = this.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
 	Worktrees switch {
@@ -70,17 +79,34 @@ proc LoadTree(repo: Repo): Res<Json> {
 		Err(e) -> id(Err(e))
 	};
 	LoadForest switch {
-		Ok(f) -> MergedInto(s = { repo = LoadTree.repo, pins = f.pins, heads = f.heads, i = 0, acc = [:] }),
+		Ok(f) -> MergedInto(s = { repo = LoadTree.repo, ids = Candidates(prs = f.prs), heads = f.heads, i = 0, acc = [:] }),
 		Err(e) -> id(Err(e))
 	};
-	MergedInto -> LoadInteriors(repo = LoadTree.repo);
+	MergedInto -> PrCounts(s = { repo = LoadTree.repo, prs = UnwrapForest(r = LoadForest).prs, i = 0, acc = [:] });
+	PrCounts -> LoadInteriors(repo = LoadTree.repo);
 	LoadInteriors switch {
 		Ok(xs) -> Grove.Statuses(n = 0),
 		Err(e) -> id(Err(e))
 	};
 	Grove.Statuses -> Grove.RebaseFailures(n = 0);
-	Grove.RebaseFailures -> id(Ok(TreeJson(repo = LoadTree.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, failures = this)));
+	Grove.RebaseFailures -> Grove.Kept(key = "mode");
+	Grove.Kept -> id(Ok(TreeJson(repo = LoadTree.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, failures = Grove.RebaseFailures, mode = KeptMode(kept = this))));
 }
+
+// How far each viewed pull request's local branch is ahead of and behind
+// its upstream (CountsOf), by id, added to acc: "" for one with none.
+proc PrCounts(s: { repo: Repo, prs: []Pr, i: int, acc: map[string]string }): map[string]string {
+	PrCounts switch {
+		(this.s.i == this.s.prs.len) -> id(this.s.acc),
+		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + this.s.prs[this.s.i].branch + "...refs/heads/" + this.s.prs[this.s.i].branch + "@{upstream}"])
+	};
+	Grove.Git -> PrCounts(s = { ..PrCounts.s, i = PrCounts.s.i + 1, acc = PrCounts.s.acc + [PrCounts.s.prs[PrCounts.s.i].id: CountsOf(r = this)] });
+}
+
+// How far a branch is ahead of and behind its upstream, from `git rev-list
+// --left-right --count <b>...<b>@{upstream}` ("1\t2"): "1 2"; "" if it has
+// none.
+func CountsOf(r: Res<string>): string = "prs_leaf.rs:counts_of";
 
 // Serves POST /api/ideas/branch {from, name?}: a new idea branched from
 // from's head, its id.
@@ -122,11 +148,12 @@ proc DeleteRoute(req: HttpRequest): HttpResponse {
 }
 
 // Permanently deletes a discarded or merged idea (Grove.Delete), merged
-// meaning in the head of the pin its line hangs from. Gives its id.
+// meaning in the head of the node its line hangs from (HEAD or a pull
+// request). Gives its id.
 proc DeleteIdea(s: { repo: Repo, id: string }): Res<string> {
 	DeleteIdea -> LoadForest(repo = this.s.repo);
 	LoadForest switch {
-		Ok(f) -> Grove.Delete(repo = DeleteIdea.s.repo, id = DeleteIdea.s.id, base = HeadOf(heads = f.heads, id = PinOf(xs = f.ideas, id = DeleteIdea.s.id))),
+		Ok(f) -> Grove.Delete(repo = DeleteIdea.s.repo, id = DeleteIdea.s.id, base = HeadOf(heads = f.heads, id = TopOf(xs = f.ideas, id = DeleteIdea.s.id))),
 		Err(e) -> id(Err(e))
 	};
 	Grove.Delete -> id(this);
@@ -164,26 +191,29 @@ proc LayoutRoute(req: HttpRequest): HttpResponse {
 	LayoutIdea -> id(Answer(r = this, key = "id"));
 }
 
-// Branches a new idea from a pin or an idea (from): a branch idea/<new id>
-// and a worktree for it at from's head (a pin's branch, tag or commit; an
-// idea's worktree's HEAD), with its base (refs/worktree/base) set there,
-// and from's sections. The repository itself ("") is no git source to
-// branch from. Gives its id.
+// Branches a new idea from HEAD (""), a viewed pull request or an idea
+// (from): a branch idea/<new id> and a worktree for it at from's head (HEAD's
+// commit, a pull request's local branch's, an idea's worktree's HEAD), with
+// its base (refs/worktree/base) set there, and from's sections. Gives its
+// id.
 proc BranchIdea(s: { repo: Repo, from: string, name: string }): Res<string> {
 	BranchIdea switch {
-		(this.s.from == "") -> id(Err(GroveErr(msg = "the repository itself isn't a git source: branch from a pin or an idea"))),
-		(IsPinId(id = this.s.from)) -> LoadPin(s = { repo = this.s.repo, id = this.s.from }),
+		(IsPrId(id = this.s.from)) -> LoadPr(s = { repo = this.s.repo, id = this.s.from }),
 		else -> LoadIdea(s = { repo = this.s.repo, id = this.s.from })
 	};
-	LoadPin switch {
-		Ok(p) -> PinHead(s = { repo = BranchIdea.s.repo, pin = p }),
+	LoadPr switch {
+		Ok(p) -> NodeHead(s = { repo = BranchIdea.s.repo, id = BranchIdea.s.from }),
 		Err(e) -> id(Err(e))
 	};
-	PinHead -> id({ head = this, sections = UnwrapPin(r = LoadPin).sections }) as Src;
+	NodeHead -> id({ head = this, sections = UnwrapOnePr(r = LoadPr).sections }) as Src;
 	LoadIdea switch {
-		Ok(i) -> IdeaWorktree(s = { repo = BranchIdea.s.repo, id = BranchIdea.s.from }),
+		Ok(i) -> switch {
+			(BranchIdea.s.from == "") -> NodeHead(s = { repo = BranchIdea.s.repo, id = "" }) as Main,
+			else -> IdeaWorktree(s = { repo = BranchIdea.s.repo, id = BranchIdea.s.from })
+		},
 		Err(e) -> id(Err(e))
 	};
+	Main -> id({ head = this, sections = UnwrapIdea(r = LoadIdea).sections }) as Src;
 	IdeaWorktree switch {
 		Ok(dir) -> Grove.Git(dir = dir, args = ["rev-parse", "HEAD"]) as Head,
 		Err(e) -> id(Err(e))
@@ -209,8 +239,8 @@ proc BranchIdea(s: { repo: Repo, from: string, name: string }): Res<string> {
 // and marks it discarded. Its branch stays. Gives its id.
 proc DiscardIdea(s: { repo: Repo, id: string }): Res<string> {
 	DiscardIdea switch {
-		(this.s.id == "") -> id(Err(GroveErr(msg = "the repository itself can't be discarded"))),
-		(IsPinId(id = this.s.id)) -> id(Err(GroveErr(msg = "a pin isn't discarded: unpin it"))),
+		(this.s.id == "") -> id(Err(GroveErr(msg = "HEAD can't be discarded"))),
+		(IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "a pull request isn't discarded: stop viewing it"))),
 		else -> LoadIdea(s = this.s)
 	};
 	LoadIdea switch {
@@ -235,7 +265,7 @@ proc DiscardIdea(s: { repo: Repo, id: string }): Res<string> {
 // branched. Gives its id.
 proc RestoreIdea(s: { repo: Repo, id: string }): Res<string> {
 	RestoreIdea switch {
-		(this.s.id == "" || IsPinId(id = this.s.id)) -> id(Err(GroveErr(msg = this.s.id + " isn't an idea to restore"))),
+		(this.s.id == "" || IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = OrStr(a = this.s.id, d = "HEAD") + " isn't an idea to restore"))),
 		else -> LoadIdea(s = this.s)
 	};
 	LoadIdea switch {
@@ -260,11 +290,11 @@ proc RestoreIdea(s: { repo: Repo, id: string }): Res<string> {
 	};
 }
 
-// Renames an idea or a pin (not the repository itself). Gives its id.
+// Renames HEAD, a viewed pull request (its local name, not its title) or an
+// idea. Gives its id.
 proc RenameIdea(s: { repo: Repo, id: string, name: string }): Res<string> {
 	RenameIdea switch {
 		(this.s.name == "") -> id(Err(GroveErr(msg = "a name can't be empty"))),
-		(this.s.id == "") -> id(Err(GroveErr(msg = "the repository itself isn't renamed: rename a pin or an idea"))),
 		else -> LoadNode(s = { repo = this.s.repo, id = this.s.id })
 	};
 	LoadNode switch {
@@ -273,14 +303,14 @@ proc RenameIdea(s: { repo: Repo, id: string, name: string }): Res<string> {
 	};
 }
 
-// Stores the sections from a layout request, for a pin or an idea that has
-// a branch. Gives its id.
+// Stores the sections from a layout request, for HEAD, a viewed pull
+// request or an idea that has a branch. Gives its id.
 proc LayoutIdea(s: { repo: Repo, id: string, j: Json }): Res<string> {
 	LayoutIdea -> id(ParseSections(j = this.s.j)) as Secs;
 	Secs switch {
 		Err(e) -> id(Err(e)),
 		Ok(_) -> switch {
-			(IsPinId(id = LayoutIdea.s.id)) -> LoadNode(s = { repo = LayoutIdea.s.repo, id = LayoutIdea.s.id }),
+			(LayoutIdea.s.id == "" || IsPrId(id = LayoutIdea.s.id)) -> LoadNode(s = { repo = LayoutIdea.s.repo, id = LayoutIdea.s.id }),
 			(!ValidId(id = LayoutIdea.s.id)) -> id(Err(GroveErr(msg = "invalid idea id: " + LayoutIdea.s.id))),
 			else -> Grove.Git(dir = LayoutIdea.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/idea/" + LayoutIdea.s.id]) as Known
 		}

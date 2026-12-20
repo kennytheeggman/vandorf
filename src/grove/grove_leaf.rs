@@ -5,11 +5,11 @@
 use crate::vcc::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn s(x: &str) -> Str {
+pub(super) fn s(x: &str) -> Str {
     x.into()
 }
 
-fn no_span(msg: String) -> Diag {
+pub(super) fn no_span(msg: String) -> Diag {
     Diag {
         msg: msg.into(),
         span: Span {
@@ -20,7 +20,7 @@ fn no_span(msg: String) -> Diag {
     }
 }
 
-fn obj(fs: Vec<(&str, Json)>) -> Json {
+pub(super) fn obj(fs: Vec<(&str, Json)>) -> Json {
     Json::Obj(
         fs.into_iter()
             .map(|(k, v)| JsonField {
@@ -31,11 +31,11 @@ fn obj(fs: Vec<(&str, Json)>) -> Json {
     )
 }
 
-fn jstr(x: &str) -> Json {
+pub(super) fn jstr(x: &str) -> Json {
     Json::Str(x.into())
 }
 
-fn field<'a>(j: &'a Json, key: &str) -> Option<&'a Json> {
+pub(super) fn field<'a>(j: &'a Json, key: &str) -> Option<&'a Json> {
     match j {
         Json::Obj(fs) => fs.iter().find(|f| &*f.key == key).map(|f| &f.value),
         _ => None,
@@ -47,7 +47,7 @@ pub fn grove_err(msg: Str) -> Result<Diag, String> {
     Ok(no_span(msg.to_string()))
 }
 
-fn is_valid_id(id: &str) -> bool {
+pub(super) fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && !id.starts_with('.')
@@ -80,13 +80,13 @@ pub fn worktree_path(common: Str, id: Str) -> Result<Str, String> {
 
 /// A worktree in `git worktree list --porcelain`: its path, HEAD and branch
 /// (the full ref, "" when detached).
-struct Worktree {
-    path: String,
-    head: String,
-    branch: String,
+pub(super) struct Worktree {
+    pub(super) path: String,
+    pub(super) head: String,
+    pub(super) branch: String,
 }
 
-fn worktrees(porcelain: &str) -> Vec<Worktree> {
+pub(super) fn worktrees(porcelain: &str) -> Vec<Worktree> {
     let mut out = vec![];
     for block in porcelain.split("\n\n") {
         let mut w = Worktree {
@@ -121,7 +121,7 @@ pub fn worktree_of(porcelain: Str, id: Str) -> Result<Str, String> {
 
 /// The worktree with idea/<id> checked out, or else grove's worktree for it
 /// (grove/worktrees/<id>) with a detached HEAD, as while a rebase is stopped.
-fn find_wt<'a>(wts: &'a [Worktree], id: &str) -> Option<&'a Worktree> {
+pub(super) fn find_wt<'a>(wts: &'a [Worktree], id: &str) -> Option<&'a Worktree> {
     let want = format!("refs/heads/idea/{id}");
     let tail = format!("/grove/worktrees/{id}");
     wts.iter().find(|w| w.branch == want).or_else(|| {
@@ -174,7 +174,7 @@ pub fn parse_idea(text: Str, id: Str) -> Result<ResIdea, String> {
 }
 
 /// The [[sections]] of a metadata file.
-fn sections_of(t: &toml::Table) -> List<Section> {
+pub(super) fn sections_of(t: &toml::Table) -> List<Section> {
     let Some(xs) = t.get("sections").and_then(|v| v.as_array()) else {
         return List::default();
     };
@@ -191,7 +191,7 @@ fn sections_of(t: &toml::Table) -> List<Section> {
 }
 
 /// The [[sections]] of a metadata file, as TOML.
-fn sections_toml(xs: &List<Section>) -> String {
+pub(super) fn sections_toml(xs: &List<Section>) -> String {
     let mut out = String::new();
     for x in xs.iter() {
         out.push_str(&format!(
@@ -205,7 +205,7 @@ fn sections_toml(xs: &List<Section>) -> String {
 }
 
 /// A TOML basic string.
-fn quoted(x: &str) -> String {
+pub(super) fn quoted(x: &str) -> String {
     let mut out = String::from("\"");
     for c in x.chars() {
         match c {
@@ -239,8 +239,7 @@ pub fn idea_toml(i: Idea) -> Result<Str, String> {
 }
 
 /// The metadata of an idea that has none stored: named after its id, with no
-/// parent (so it hangs from the pin it forks from), active, with no
-/// sections.
+/// parent (so it hangs from HEAD), active, with no sections.
 pub fn new_idea(id: Str) -> Result<Idea, String> {
     Ok(new(&id))
 }
@@ -332,7 +331,7 @@ pub fn grove_page(path: Str) -> Result<Str, String> {
     }))
 }
 
-fn sections_json(xs: &List<Section>) -> Json {
+pub(super) fn sections_json(xs: &List<Section>) -> Json {
     Json::Arr(
         xs.iter()
             .map(|x| {
@@ -346,24 +345,30 @@ fn sections_json(xs: &List<Section>) -> Json {
     )
 }
 
-/// Builds the tree's JSON: the repository itself (id "", kind hub), each pin
-/// (kind branch, tag or commit: its ref, head, worktree and sections), each
-/// idea that has a branch (kind idea: its parent, the pin its line hangs
-/// from, its worktree, head and sections; one with no worktree is
-/// discarded), and the interiors that can be opened. An idea is merged when
-/// its metadata says so, or when its branch has commits of its own (its head
-/// isn't its fork, or with no fork, its pin's head) and they're all in its
-/// pin (merged: by pin, `git for-each-ref --merged <head>` lines). It's
-/// behind when it's active and its fork isn't its parent's head. agents:
-/// what agents said of each pin and idea.
+/// Builds the tree's JSON: HEAD (id "", kind head: the branch checked out in
+/// the repository's own worktree, its name and sections), each viewed pull
+/// request (kind pr: its number, title, author, branches, base and parent,
+/// whether it hangs from HEAD loosely, its checks, review and mergeability,
+/// its worktree and sections, and how far its branch is ahead of and behind
+/// its remote branch, from counts), each idea that has a branch (kind idea:
+/// its parent, top (HEAD or the pull request its line hangs from), worktree,
+/// head and sections; one with no worktree is discarded), whether pull
+/// requests are on (mode), and the interiors that can be opened. An idea is
+/// merged when its metadata says so, or when its branch has commits of its
+/// own (its head isn't its fork, or with no fork, its top's head) and
+/// they're all in its top (merged: by top, `git for-each-ref --merged
+/// <head>` lines). It's behind when it's active and its fork isn't its
+/// parent's head. agents: what agents said of each node.
 pub fn tree_json(
     repo: Repo,
     worktrees: Str,
     forest: Forest,
     merged: Map<Str, Str>,
+    counts: Map<Str, Str>,
     interiors: List<Interior>,
     agents: Map<Str, AgentStatus>,
     failures: Map<Str, Str>,
+    mode: PrMode,
 ) -> Result<Json, String> {
     let agent = |id: &str| match agents.get(&s(id)) {
         Some(a) if !a.state.is_empty() => obj(vec![
@@ -376,67 +381,100 @@ pub fn tree_json(
     };
     let wts = self::worktrees(&worktrees);
     let heads = idea_heads(&forest.branches);
-    let pin_head = |id: &str| forest.heads.get(&s(id)).map_or("", |h| &**h);
+    let node_head = |id: &str| forest.heads.get(&s(id)).map_or("", |h| &**h);
     let dir_name = repo.top.rsplit('/').next().unwrap_or("").to_string();
+    let main = &*forest.main;
+    let root = &forest.root;
+    let head_name = if !root.name.is_empty() {
+        root.name.to_string()
+    } else if !main.is_empty() {
+        main.to_string()
+    } else {
+        "HEAD".to_string()
+    };
     let mut out = vec![obj(vec![
-        ("agent", Json::Null),
+        ("agent", agent("")),
         ("behind", Json::Bool(false)),
-        ("branch", jstr("")),
+        ("branch", jstr(main)),
         ("fork", jstr("")),
-        ("head", jstr("")),
+        ("head", jstr(node_head(""))),
         ("id", jstr("")),
-        ("kind", jstr("hub")),
-        ("name", jstr(&dir_name)),
+        ("kind", jstr("head")),
+        ("name", jstr(&head_name)),
         ("parent", Json::Null),
-        ("pin", jstr("")),
-        ("sections", Json::Arr(List::default())),
+        ("sections", sections_json(&root.sections)),
         ("status", jstr("active")),
+        ("top", jstr("")),
         ("worktree", Json::Str(repo.top.clone())),
     ])];
-    for p in forest.pins.iter() {
-        let wt = pin_wt(&wts, p);
+    let parents = super::prs_leaf::parents_of(&forest.prs, main);
+    for p in forest.prs.iter() {
+        let wt = super::prs_leaf::pr_wt(&wts, p);
+        let c = counts.get(&p.id).map_or("", |c| &**c);
+        let n = |i: usize| {
+            c.split(' ')
+                .nth(i)
+                .and_then(|x| x.parse::<i64>().ok())
+                .unwrap_or(0)
+        };
         out.push(obj(vec![
             ("agent", agent(&p.id)),
+            ("ahead", Json::Num(n(0))),
+            ("author", Json::Str(p.author.clone())),
+            ("base", Json::Str(p.base.clone())),
+            ("basePr", Json::Num(p.base_pr)),
             ("behind", Json::Bool(false)),
-            (
-                "branch",
-                jstr(if &*p.kind == "branch" { &p.r#ref } else { "" }),
-            ),
+            ("branch", Json::Str(p.branch.clone())),
+            ("checks", Json::Str(p.checks.clone())),
+            ("draft", Json::Bool(p.draft)),
             ("fork", jstr("")),
-            ("head", jstr(pin_head(&p.id))),
+            ("head", jstr(node_head(&p.id))),
+            ("headRef", Json::Str(p.head.clone())),
             ("id", Json::Str(p.id.clone())),
-            ("kind", Json::Str(p.kind.clone())),
+            ("kind", jstr("pr")),
+            (
+                "loose",
+                Json::Bool(super::prs_leaf::is_loose(&forest.prs, p, main)),
+            ),
+            ("mergeable", Json::Str(p.mergeable.clone())),
             ("name", Json::Str(p.name.clone())),
-            ("parent", jstr("")),
-            ("pin", Json::Str(p.id.clone())),
-            ("ref", Json::Str(p.r#ref.clone())),
+            ("number", Json::Num(p.number)),
+            ("parent", jstr(parents.get(&*p.id).map_or("", |x| x))),
+            ("pull", Json::Num(n(1))),
+            ("review", Json::Str(p.review.clone())),
             ("sections", sections_json(&p.sections)),
             ("status", jstr("active")),
+            ("title", Json::Str(p.title.clone())),
+            ("top", Json::Str(p.id.clone())),
+            ("tracked", Json::Bool(!c.is_empty())),
+            ("url", Json::Str(p.url.clone())),
             ("worktree", jstr(wt.map_or("", |w| &w.path))),
         ]));
     }
-    let lines = lines_of(&forest.pins, &forest.ideas, &heads, &forest.main);
+    let lines = lines_of(&forest.prs, &forest.ideas, &heads);
     for i in forest.ideas.iter().filter(|i| heads.contains_key(&*i.id)) {
         let branch = format!("refs/heads/idea/{}", i.id);
         let wt = find_wt(&wts, &i.id);
-        let (parent, pin) = lines.get(&*i.id).copied().unwrap_or(("", ""));
+        let (parent, top) = lines
+            .get(&*i.id)
+            .map_or(("", ""), |(p, t)| (*p, t.as_str()));
         let head = heads.get(&*i.id).copied().unwrap_or("");
-        let base = pin_head(pin);
+        let base = node_head(top);
         // Commits of its own: past its fork, or with no fork known (a branch
-        // made by hand), past its pin's head.
+        // made by hand), past its top's head.
         let own = !head.is_empty() && head != if i.fork.is_empty() { base } else { &*i.fork };
-        let in_pin = merged
-            .get(&s(pin))
+        let in_top = merged
+            .get(&s(top))
             .is_some_and(|m| m.lines().any(|l| l.trim() == branch));
-        let status = if &*i.status == "merged" || (in_pin && own) {
+        let status = if &*i.status == "merged" || (in_top && own) {
             "merged"
         } else if wt.is_some() {
             "active"
         } else {
             "discarded"
         };
-        let parent_head = if is_pin(parent) {
-            pin_head(parent)
+        let parent_head = if parent.is_empty() || super::prs_leaf::is_pr(parent) {
+            node_head(parent)
         } else {
             heads.get(parent).copied().unwrap_or("")
         };
@@ -446,7 +484,7 @@ pub fn tree_json(
             ("kind", jstr("idea")),
             ("name", Json::Str(i.name.clone())),
             ("parent", jstr(parent)),
-            ("pin", jstr(pin)),
+            ("top", jstr(top)),
             ("fork", Json::Str(i.fork.clone())),
             ("status", jstr(status)),
             ("branch", jstr(&branch["refs/heads/".len()..])),
@@ -476,6 +514,13 @@ pub fn tree_json(
             obj(vec![
                 ("top", Json::Str(repo.top.clone())),
                 ("name", jstr(&dir_name)),
+            ]),
+        ),
+        (
+            "prs",
+            obj(vec![
+                ("on", Json::Bool(mode.on)),
+                ("why", Json::Str(mode.why.clone())),
             ]),
         ),
         ("ideas", Json::Arr(out.into())),
@@ -714,31 +759,25 @@ const USAGE: &str =
     "usage: grove [--addr host:port]     serve the idea tree (default 127.0.0.1:8090)
        grove <command> [args]
 
-Commands work in the pin or idea whose worktree they're run in (\"this
-idea\"; the repository's own worktree is its checked-out branch's pin). A
-pin is named by its id (branch@main, tag@v1, commit@<sha>) or by what it
-pins (main, v1, the commit's first digits):
+Commands work in the node whose worktree they're run in (\"this one\"): HEAD
+in the repository's own worktree, a viewed pull request in its branch's,
+an idea in its own. --idea and --from name another: HEAD, #<number> for a
+pull request, or an idea's id.
 
-  list                       the pins and their ideas as a tree; * marks
-                             this one
-  current                    this pin or idea: its id, name, branch,
-                             worktree, parent and pin
-  branch [name] [--from <pin|idea>] [--run <cmd>] [--no-terminal]
+  list                       HEAD, the viewed pull requests and the ideas as
+                             a tree; * marks this one
+  current                    this node: its id, name, branch and worktree
+  branch [name] [--from <node>] [--run <cmd>] [--no-terminal]
                              a new idea branched from this one (or --from's),
                              at its head, with a worktree of its own. grove
                              opens a terminal in it and types --run's
                              command there, such as
                              --run 'claude \"try a cache\"'.
-  rename <name> [--idea <pin|idea>]
-                             renames this pin or idea (or --idea)
+  rename <name> [--idea <node>]
+                             renames this node (or --idea)
   restore <idea>             gives a discarded idea its worktree back
-  pin <branch|tag|commit>    pins a branch, which the pin follows, or a tag
-                             or a commit, which stay put, for ideas to
-                             branch from; it gets a worktree of its own
-                             unless its branch is checked out already
-  unpin <pin>                unpins a pin with no active ideas on it
-  run [--idea <idea>] [--new] [--] <cmd...>
-                             types cmd into a terminal of this idea (or
+  run [--idea <node>] [--new] [--] <cmd...>
+                             types cmd into a terminal of this node (or
                              --idea's): its first terminal section whose
                              shell is at its prompt, else a new terminal,
                              kept in its sections; --new always opens one.
@@ -747,21 +786,20 @@ pins (main, v1, the commit's first digits):
                              into. One argument is a shell command line
                              (grove run 'make test && echo ok'); several are
                              quoted as words. Needs grove running.
-  status <working|attention|done|clear> [message] [--idea <idea>]
+  status <working|attention|done|clear> [message] [--idea <node>]
                              tells grove what the agent here is doing, shown
                              on its node: working (a spinner), attention
                              (amber), done (green); clear forgets it. Quiet
                              when grove hears it, for agents' hooks, e.g.
                              [ -n \"$GROVE_URL\" ] && \"$GROVE_BIN\" status done
-  rebase [--idea <idea>] [--continue]
+  rebase [--idea <node>] [--continue]
                              rebases this idea onto its parent's head. On a
                              conflict it stops for you to resolve it; then
                              git add the files and grove rebase --continue.
-                             An idea must be on its pin's head to be merged.
+                             An idea must be on its top's head to be merged.
   help                       this
 
-Discarding and merging are left to people, in grove's tree, and so is
-unpinning a pin with ideas on it, which discards them. Each command works
+Discarding and merging are left to people, in grove's tree. Each command works
 on the repository itself, then tells grove ($GROVE_URL, with $GROVE_TOKEN,
 both set in grove's terminals) so its tree catches up at once.
 
@@ -845,7 +883,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         "list" | "current" => (args.len(), 0, 0, &[]),
         "branch" => (args.len(), 0, 1, &["from", "run", "no-terminal"]),
         "rename" => (args.len(), 1, 1, &["idea"]),
-        "restore" | "pin" | "unpin" => (args.len(), 1, 1, &[]),
+        "restore" => (args.len(), 1, 1, &[]),
         "run" => (args.len(), 1, usize::MAX, &["idea", "new"]),
         "status" => (args.len(), 1, usize::MAX, &["idea"]),
         "rebase" => (args.len(), 0, 0, &["idea", "continue"]),
@@ -915,7 +953,7 @@ pub fn idea_of_branch(branch: Str) -> Result<ResString, String> {
     Ok(match branch.strip_prefix("idea/") {
         Some(id) if is_valid_id(id) => ResString::Ok(s(id)),
         _ => ResString::Err(no_span(format!(
-            "this worktree isn't a pin's or an idea's: it has {branch} checked out (grove pin {branch} pins it)"
+            "this worktree isn't HEAD's, a pull request's or an idea's: it has {branch} checked out"
         ))),
     })
 }
@@ -933,7 +971,7 @@ pub fn arg0(a: CliArgs) -> Result<Str, String> {
     Ok(a.args.first().cloned().unwrap_or_default())
 }
 
-fn json_quote(x: &str) -> String {
+pub(super) fn json_quote(x: &str) -> String {
     let mut o = String::from("\"");
     for c in x.chars() {
         match c {
@@ -1049,7 +1087,7 @@ pub fn unwrap_i(r: ResInt) -> Result<i64, String> {
     }
 }
 
-fn jfield(j: &Json, key: &str) -> String {
+pub(super) fn jfield(j: &Json, key: &str) -> String {
     match field(j, key) {
         Some(Json::Str(x)) => x.to_string(),
         _ => String::new(),
@@ -1063,13 +1101,29 @@ fn tree_ideas(tree: &Json) -> Vec<&Json> {
     }
 }
 
-/// The tree (TreeJson) as text, a pin or an idea a line, the pins first and
-/// each idea indented under its parent, with * on here's (none if here is
+/// How a node of the tree is named on the command line: HEAD, #<number> or
+/// an idea's id.
+fn label(i: &Json) -> String {
+    match jfield(i, "kind").as_str() {
+        "head" => "HEAD".into(),
+        "pr" => format!(
+            "#{}",
+            match field(i, "number") {
+                Some(Json::Num(n)) => *n,
+                _ => 0,
+            }
+        ),
+        _ => jfield(i, "id"),
+    }
+}
+
+/// The tree (TreeJson) as text, a node a line, from HEAD, each pull request
+/// and idea indented under its parent, with * on here's (none if here is
 /// "-").
 pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
     let ideas = tree_ideas(&tree);
     let mut kids: BTreeMap<String, Vec<&Json>> = BTreeMap::new();
-    for i in ideas.iter().filter(|i| !jfield(i, "id").is_empty()) {
+    for i in ideas.iter().filter(|i| jfield(i, "kind") != "head") {
         kids.entry(jfield(i, "parent")).or_default().push(i);
     }
     let mut out = vec![];
@@ -1087,61 +1141,148 @@ pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
             "merged" => "  [merged]",
             _ => "",
         };
+        let what = match jfield(i, "kind").as_str() {
+            "head" => format!(
+                "  ({})",
+                match jfield(i, "branch") {
+                    b if b.is_empty() => "detached".into(),
+                    b => b,
+                }
+            ),
+            "pr" => format!(
+                "  ({} → {}{})",
+                jfield(i, "headRef"),
+                jfield(i, "base"),
+                if matches!(field(i, "draft"), Some(Json::Bool(true))) {
+                    ", draft"
+                } else {
+                    ""
+                }
+            ),
+            _ => String::new(),
+        };
         out.push(format!(
-            "{mark} {}{id:<10}  {}{gone}",
+            "{mark} {}{:<10}  {}{what}{gone}",
             "  ".repeat(depth),
+            label(i),
             jfield(i, "name")
         ));
+        if jfield(i, "kind") == "head" {
+            // HEAD's children are the rest of the tree, at its depth.
+            for k in kids.get("").into_iter().flatten() {
+                walk(k, depth, here, kids, out);
+            }
+            return;
+        }
         for k in kids.get(&id).into_iter().flatten() {
             walk(k, depth + 1, here, kids, out);
         }
     }
-    for k in kids.get("").into_iter().flatten() {
-        walk(k, 0, &here, &kids, &mut out);
+    if let Some(h) = ideas.iter().find(|i| jfield(i, "kind") == "head") {
+        let mark = if here.is_empty() { "*" } else { " " };
+        out.push(format!(
+            "{mark} {:<10}  {}",
+            "HEAD",
+            jfield(h, "name")
+                + &match jfield(h, "branch") {
+                    b if b.is_empty() => "  (detached)".to_string(),
+                    b => format!("  ({b})"),
+                }
+        ));
+        for k in kids.get("").into_iter().flatten() {
+            walk(k, 1, &here, &kids, &mut out);
+        }
     }
     Ok(out.join("\n").into())
 }
 
-/// A pin or an idea of the tree (TreeJson) as text: its id, name, branch,
-/// worktree, parent and pin; an error if the tree hasn't it.
+/// A node of the tree (TreeJson) as text: its id, name, branch and worktree;
+/// for a pull request its number, base, checks, review, mergeability and how
+/// far it is ahead of and behind its remote branch; for an idea its parent
+/// and top; an error if the tree hasn't it.
 pub fn idea_text(tree: Json, id: Str) -> Result<ResString, String> {
     let ideas = tree_ideas(&tree);
     let Some(i) = ideas.iter().find(|i| jfield(i, "id") == *id) else {
-        return Ok(ResString::Err(no_span(if is_pin(&id) {
-            format!("pin {id} isn't in the tree: it isn't pinned")
+        return Ok(ResString::Err(no_span(if super::prs_leaf::is_pr(&id) {
+            format!("{id} isn't viewed: grove view shows it")
         } else {
             format!("idea {id} isn't in the tree: it has no branch idea/{id}")
         })));
     };
-    let kind = jfield(i, "kind");
-    let branch = match jfield(i, "branch") {
-        b if !b.is_empty() => b,
-        _ if kind == "hub" => "(none)".to_string(),
-        _ => format!("(none: detached at the {kind} {})", jfield(i, "ref")),
+    let num = |k: &str| match field(i, k) {
+        Some(Json::Num(n)) => *n,
+        _ => 0,
     };
-    let parent = match field(i, "parent") {
-        Some(Json::Str(p)) if p.is_empty() => "(the repository)".to_string(),
-        Some(Json::Str(p)) => p.to_string(),
-        _ => "none".to_string(),
-    };
-    let pin = jfield(i, "pin");
-    let pin = match ideas
-        .iter()
-        .find(|p| jfield(p, "id") == pin && !pin.is_empty())
-    {
-        Some(p) => format!("{pin} ({} {})", jfield(p, "kind"), jfield(p, "ref")),
-        None => "(none)".to_string(),
-    };
-    Ok(ResString::Ok(
-        format!(
-            "id:       {}\nname:     {}\nbranch:   {branch}\nworktree: {}\nparent:   {parent}\npin:      {pin}\nstatus:   {}",
-            if id.is_empty() { "(the repository)" } else { &id },
-            jfield(i, "name"),
-            jfield(i, "worktree"),
-            jfield(i, "status")
+    let node = |p: &str| -> String {
+        ideas.iter().find(|x| jfield(x, "id") == p).map_or(
+            if p.is_empty() {
+                "HEAD".into()
+            } else {
+                p.to_string()
+            },
+            |x| format!("{} ({})", label(x), jfield(x, "name")),
         )
-        .into(),
-    ))
+    };
+    let mut lines = vec![
+        format!("id:        {}", label(i)),
+        format!("name:      {}", jfield(i, "name")),
+        format!(
+            "branch:    {}",
+            match jfield(i, "branch") {
+                b if b.is_empty() => "(none: detached)".to_string(),
+                b => b,
+            }
+        ),
+        format!("worktree:  {}", jfield(i, "worktree")),
+    ];
+    match jfield(i, "kind").as_str() {
+        "pr" => {
+            let or = |x: String, d: &str| {
+                if x.is_empty() {
+                    d.to_string()
+                } else {
+                    x.to_lowercase().replace('_', " ")
+                }
+            };
+            lines.push(format!("number:    {}", num("number")));
+            lines.push(format!("title:     {}", jfield(i, "title")));
+            lines.push(format!("author:    {}", jfield(i, "author")));
+            lines.push(format!("head:      {}", jfield(i, "headRef")));
+            lines.push(format!("base:      {}", jfield(i, "base")));
+            lines.push(format!(
+                "parent:    {}{}",
+                node(&jfield(i, "parent")),
+                if matches!(field(i, "loose"), Some(Json::Bool(true))) {
+                    " (its base isn't viewed)"
+                } else {
+                    ""
+                }
+            ));
+            lines.push(format!(
+                "draft:     {}",
+                matches!(field(i, "draft"), Some(Json::Bool(true)))
+            ));
+            lines.push(format!("checks:    {}", or(jfield(i, "checks"), "none")));
+            lines.push(format!("review:    {}", or(jfield(i, "review"), "none")));
+            lines.push(format!(
+                "mergeable: {}",
+                or(jfield(i, "mergeable"), "unknown")
+            ));
+            lines.push(if matches!(field(i, "tracked"), Some(Json::Bool(true))) {
+                format!("ahead:     {}\nbehind:    {}", num("ahead"), num("pull"))
+            } else {
+                "remote:    (no upstream)".to_string()
+            });
+            lines.push(format!("url:       {}", jfield(i, "url")));
+        }
+        "idea" => {
+            lines.push(format!("parent:    {}", node(&jfield(i, "parent"))));
+            lines.push(format!("top:       {}", node(&jfield(i, "top"))));
+            lines.push(format!("status:    {}", jfield(i, "status")));
+        }
+        _ => {}
+    }
+    Ok(ResString::Ok(lines.join("\n").into()))
 }
 
 fn not_told(e: &Diag) -> String {
@@ -1163,7 +1304,7 @@ pub fn branched_text(
     run: Str,
     notified: ResString,
 ) -> Result<Str, String> {
-    let from = if from.is_empty() { s("the root") } else { from };
+    let from = if from.is_empty() { s("HEAD") } else { from };
     let mut out = vec![format!(
         "branched idea {id}{} from {from}",
         if name.is_empty() {
@@ -1210,7 +1351,7 @@ pub fn told_text(done: Str, notified: ResString) -> Result<Str, String> {
 /// running.
 pub fn ran_text(idea: Str, cmd: Str, answer: ResString) -> Result<ResString, String> {
     let at = if idea.is_empty() {
-        "the root".to_string()
+        "HEAD".to_string()
     } else {
         format!("idea {idea}")
     };
@@ -1262,9 +1403,9 @@ pub fn status_body(idea: Str, a: CliArgs) -> Result<Str, String> {
 
 // ---- An idea's life (lifecycle.sys) ----
 
-/// Ideas in the tree's order, parents before children, from the pins: the
-/// active ones only (one whose parent isn't among them comes first, as on
-/// a pin).
+/// Ideas in the tree's order, parents before children, from HEAD and the
+/// pull requests: the active ones only (one whose parent isn't among them
+/// comes first, as on HEAD).
 pub fn tree_order(xs: List<Idea>) -> Result<List<Idea>, String> {
     let active: Vec<&Idea> = xs.iter().filter(|i| &*i.status == "active").collect();
     let ids: BTreeSet<&str> = active.iter().map(|i| &*i.id).collect();
@@ -1361,10 +1502,11 @@ pub fn valid_state(state: Str) -> Result<bool, String> {
     Ok(matches!(&*state, "working" | "attention" | "done" | ""))
 }
 
-/// What a merge says it did: the idea merged, the pin it was merged into, and
-/// the ideas that couldn't be rebased onto the pin's new head, each with why.
-pub fn merged_text(name: Str, into: Str, skipped: List<Str>) -> Result<Str, String> {
-    Ok(if skipped.is_empty() {
+/// What a merge says it did: the idea merged, what it was merged into (and
+/// whether that's a pull request, whose branch then has commits to push),
+/// and the ideas that couldn't be rebased onto its new head, each with why.
+pub fn merged_text(name: Str, into: Str, pr: bool, skipped: List<Str>) -> Result<Str, String> {
+    let mut out = if skipped.is_empty() {
         format!("merged {name} into {into}; every other idea on it is up to date")
     } else {
         format!(
@@ -1375,8 +1517,13 @@ pub fn merged_text(name: Str, into: Str, skipped: List<Str>) -> Result<Str, Stri
                 .collect::<Vec<_>>()
                 .join("; ")
         )
+    };
+    if pr {
+        out.push_str(&format!(
+            "\n{into} has commits to push: push it to update the pull request"
+        ));
     }
-    .into())
+    Ok(out.into())
 }
 
 /// An idea's name, or its id if it has none.
@@ -1427,180 +1574,11 @@ pub fn with_parent(i: Idea, parent: Str) -> Result<Idea, String> {
     Ok(Idea { parent, ..i })
 }
 
-// ---- Pins (pins.sys) ----
-
-const PIN_KINDS: [&str; 3] = ["branch", "tag", "commit"];
-
-/// Whether id is a pin's: kind@ref, kind branch, tag or commit.
-fn is_pin(id: &str) -> bool {
-    id.split_once('@')
-        .is_some_and(|(k, r)| PIN_KINDS.contains(&k) && !r.is_empty())
-}
-
-/// Whether id is a pin's: branch@, tag@ or commit@ and a ref.
-pub fn is_pin_id(id: Str) -> Result<bool, String> {
-    Ok(is_pin(&id))
-}
-
-/// A pin's id as a file name: what isn't a letter, a digit, '.', '_', '-'
-/// or '@' percent-encoded (a branch's '/', say).
-fn pin_file(id: &str) -> String {
-    let mut out = String::new();
-    for b in id.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// The path of a pin's metadata: grove/pins/<file>.toml in the common git
-/// directory, file being its id with what isn't a letter, a digit, '.', '_',
-/// '-' or '@' percent-encoded.
-pub fn pin_path(common: Str, id: Str) -> Result<Str, String> {
-    Ok(format!("{common}/grove/pins/{}.toml", pin_file(&id)).into())
-}
-
-/// The path grove gives a pin's worktree when it makes one:
-/// grove/worktrees/<file> in the common git directory, file as for PinPath.
-pub fn pin_worktree_path(common: Str, id: Str) -> Result<Str, String> {
-    Ok(format!("{common}/grove/worktrees/{}", pin_file(&id)).into())
-}
-
-fn pin_of_kind(kind: &str, name: &str) -> Pin {
-    Pin {
-        id: format!("{kind}@{name}").into(),
-        kind: s(kind),
-        r#ref: s(name),
-        name: if kind == "commit" {
-            name.chars().take(8).collect::<String>().into()
-        } else {
-            s(name)
-        },
-        sections: List::default(),
-    }
-}
-
-/// Reads a pin's metadata (file names it in errors), filling what's missing
-/// (a name is its ref's, as NewPin gives); its id is its kind's and ref's.
-pub fn parse_pin(text: Str, file: Str) -> Result<ResPin, String> {
-    let bad = |msg: String| Ok(ResPin::Err(no_span(format!("pin {file}: {msg}"))));
-    let t: toml::Table = match text.parse() {
-        Ok(t) => t,
-        Err(e) => return bad(e.to_string()),
-    };
-    let str_of = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let (kind, name) = (str_of("kind"), str_of("ref"));
-    if !PIN_KINDS.contains(&kind.as_str()) {
-        return bad(format!(
-            "kind must be \"branch\", \"tag\" or \"commit\", found {kind:?}"
-        ));
-    }
-    if name.is_empty() {
-        return bad("it has no ref".into());
-    }
-    let mut p = pin_of_kind(&kind, &name);
-    if !str_of("name").is_empty() {
-        p.name = str_of("name").into();
-    }
-    p.sections = sections_of(&t);
-    Ok(ResPin::Ok(p))
-}
-
-/// Writes a pin's metadata as TOML.
-pub fn pin_toml(p: Pin) -> Result<Str, String> {
-    let mut out = String::from("# grove's metadata for a pin: not committed, not pushed.\n");
-    for (k, v) in [
-        ("id", &p.id),
-        ("kind", &p.kind),
-        ("ref", &p.r#ref),
-        ("name", &p.name),
-    ] {
-        out.push_str(&format!("{k} = {}\n", quoted(v)));
-    }
-    out.push_str(&sections_toml(&p.sections));
-    Ok(out.into())
-}
-
-/// A new pin of a kind and a ref: named after its ref (a commit after its
-/// first eight digits), with no sections.
-pub fn new_pin(kind: Str, name: Str) -> Result<Pin, String> {
-    Ok(pin_of_kind(&kind, &name))
-}
-
-/// The revision of a pin's head, for git rev-parse: refs/heads/<ref>^{commit}
-/// for a branch, refs/tags/<ref>^{commit} for a tag, <ref>^{commit} for a
-/// commit.
-pub fn pin_rev(p: Pin) -> Result<Str, String> {
-    Ok(match &*p.kind {
-        "branch" => format!("refs/heads/{}^{{commit}}", p.r#ref),
-        "tag" => format!("refs/tags/{}^{{commit}}", p.r#ref),
-        _ => format!("{}^{{commit}}", p.r#ref),
-    }
-    .into())
-}
-
-/// A pin's worktree among wts: for a branch, the one it's checked out in;
-/// for a tag or a commit, grove's.
-fn pin_wt<'a>(wts: &'a [Worktree], p: &Pin) -> Option<&'a Worktree> {
-    if &*p.kind == "branch" {
-        let want = format!("refs/heads/{}", p.r#ref);
-        wts.iter().find(|w| w.branch == want)
-    } else {
-        let tail = format!("/grove/worktrees/{}", pin_file(&p.id));
-        wts.iter().find(|w| w.path.ends_with(&tail))
-    }
-}
-
-/// Finds a pin's worktree in the output of `git worktree list --porcelain`:
-/// for a branch, the one it's checked out in; for a tag or a commit, grove's
-/// (as PinWorktreePath makes it); "" if there's none.
-pub fn pin_worktree_of(porcelain: Str, p: Pin) -> Result<Str, String> {
-    let wts = worktrees(&porcelain);
-    Ok(pin_wt(&wts, &p).map_or(s(""), |w| s(&w.path)))
-}
-
-/// The pin whose worktree (PinWorktreeOf) is top, in the output of `git
-/// worktree list --porcelain`; "" if none's is.
-pub fn pin_at(porcelain: Str, pins: List<Pin>, top: Str) -> Result<Str, String> {
-    let wts = worktrees(&porcelain);
-    Ok(pins
-        .iter()
-        .find(|p| pin_wt(&wts, p).is_some_and(|w| *w.path == *top))
-        .map_or(s(""), |p| p.id.clone()))
-}
-
-/// A pin as an idea, for what pins and ideas share: its id, name and
-/// sections, with no parent or fork, active.
-pub fn pin_as_idea(p: Pin) -> Result<Idea, String> {
-    Ok(Idea {
-        id: p.id,
-        name: p.name,
-        parent: s(""),
-        fork: s(""),
-        status: s("active"),
-        sections: p.sections,
-    })
-}
-
-/// The pin the branch checked out in the repository's own worktree has, from
-/// `git symbolic-ref --quiet HEAD` there (refs/heads/<branch>, or "" when
-/// it's detached); "" if it isn't pinned.
-pub fn main_pin(pins: List<Pin>, head: Str) -> Result<Str, String> {
-    Ok(match head.strip_prefix("refs/heads/") {
-        Some(b) => pins
-            .iter()
-            .find(|p| &*p.kind == "branch" && &*p.r#ref == b)
-            .map_or(s(""), |p| p.id.clone()),
-        None => s(""),
-    })
-}
+// ---- The forest (prs.sys) ----
 
 /// The heads of the idea branches, by id, from lines "refs/heads/idea/<id>
 /// <commit>" of `git for-each-ref`.
-fn idea_heads(branches: &str) -> BTreeMap<&str, &str> {
+pub(super) fn idea_heads(branches: &str) -> BTreeMap<&str, &str> {
     branches
         .lines()
         .filter_map(|l| {
@@ -1610,59 +1588,10 @@ fn idea_heads(branches: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-/// Whether an idea's parent is one: one of the pins, or another idea with a
-/// branch.
-fn has_parent(i: &Idea, pins: &List<Pin>, heads: &BTreeMap<&str, &str>) -> bool {
-    pins.iter().any(|p| p.id == i.parent) || (i.parent != i.id && heads.contains_key(&*i.parent))
-}
-
-/// The ideas whose parent is neither one of the pins nor an idea with a
-/// branch (in lines of `git for-each-ref`, as IdsOf reads them), or is the
-/// idea itself: made by hand, from before pins, or whose parent is gone.
-pub fn orphans(ideas: List<Idea>, pins: List<Pin>, branches: Str) -> Result<List<Idea>, String> {
-    let heads = idea_heads(&branches);
-    Ok(ideas
-        .iter()
-        .filter(|i| !has_parent(i, &pins, &heads))
-        .cloned()
-        .collect())
-}
-
 /// The head of an idea's branch, from lines of `git for-each-ref` as IdsOf
 /// reads them; "" if it has none.
 pub fn branch_head(branches: Str, id: Str) -> Result<Str, String> {
     Ok(s(idea_heads(&branches).get(&*id).copied().unwrap_or("")))
-}
-
-/// The pin an idea forks from, given for each pin how many of the idea's
-/// commits it hasn't (dists, -1 for a pin it can't be compared with): the one
-/// that has the most of them; if that's unclear, main if it's among the
-/// tied (or none can be compared), else the first of the tie, or of the
-/// pins; "" with no pins.
-pub fn nearest(pins: List<Pin>, dists: List<i64>, main: Str) -> Result<Str, String> {
-    let known: Vec<(&Pin, i64)> = pins
-        .iter()
-        .zip(dists.iter().copied())
-        .filter(|(_, d)| *d >= 0)
-        .collect();
-    let least = known.iter().map(|(_, d)| *d).min();
-    let tie: Vec<&Pin> = known
-        .iter()
-        .filter(|(_, d)| Some(*d) == least)
-        .map(|(p, _)| *p)
-        .collect();
-    if tie.len() == 1 {
-        return Ok(tie[0].id.clone());
-    }
-    let pinned = pins.iter().any(|p| p.id == main);
-    if pinned && (tie.is_empty() || tie.iter().any(|p| p.id == main)) {
-        return Ok(main);
-    }
-    Ok(tie
-        .first()
-        .copied()
-        .or(pins.first())
-        .map_or(s(""), |p| p.id.clone()))
 }
 
 /// The ideas of xs, each whose id is in parents with that parent instead.
@@ -1679,67 +1608,40 @@ pub fn adopted(xs: List<Idea>, parents: Map<Str, Str>) -> Result<List<Idea>, Str
         .collect())
 }
 
-/// Walks up from id through parents to a pin: id itself if it's one, else
-/// its parent's, and so on; "" if the line ends without one.
-fn pin_above<'a>(parents: &BTreeMap<&'a str, &'a str>, id: &'a str) -> &'a str {
-    let mut at = id;
-    for _ in 0..=parents.len() {
-        if is_pin(at) {
-            return at;
-        }
-        match parents.get(at) {
-            Some(p) => at = *p,
-            None => return "",
-        }
-    }
-    ""
-}
-
-/// The pin at the top of an idea's line in xs: its parent, its parent's
-/// parent, and so on up to a pin (id itself, if it's one); "" if there's none.
-pub fn pin_of(xs: List<Idea>, id: Str) -> Result<Str, String> {
-    let parents: BTreeMap<&str, &str> = xs.iter().map(|i| (&*i.id, &*i.parent)).collect();
-    Ok(s(pin_above(&parents, &id)))
-}
-
-/// For each idea with a branch, its parent and its pin as the tree shows
-/// them: its parent if that's one of the pins or another idea with a branch,
-/// else main (or the first pin), so that every idea hangs from a pin's line.
+/// For each idea with a branch, its parent and the node at the top of its
+/// line as the tree shows them: its parent if that's HEAD, a viewed pull
+/// request or another idea with a branch, else HEAD.
 fn lines_of<'a>(
-    pins: &'a List<Pin>,
+    prs: &'a List<Pr>,
     ideas: &'a List<Idea>,
     heads: &BTreeMap<&str, &str>,
-    main: &'a str,
-) -> BTreeMap<&'a str, (&'a str, &'a str)> {
-    let fallback = if pins.iter().any(|p| *p.id == *main) {
-        main
-    } else {
-        pins.first().map_or("", |p| &*p.id)
-    };
+) -> BTreeMap<&'a str, (&'a str, String)> {
     let parents: BTreeMap<&str, &str> = ideas
         .iter()
         .filter(|i| heads.contains_key(&*i.id))
         .map(|i| {
-            let p = if has_parent(i, pins, heads) {
+            let p = if super::prs_leaf::has_parent(i, prs, heads) {
                 &*i.parent
             } else {
-                fallback
+                ""
             };
             (&*i.id, p)
         })
         .collect();
+    let fixed: List<Idea> = parents
+        .iter()
+        .map(|(id, p)| Idea {
+            parent: s(p),
+            ..new(id)
+        })
+        .collect();
     parents
         .iter()
-        .map(|(id, p)| (*id, (*p, pin_above(&parents, id))))
+        .map(|(id, p)| {
+            let top = super::prs_leaf::top_of(fixed.clone(), s(id)).unwrap_or_default();
+            (*id, (*p, top.to_string()))
+        })
         .collect()
-}
-
-/// The pin of pins with this id; an error if there's none.
-pub fn find_pin(pins: List<Pin>, id: Str) -> Result<ResPin, String> {
-    Ok(match pins.iter().find(|p| p.id == id) {
-        Some(p) => ResPin::Ok(p.clone()),
-        None => ResPin::Err(no_span(format!("no pin {id}"))),
-    })
 }
 
 /// The idea of xs with this id; an error if there's none.
@@ -1750,8 +1652,8 @@ pub fn find_idea(xs: List<Idea>, id: Str) -> Result<ResIdea, String> {
     })
 }
 
-/// Every idea under id (a pin or an idea) in xs, children before their
-/// parents.
+/// Every idea under id (HEAD, a pull request or an idea) in xs, children
+/// before their parents.
 pub fn beneath(xs: List<Idea>, id: Str) -> Result<List<Idea>, String> {
     let mut out = vec![];
     walk_under(&xs, &id, &mut BTreeSet::new(), &mut out);
@@ -1761,7 +1663,7 @@ pub fn beneath(xs: List<Idea>, id: Str) -> Result<List<Idea>, String> {
     Ok(out.into())
 }
 
-/// The head of the pin id in heads, or "" if it has none.
+/// The head of the node id in heads, or "" if it has none.
 pub fn head_of(heads: Map<Str, Str>, id: Str) -> Result<Str, String> {
     Ok(heads.get(&id).cloned().unwrap_or_default())
 }
@@ -1779,38 +1681,6 @@ pub fn is_toml(name: Str) -> Result<bool, String> {
     Ok(name.ends_with(".toml"))
 }
 
-/// A ref given to pin, read (PinWant).
-pub fn ref_kind(name: Str) -> Result<PinWant, String> {
-    let (kind, name) = match (
-        name.strip_prefix("refs/heads/"),
-        name.strip_prefix("refs/tags/"),
-    ) {
-        (Some(b), _) => ("branch", s(b)),
-        (_, Some(t)) => ("tag", s(t)),
-        _ => ("", name),
-    };
-    Ok(PinWant {
-        kind: s(kind),
-        name,
-    })
-}
-
-/// The pin named on the command line: a pin's id, or the branch, tag or
-/// commit it pins (a commit by its first four or more digits); "" if no pin
-/// is.
-pub fn pin_named(pins: List<Pin>, name: Str) -> Result<Str, String> {
-    let n = &*name;
-    Ok(pins
-        .iter()
-        .find(|p| *p.id == *n)
-        .or_else(|| pins.iter().find(|p| &*p.kind != "commit" && &*p.r#ref == n))
-        .or_else(|| {
-            pins.iter()
-                .find(|p| &*p.kind == "commit" && n.len() >= 4 && p.r#ref.starts_with(n))
-        })
-        .map_or(s(""), |p| p.id.clone()))
-}
-
 /// The names of the ideas of xs that are active: that have a worktree
 /// (WorktreeOf) in the output of `git worktree list --porcelain`.
 pub fn active_names(xs: List<Idea>, porcelain: Str) -> Result<List<Str>, String> {
@@ -1826,20 +1696,6 @@ pub fn active_names(xs: List<Idea>, porcelain: Str) -> Result<List<Str>, String>
             }
         })
         .collect())
-}
-
-pub fn unwrap_pins(r: ResPinList) -> Result<List<Pin>, String> {
-    match r {
-        ResPinList::Ok(xs) => Ok(xs),
-        ResPinList::Err(e) => Err(e.msg.to_string()),
-    }
-}
-
-pub fn unwrap_pin(r: ResPin) -> Result<Pin, String> {
-    match r {
-        ResPin::Ok(p) => Ok(p),
-        ResPin::Err(e) => Err(e.msg.to_string()),
-    }
 }
 
 pub fn unwrap_forest(r: ResForest) -> Result<Forest, String> {
