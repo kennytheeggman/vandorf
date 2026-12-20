@@ -1073,3 +1073,26 @@ fn pull_requests_from_the_command_line() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&gh);
 }
+
+/// The map's layout in the page (#45): each parent's children in its own
+/// slice of the next ring, ordered by depth, laid out the same way every
+/// time. It's JavaScript, so grove_map.js checks it with node; without node
+/// there's nothing to run it with, and the test says so and passes.
+#[test]
+fn map_layout() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let page = here.join("../web/grove.html");
+    let out = match Command::new("node").arg(here.join("tests/grove_map.js")).arg(&page).output() {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("map_layout: skipped, no node ({e})");
+            return;
+        }
+    };
+    assert!(
+        out.status.success(),
+        "grove_map.js:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

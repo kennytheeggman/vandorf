@@ -337,17 +337,136 @@ function refresh(){
 
 /* ---- The tree: a map, HEAD in the middle ----
    HEAD is the middle; the viewed pull requests (stacked by base) and the
-   ideas hang from it, each on a ring by its depth, in a wedge as wide as the
-   leaves under it. The shown node's history (its ancestors, it) is
-   straightened onto one bearing and the map turned so it points up. */
+   ideas hang from it, each on a ring by its depth. Ring 1 shares the whole
+   circle by leaves; further out, each parent's children stay in its slice
+   of the next ring, between its boundary points (see place). The map never
+   turns: it's laid out again only when the drawn nodes or their parents
+   change, and showing a node only highlights it and pans to it if needed. */
 var NS = 'http://www.w3.org/2000/svg';
-var RING = 62;                        // px between rings, at zoom 1
+/* map layout: begin. Pure: the angles and radii of a tree's nodes. */
+var RING = 62;                        // px between rings, at zoom 1, at least
+var GAP = 28;                         // px between neighbours on a ring, at least
+var RING_MAX = RING * 8;              // rings never widen past this
+var TAU = 2 * Math.PI;
+/* How many rings a subtree reaches below its root. */
+function reach(n){ if (n.reach == null) n.reach = n.kids.reduce(function(m, c){ return Math.max(m, 1 + reach(c)); }, 0); return n.reach; }
+/* Deepest first, ties by id, so the same tree always lays out the same way. */
+function byDepth(ns){ return ns.slice().sort(function(x, y){ return reach(y) - reach(x) || (x.i.id < y.i.id ? -1 : x.i.id > y.i.id ? 1 : 0); }); }
+/* In angle order, the first in the middle and the rest alternating after
+   (clockwise) and before it, out to the edges. */
+function middleOut(ns){ var out = []; ns.forEach(function(n, k){ if (k % 2) out.push(n); else out.unshift(n); }); return out; }
+function norm(a){ a = ((a + Math.PI) % TAU + TAU) % TAU - Math.PI; return a; }
+/* Half the angle of a parent's slice on ring n: where the line through it,
+   perpendicular to the one from the center, crosses ring n. */
+function boundary(n){ return Math.acos((n - 1) / n); }
+/* Lays a run of nodes out by leaves, `width` wide: each one's center, from
+   the run's start. */
+function spread(seq, width, leaves){
+  var a = 0, at = [];
+  seq.forEach(function(c){ var w = width * c.leaves / leaves; at.push(a + w / 2); a += w; });
+  return at;
+}
+/* Ring 1 has the whole circle, by leaves: the deepest subtree at the top,
+   the second at the bottom, then alternating top and bottom out to the
+   sides, so the shallowest end up at the left and right. */
+function ringOne(t, out){
+  var s = byDepth(t.kids), L = t.leaves;
+  if (!s.length) return;
+  var T = middleOut(s.filter(function(_, k){ return k % 2 === 0; }));
+  // Clockwise from the bottom is to the left: each cluster's second goes to
+  // the side the other's doesn't, so the two balance.
+  var B = middleOut(s.filter(function(_, k){ return k % 2 === 1; }));
+  function cluster(seq, mid){
+    var w = 0; seq.forEach(function(c){ w += c.leaves; });
+    var at = spread(seq, TAU * w / L, w), m = at[seq.indexOf(mid)];
+    return { seq: seq, at: at.map(function(x){ return x - m; }), before: m, after: TAU * w / L - m };
+  }
+  var top = cluster(T, s[0]), bot = B.length ? cluster(B, s[1]) : null;
+  // Both clusters fill the circle: shift them apart evenly so neither side overlaps.
+  var g = bot ? (Math.PI - top.after - bot.before) / 2 : 0;
+  top.seq.forEach(function(c, k){ out[c.i.id] = { a: norm(-Math.PI / 2 + g + top.at[k]), d: 1, n: c }; });
+  if (bot) bot.seq.forEach(function(c, k){ out[c.i.id] = { a: norm(Math.PI / 2 - g + bot.at[k]), d: 1, n: c }; });
+}
+/* Splits ring n between the parents on ring n-1 that have children: each
+   gets the part of its slice no neighbour shares, and the overlaps are cut
+   between neighbours by the leaves under them. Sets each one's lo and hi,
+   angles around its own bearing a. */
+function split(ps, beta){
+  var m = ps.length; if (!m) return;
+  ps.sort(function(x, y){ return x.a - y.a; });
+  if (m === 1){ ps[0].lo = ps[0].a - beta; ps[0].hi = ps[0].a + beta; return; }
+  // Start after the widest gap between bearings, going clockwise.
+  var k = m - 1, big = ps[0].a + TAU - ps[m - 1].a;
+  for (var j = 0; j < m - 1; j++) if (ps[j + 1].a - ps[j].a > big){ big = ps[j + 1].a - ps[j].a; k = j; }
+  var q = ps.slice(k + 1).concat(ps.slice(0, k + 1)), base = q[0].a;
+  q.forEach(function(p){ p.u = p.a < base ? p.a + TAU : p.a; });
+  /* The cuts, between lo and hi, in proportion to the leaves; each within
+     both neighbours' slices. */
+  function share(r, lo, hi){
+    var W = 0, acc = 0; r.forEach(function(p){ W += p.w; });
+    r[0].lo = lo; r[r.length - 1].hi = hi;
+    for (var j = 0; j < r.length - 1; j++){
+      acc += r[j].w;
+      var x = Math.min(r[j].u + beta, Math.max(r[j + 1].u - beta, lo + (hi - lo) * acc / W));
+      r[j].hi = x; r[j + 1].lo = x;
+    }
+  }
+  if (big >= 2 * beta){
+    // Runs of neighbours whose slices overlap.
+    var r = [q[0]];
+    for (j = 1; j <= m; j++){
+      if (j < m && q[j].u - q[j - 1].u < 2 * beta) r.push(q[j]);
+      else { share(r, r[0].u - beta, r[r.length - 1].u + beta); if (j < m) r = [q[j]]; }
+    }
+  } else {
+    // The slices go all the way round: cut across the widest gap too.
+    var a = q[m - 1], b = q[0], lo = b.u + TAU - beta, hi = a.u + beta, c = lo + (hi - lo) * a.w / (a.w + b.w);
+    share(q, c - TAU, c);
+  }
+  q.forEach(function(p){ p.lo -= p.u - p.a; p.hi -= p.u - p.a; });
+}
+/* A parent's children, in its share of ring n: by leaves, each leaf
+   wanting GAP px at RING, and no wider than the share. The deepest goes
+   along the parent's bearing, the rest alternating either side of it. */
+function family(p, n, out){
+  var d = byDepth(p.n.kids), s = middleOut(d), L = p.n.leaves;
+  var width = Math.min(p.hi - p.lo, L * GAP / RING / n), at = spread(s, width, L);
+  var start = Math.max(p.lo, Math.min(p.hi - width, p.a - at[s.indexOf(d[0])]));
+  s.forEach(function(c, k){ out[c.i.id] = { a: norm(start + at[k]), d: n, n: c }; });
+}
+/* Every node's place, { a: bearing, r: radius, n: its tree node }, and
+   the ring spacing: as wide as needed for GAP px between neighbours. */
+function place(t){
+  var out = {}, depth = 1;
+  out[t.i.id] = { a: 0, d: 0, n: t };
+  ringOne(t, out);
+  for (var level = t.kids; level.length; depth++){
+    var ps = level.filter(function(c){ return c.kids.length; }).map(function(c){ return { n: c, a: out[c.i.id].a, w: c.leaves }; });
+    split(ps, boundary(depth + 1));
+    ps.forEach(function(p){ family(p, depth + 1, out); });
+    level = [].concat.apply([], level.map(function(c){ return c.kids; }));
+  }
+  var ring = RING, rings = {};
+  Object.keys(out).forEach(function(id){ var p = out[id]; if (p.d) (rings[p.d] = rings[p.d] || []).push(p.a); });
+  Object.keys(rings).forEach(function(n){
+    var as = rings[n].sort(function(x, y){ return x - y; });
+    for (var j = 0; j < as.length && as.length > 1; j++){
+      var gap = j + 1 < as.length ? as[j + 1] - as[j] : as[0] + TAU - as[j];
+      ring = Math.max(ring, GAP / (n * Math.max(gap, 1e-6)));
+    }
+  });
+  ring = Math.min(ring, RING_MAX);
+  Object.keys(out).forEach(function(id){ out[id].r = out[id].d * ring; });
+  out[''] && (out[''].ring = ring);
+  return out;
+}
+/* map layout: end */
 var cam = { x: 0, y: 0, k: 1 };       // pan from the pane's center, and zoom
-var rot = 0;                          // the map's turn, radians
 var pos = {};                         // id -> { a, r }, as drawn
 var goal = null;                      // the layout being moved to
+var laid = null;                      // { key, to }: the layout, and the topology it's for
 var els = {};                         // id -> { g, e, kind }
-var focused;                          // the idea the map last turned to
+var revealed;                         // the node last shown
 var hovered = null, tipPoint;
 var anim = 0;
 var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -370,11 +489,11 @@ function kids(){
   return k;
 }
 /* The nodes drawn: HEAD, the viewed pull requests and active ideas; merged
-   and discarded ones when asked for (or shown, or with a drawn idea under
-   them). */
+   and discarded ones when asked for (or with a drawn idea under them).
+   Showing one doesn't draw it, since showing never changes the layout. */
 function treeOf(){
   var k = kids(), seen = {};
-  function vis(i){ return i.status === 'active' || showGone || i.id === cur || (k[i.id] || []).some(vis); }
+  function vis(i){ return i.status === 'active' || showGone || (k[i.id] || []).some(vis); }
   function build(i, depth){
     seen[i.id] = 1;
     var n = { i: i, depth: depth, kids: [] };
@@ -383,19 +502,6 @@ function treeOf(){
     return n;
   }
   return byId[''] ? build(byId[''], 0) : null;
-}
-function place(t){
-  var out = {}, ring = Math.max(RING, t.leaves * 28 / (2 * Math.PI));
-  (function go(n, a0, a1){
-    out[n.i.id] = { a: (a0 + a1) / 2, r: n.depth * ring, n: n };
-    var a = a0;
-    n.kids.forEach(function(c){ var w = (a1 - a0) * c.leaves / n.leaves; go(c, a, a + w); a += w; });
-  })(t, -Math.PI, Math.PI);
-  /* The shown idea's ancestors take its bearing: it lies in each of their
-     wedges, so nothing crosses. */
-  var f = out[cur];
-  if (f && cur !== '') for (var p = byId[cur]; p && p.id !== ''; p = byId[parentOf(p)]) if (out[p.id]) out[p.id].a = f.a;
-  return out;
 }
 /* Whether id is on the shown node's history: it and its ancestors. */
 function onPath(id){ for (var p = byId[cur]; p && p.id !== ''; p = byId[parentOf(p)]) if (p.id === id) return true; return false; }
@@ -425,10 +531,20 @@ function nodeEl(i){
   g.addEventListener('pointerleave', hideTip);
   return g;
 }
+/* What the layout depends on: the drawn nodes and their parents. */
+function topology(t){
+  var ks = [];
+  (function walk(n, p){ ks.push(n.i.id + '<' + p); n.kids.forEach(function(c){ walk(c, n.i.id); }); })(t, '');
+  return ks.sort().join('\n');
+}
 function drawTree(){
   $('bGone').classList.toggle('on', showGone);
   var t = treeOf(); if (!t) return;
-  var to = place(t);
+  // Laid out again only when the topology changes; otherwise nothing moves.
+  var key = topology(t), first = !laid, fresh = first || laid.key !== key;
+  if (fresh) laid = { key: key, to: place(t) };
+  var to = laid.to;
+  (function walk(n){ to[n.i.id].n = n; n.kids.forEach(walk); })(t);
   // Make, keep or drop each node's and edge's elements.
   Object.keys(els).forEach(function(id){ if (!to[id]){ els[id].g.remove(); if (els[id].e) els[id].e.remove(); delete els[id]; delete pos[id]; } });
   Object.keys(to).forEach(function(id){
@@ -452,48 +568,45 @@ function drawTree(){
     if (to[hovered]) tip(tipPoint, to[hovered].n.i);
     else hideTip();
   }
-  // Turn the map to the shown idea's history, and frame it.
-  var rot1 = rot, cam1 = null;
-  if (focused !== cur){
-    if (cur !== '' && to[cur]) rot1 = -Math.PI / 2 - to[cur].a;
-    cam1 = frameFor(to, rot1);
-    focused = cur;
-  }
-  move(to, rot1, cam1);
+  // The whole map to begin with; after that, a pan only to bring the shown node on screen.
+  var cam1 = first ? fit(to, Object.keys(to)) : (fresh || revealed !== cur) ? reveal(to, cur) : null;
+  revealed = cur;
+  if (fresh || cam1) move(to, cam1); else render();
 }
-/* A camera that fits the whole map, or if that would make it too small,
-   the shown node's history from HEAD (a shown pull request's ideas too). */
-function frameFor(to, rot1){
-  var all = fit(to, rot1, Object.keys(to));
-  if (all.k >= .7 || cur === '') return all;
-  var pr = isPr(byId[cur]);
-  var path = Object.keys(to).filter(function(id){ return id === '' || onPath(id) || (pr && byId[id] && byId[id].top === cur); });
-  return fit(to, rot1, path);
-}
-function fit(to, rot1, ids){
+/* A camera that fits ids. */
+function fit(to, ids){
   var b = $('tree').getBoundingClientRect(), x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   ids.forEach(function(id){
-    var p = to[id], x = p.r * Math.cos(p.a + rot1), y = p.r * Math.sin(p.a + rot1);
-    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    var c = xy(to[id]);
+    x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]); y0 = Math.min(y0, c[1]); y1 = Math.max(y1, c[1]);
   });
   if (x0 === Infinity) return { x: 0, y: 0, k: 1 };
   var pad = 36, k = Math.min((b.width - 2 * pad) / Math.max(1, x1 - x0), (b.height - 2 * pad) / Math.max(1, y1 - y0));
   k = Math.max(.3, Math.min(1.25, k));
   return { x: -(x0 + x1) / 2 * k, y: -(y0 + y1) / 2 * k, k: k };
 }
+/* The camera, panned just enough to bring id on screen; null if it's on
+   screen already. */
+function reveal(to, id){
+  var p = to[id], b = $('tree').getBoundingClientRect(); if (!p || !b.width) return null;
+  var c0 = (goal && goal.cam) || cam, c = xy(p), m = Math.min(48, b.width / 2, b.height / 2);
+  var sx = b.width / 2 + c0.x + c[0] * c0.k, sy = b.height / 2 + c0.y + c[1] * c0.k;
+  var dx = Math.max(m, Math.min(b.width - m, sx)) - sx, dy = Math.max(m, Math.min(b.height - m, sy)) - sy;
+  if (Math.abs(dx) < .5 && Math.abs(dy) < .5) return goal && goal.cam ? goal.cam : null;
+  return { x: c0.x + dx, y: c0.y + dy, k: c0.k };
+}
 function ease(u){ return u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; }
 function turn(a, b, e){ var d = ((b - a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI; return a + d * e; }
-/* Moves every node to its place in `to`, the map's turn to rot1 and the
-   camera to cam1 (if given), in one smooth motion. */
-function move(to, rot1, cam1){
+/* Moves every node to its place in `to` and the camera to cam1 (if
+   given), in one smooth motion. */
+function move(to, cam1){
   cancelAnimationFrame(anim);
-  var from = {}, rot0 = rot, cam0 = { x: cam.x, y: cam.y, k: cam.k }, t0 = performance.now(), D = still ? 0 : 520;
+  var from = {}, cam0 = { x: cam.x, y: cam.y, k: cam.k }, t0 = performance.now(), D = still ? 0 : 520;
   Object.keys(to).forEach(function(id){ from[id] = pos[id] || { a: to[id].a, r: to[id].r }; });
-  goal = { to: to, rot: rot1, cam: cam1 };
+  goal = { to: to, cam: cam1 };
   (function frame(now){
     var u = D ? Math.min(1, (now - t0) / D) : 1, e = ease(u);
     Object.keys(to).forEach(function(id){ pos[id] = { a: turn(from[id].a, to[id].a, e), r: from[id].r + (to[id].r - from[id].r) * e }; });
-    rot = turn(rot0, rot1, e);
     if (cam1) cam = { x: cam0.x + (cam1.x - cam0.x) * e, y: cam0.y + (cam1.y - cam0.y) * e, k: cam0.k + (cam1.k - cam0.k) * e };
     render();
     if (u < 1) anim = requestAnimationFrame(frame); else { anim = 0; goal = null; }
@@ -504,9 +617,9 @@ function settle(){
   if (!anim || !goal) return;
   cancelAnimationFrame(anim); anim = 0;
   Object.keys(goal.to).forEach(function(id){ pos[id] = { a: goal.to[id].a, r: goal.to[id].r }; });
-  rot = goal.rot; goal = null;
+  goal = null;
 }
-function xy(p){ return [p.r * Math.cos(p.a + rot), p.r * Math.sin(p.a + rot)]; }
+function xy(p){ return [p.r * Math.cos(p.a), p.r * Math.sin(p.a)]; }
 function render(){
   var b = $('tree').getBoundingClientRect();
   world.setAttribute('transform', 'translate(' + (b.width / 2 + cam.x) + ',' + (b.height / 2 + cam.y) + ') scale(' + cam.k + ')');
@@ -524,7 +637,7 @@ function render(){
   });
 }
 if (window.ResizeObserver) new ResizeObserver(render).observe($('tree'));
-function home(){ settle(); var to = copy(pos); move(to, rot, fit(to, rot, Object.keys(to))); }
+function home(){ settle(); var to = copy(pos); move(to, fit(to, Object.keys(to))); }
 function copy(o){ var c = {}; Object.keys(o).forEach(function(k){ c[k] = { a: o[k].a, r: o[k].r }; }); return c; }
 
 /* Panning and zooming, as on a map. */

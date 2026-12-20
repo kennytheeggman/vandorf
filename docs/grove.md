@@ -251,13 +251,40 @@ GitHub (see [Merging one](#merging-one)).
   branch and head; for a pull request `#42` and its title, author, head →
   base, checks, review, mergeability and how many commits there are to push
   or pull; for HEAD and a pull request, which ideas were merged into it.
-  Click a node to show it: the map turns so its history, from HEAD, runs
-  straight up. Double-clicking the map, or the target button, sees the
-  whole map again. Drag or scroll to pan, pinch or Ctrl+scroll to zoom.
+  Click a node to show it: it and its line back to HEAD are highlighted,
+  and the map pans only if the node is off screen. The map never turns.
+  Double-clicking the map, or the target button, sees the whole map again.
+  Drag or scroll to pan, pinch or Ctrl+scroll to zoom.
   Right-click a node for what it can do (below). The history button shows
   merged and discarded ideas. The sidebar can be resized, and hidden
   (Alt+Shift+B). Merging, discarding, stopping viewing and permanent
   deletion ask for confirmation. Enter confirms and Escape cancels.
+
+  **How it's laid out.** The rings are evenly spaced. Ring 1 shares the
+  whole circle, by the leaves under each node, ordered by depth (how many
+  rings a subtree reaches) to fit the pane, which is taller than it's wide:
+  the deepest at the top, the second deepest at the bottom, then
+  alternating top and bottom towards the sides, so the shallowest end up at
+  the left and right. Further out, a parent's children stay in its
+  **slice** of the next ring, between its **boundary points**: where the
+  line through the parent, perpendicular to the one from HEAD, crosses that
+  ring, at the parent's bearing ± arccos((n−1)/n) on ring n (±60° on ring
+  2, ±48° on ring 3). Where neighbouring parents' slices overlap, the
+  overlap is split between them by the leaves under them, so families never
+  interleave. Inside its share, a parent's children are spread by leaves,
+  the deepest along the parent's bearing and the rest alternating either
+  side of it, so chains run straight out. When a share is too narrow for
+  its children at the minimum gap (28 px), the rings get wider, never the
+  slice. Ties are broken by id, so the same tree always lays out the same
+  way.
+
+  The layout changes only when the **topology** does: the drawn nodes or
+  their parents (an idea branched, discarded, restored, merged or deleted;
+  a pull request viewed, no longer viewed or gone; children moving to a new
+  parent; the history button). Nodes then move to their new places. Showing
+  a node, agents' status, renames, commits and rebases onto the same parent
+  move nothing. Showing a merged or discarded node doesn't draw it: it's on
+  the map only while the history button is on.
 
   A node shows what the agent in its idea last said (`grove status`): a
   spinner while it's **working**, amber with a pulse when it needs
