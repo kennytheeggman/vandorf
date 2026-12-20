@@ -887,7 +887,7 @@ pub fn check_filters(author: Str, status: Str, updated: Str) -> Result<Str, Stri
 /// viewer's), any, or logins separated by commas; status as the picker's;
 /// updated: 30d (in the 30 days before now, in seconds) or any. viewed: the
 /// ids of the viewed pull requests, marked. Also the authors of every open
-/// pull request, for picking people, and the viewer.
+/// pull request, for picking people, the viewer, and the filters used.
 pub fn pr_rows(
     prs: List<Pr>,
     viewer: Str,
@@ -974,8 +974,11 @@ pub fn pr_rows(
             "authors",
             Json::Arr(authors.into_iter().map(jstr).collect()),
         ),
+        ("author", jstr(&author)),
         ("ok", Json::Bool(true)),
         ("rows", Json::Arr(rows.into())),
+        ("status", jstr(&status)),
+        ("updated", jstr(&updated)),
         ("viewer", Json::Str(viewer)),
     ]))
 }

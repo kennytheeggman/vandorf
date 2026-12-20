@@ -49,7 +49,7 @@ func ModeError(m: PrMode): string = "prs_leaf.rs:mode_error";
 // viewer's), any, or logins separated by commas; status as the picker's;
 // updated: 30d (in the 30 days before now, in seconds) or any. viewed: the
 // ids of the viewed pull requests, marked. Also the authors of every open
-// pull request, for picking people, and the viewer.
+// pull request, for picking people, the viewer, and the filters used.
 func PrRows(prs: []Pr, viewer: string, author: string, status: string, updated: string, now: int, viewed: []string): Json = "prs_leaf.rs:pr_rows";
 // Whether filters are ones the picker knows; an error saying which isn't.
 func CheckFilters(author: string, status: string, updated: string): string = "prs_leaf.rs:check_filters";
