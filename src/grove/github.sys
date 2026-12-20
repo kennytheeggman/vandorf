@@ -77,10 +77,15 @@ proc CheckMode(repo: Repo): PrMode {
 	Off -> id(PrModeOf);
 }
 
-// Gives whether pull requests are on, checking (CheckMode); an error
+// Gives whether pull requests are on: on if grove last found them on (it
+// checks again on each refresh), else checking (CheckMode); an error
 // saying why (ModeError) if they're off.
 proc NeedPrs(repo: Repo): Res<string> {
-	NeedPrs -> CheckMode(repo = this.repo);
+	NeedPrs -> Grove.Kept(key = "mode");
+	Grove.Kept switch {
+		(this == "on") -> id(Ok("on")),
+		else -> CheckMode(repo = NeedPrs.repo)
+	};
 	CheckMode switch {
 		(this.on) -> id(Ok("on")),
 		else -> id(Err(GroveErr(msg = ModeError(m = this))))
@@ -270,10 +275,12 @@ proc FlagEach(s: { repo: Repo, xs: []Idea, message: string, i: int }): int {
 }
 
 // Views an open pull request: asks gh for it, gives it a worktree (the one
-// its branch is checked out in already, or grove's, grove/worktrees/pr@<n>,
-// where `gh pr checkout` makes its local branch), and stores it with HEAD's
-// sections. Refuses one viewed already, and one that isn't open. Gives its
-// id.
+// its branch is checked out in already, or grove's, grove/worktrees/pr@<n>),
+// and stores it with HEAD's sections. A branch of the repository's own with
+// no local branch yet is fetched from HEAD's remote and checked out there
+// with git alone, tracking it; a fork's, or one with a local branch, by
+// `gh pr checkout`. Refuses one viewed already, and one that isn't open.
+// Gives its id.
 proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 	ViewPr switch {
 		(this.s.number <= 0) -> id(Err(GroveErr(msg = "name a pull request by its number, such as 42"))),
@@ -301,9 +308,24 @@ proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 	Worktrees switch {
 		Ok(out) -> switch {
 			(!UnwrapOnePr(r = Got).cross && BranchWorktree(porcelain = out, branch = UnwrapOnePr(r = Got).head) != "") -> id(UnwrapOnePr(r = Got).head) as Branch,
-			else -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add
+			(UnwrapOnePr(r = Got).cross) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add,
+			else -> Grove.Git(dir = ViewPr.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/" + UnwrapOnePr(r = Got).head]) as Local
 		},
 		Err(e) -> id(Err(e))
+	};
+	Local switch {
+		Ok(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add,
+		Err(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["rev-parse", "--abbrev-ref", "@{upstream}"]) as Up
+	};
+	Up -> id(RemoteOf(upstream = this)) as Remote;
+	Remote -> Grove.Git(dir = ViewPr.s.repo.top, args = ["fetch", "--quiet", this, "+refs/heads/" + UnwrapOnePr(r = Got).head + ":refs/remotes/" + this + "/" + UnwrapOnePr(r = Got).head]) as Fetched;
+	Fetched switch {
+		Ok(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--quiet", "--track", "-b", UnwrapOnePr(r = Got).head, PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number)), Remote + "/" + UnwrapOnePr(r = Got).head]) as Made,
+		Err(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add
+	};
+	Made switch {
+		Ok(_) -> id(UnwrapOnePr(r = Got).head) as Branch,
+		Err(e) -> id(Err(GroveErr(msg = "cannot make a worktree for #" + Itoa(i = ViewPr.s.number) + ": " + e.msg)))
 	};
 	Add switch {
 		Ok(_) -> Grove.Gh(dir = PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number)), args = ["pr", "checkout", Itoa(i = ViewPr.s.number)]) as Checkout,

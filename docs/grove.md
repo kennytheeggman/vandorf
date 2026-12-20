@@ -42,8 +42,8 @@ that's an open pull request its menu offers to view it.
 
 A viewed pull request's id is `pr@<number>`, and on the command line
 `#<number>`. It has a worktree with its branch checked out (the one it's
-checked out in already, else one of grove's in `grove/worktrees/pr@<n>`,
-made with `gh pr checkout`), sections of its own, and ideas: they branch
+checked out in already, else one of grove's in `grove/worktrees/pr@<n>`),
+sections of its own, and ideas: they branch
 from it and merge into it, by fast-forwarding its local branch, which then
 has commits to push.
 
@@ -52,8 +52,9 @@ has commits to push.
 Pull requests are **on** when `gh` (GitHub's command line,
 https://cli.github.com) can tell which repository this is: `gh repo view
 --json nameWithOwner` succeeds. grove checks when it starts and on every
-refresh. Off, the map is HEAD and ideas only, and pull request commands fail
-saying why: `gh not found`, `gh auth login` (gh isn't logged in to the
+refresh; in between, once it has found them on, the page's actions don't
+ask again. Off, the map is HEAD and ideas only, and pull request commands
+fail saying why: `gh not found`, `gh auth login` (gh isn't logged in to the
 remote's host), or `no GitHub remote` (also when gh can't pick a repository:
 `gh repo set-default`).
 
@@ -77,7 +78,12 @@ author (me, anyone, or someone picked), the status (draft, review required,
 approved, changes requested, checks failing) and when it was updated (the
 last 30 days, or any time). The filters are remembered for the repository.
 Pick one and **View** it: grove makes its node and worktree, which gets
-HEAD's sections, without their terminals.
+HEAD's sections, without their terminals. That takes a few seconds; the
+picker stays open, its View button spinning, until the node is there, and
+says why if it can't be. A branch of the repository's own, not yet a local
+branch, is fetched from HEAD's remote and checked out by git, tracking the
+remote branch; a fork's branch, or one that's a local branch already, is
+checked out by `gh pr checkout`, which asks GitHub for it again.
 
 **Stop viewing** one by right-clicking it. It discards the ideas on it, as
 discarding does, so the tree asks first, listing them, and nothing changes

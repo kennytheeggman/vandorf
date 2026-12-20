@@ -165,6 +165,9 @@ dialog.form .facts{ font-size:12px; margin:0 0 12px; display:grid; grid-template
 dialog.form .facts span:nth-child(odd){ color:var(--mut) }
 dialog.form .why{ color:var(--err); font-size:12px; margin:0 0 10px }
 dialog.form .actions{ display:flex; justify-content:flex-end; gap:8px; margin-top:12px }
+.busy::before{ content:''; display:inline-block; width:10px; height:10px; margin-right:7px; vertical-align:-1px; border:1.5px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite }
+#prRows.busy, .row.busy{ opacity:.55; pointer-events:none }
+@media (prefers-reduced-motion: reduce){ .busy::before{ animation-duration:3s } }
 dialog.form .destructive{ color:var(--err); border-color:var(--err); background:var(--err-bg) }
 #prRows{ max-height:min(50vh, 420px); overflow:auto; border:1px solid var(--line); margin-bottom:4px }
 #prRows .pr{ display:flex; gap:8px; align-items:center; padding:5px 8px; cursor:pointer; font-size:12px }
@@ -221,6 +224,7 @@ dialog.form .destructive{ color:var(--err); border-color:var(--err); background:
       <label>Updated<select id="prUpdated"><option value="30d">Last 30 days</option><option value="any">Any time</option></select></label>
     </div>
     <div id="prRows"></div>
+    <div class="why" id="prWhy"></div>
     <div class="actions">
       <button type="submit" value="cancel" class="outline">Cancel</button>
       <button type="button" id="prView" class="primary" disabled>View</button>
@@ -649,9 +653,10 @@ function refreshPrs(manual){
 var picked = 0, pickerRows = [];
 function addPr(){
   if (!prs.on){ toast('Pull requests are off: ' + (prs.why || 'gh hasn’t been checked yet')); return; }
-  picked = 0; $('prView').disabled = true; $('prSearch').value = '';
+  picked = 0; $('prView').disabled = true; $('prSearch').value = ''; $('prWhy').textContent = '';
   $('prRows').innerHTML = ''; $('prRows').appendChild(el('div', 'none', 'Loading…'));
   $('prPicker').showModal(); $('prSearch').focus();
+  pickerBusy();
   loadPrs({});
 }
 function loadPrs(want){
@@ -681,7 +686,7 @@ function drawPrRows(){
     d.appendChild(el('span', 'who', r.author + (r.viewed ? ' · viewed' : '')));
     d.title = r.head + ' → ' + r.base;
     if (!r.viewed){
-      d.onclick = function(){ picked = r.number; $('prView').disabled = false; drawPrRows(); };
+      d.onclick = function(){ picked = r.number; $('prView').disabled = !!viewing; $('prWhy').textContent = ''; drawPrRows(); };
       d.ondblclick = function(){ picked = r.number; pickPr(); };
     }
     box.appendChild(d);
@@ -697,12 +702,35 @@ $('prSearch').onkeydown = function(e){
   if (n > 0) { picked = n; pickPr(); } else if (picked) pickPr();
 };
 $('prView').onclick = pickPr;
-function pickPr(){ if (!picked) return; $('prPicker').close(); viewPr(picked); }
+function pickPr(){ if (picked && !viewing) viewPr(picked); }
+/* Views a pull request. It takes a few seconds (gh, a fetch, a checkout):
+   the picker, if it's open, stays open until it's done, its View button
+   spinning, and shows why if it can't be; closed, a toast spins instead. */
+var viewing = 0;
+function pickerBusy(){
+  var b = $('prView');
+  b.classList.toggle('busy', !!viewing);
+  b.textContent = viewing ? 'Viewing #' + viewing + '…' : 'View';
+  b.disabled = !!viewing || !picked;
+  $('prRows').classList.toggle('busy', !!viewing);
+  $('prSearch').disabled = !!viewing;
+  document.querySelector('#prPicker .row').classList.toggle('busy', !!viewing);
+}
 function viewPr(n){
-  toast('Viewing #' + n + '…', 'info');
+  if (viewing) return;
+  viewing = n; $('prWhy').textContent = ''; pickerBusy();
+  var picker = $('prPicker'), spin = null;
+  if (!picker.open){ spin = el('div', 'toast info busy', 'Viewing #' + n + '…'); $('toasts').appendChild(spin); }
   api('/api/prs/view', { number: n }).then(function(j){
-    return refresh().then(function(){ show(j.id); });
-  }).catch(function(e){ toast(e.message); });
+    return refresh().then(function(){ if (picker.open) picker.close(); show(j.id); });
+  }).catch(function(e){
+    if (picker.open) $('prWhy').textContent = 'Couldn’t view #' + n + ': ' + e.message;
+    else toast('Couldn’t view #' + n + ': ' + e.message);
+  }).then(function(){
+    if (spin) spin.remove();
+    viewing = 0; pickerBusy();
+    if (picker.open) $('prSearch').focus();
+  });
 }
 async function unview(p){
   var gone = under(p.id);

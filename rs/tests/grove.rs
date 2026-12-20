@@ -824,7 +824,6 @@ fn viewing_pull_requests() {
     w("api-user", "me\n");
     w("pr-list", &format!("[{},{}]", gh_pr(7, "feat", "main", "alice", "OPEN"), gh_pr(8, "feat2", "feat", "me", "OPEN")));
     w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
-    w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q -b feat --track origin/feat\n");
     let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
     let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
     let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
@@ -845,10 +844,15 @@ fn viewing_pull_requests() {
     assert!(post("/api/prs/list", r#"{"status": "sideways"}"#).contains(r#""ok":false"#));
 
     // Viewing #7: a node hanging from HEAD, its branch checked out in a
-    // worktree of grove's.
+    // worktree of grove's, fetched and tracked by git alone (no local
+    // branch yet, and not a fork's), with no second ask whether gh works.
+    let before = std::fs::read_to_string(gh.join("log")).unwrap();
     assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
     let wt7 = common.join("grove/worktrees/pr@7");
     assert_eq!(git(&wt7, &["rev-parse", "--abbrev-ref", "HEAD"]), "feat");
+    assert_eq!(git(&wt7, &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feat");
+    let log = std::fs::read_to_string(gh.join("log")).unwrap();
+    assert_eq!(&log[before.len()..], "pr-view-7 pr view 7 --json number,title,author,headRefName,baseRefName,isDraft,state,reviewDecision,statusCheckRollup,mergeable,updatedAt,url,isCrossRepository\n");
     let tree = call(port, "GET", "/api/ideas", "", "").1;
     assert!(tree.contains(r#""author":"alice","base":"main","basePr":0,"#), "{tree}");
     assert!(tree.contains(r#""id":"pr@7","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"PR 7","number":7,"parent":"","#), "{tree}");
@@ -1000,13 +1004,13 @@ fn pull_requests_from_the_command_line() {
     git(&dir, &["commit", "-qm", "feat"]);
     git(&dir, &["push", "-q", "origin", "feat"]);
     git(&dir, &["checkout", "-q", "main"]);
-    git(&dir, &["branch", "-qD", "feat"]);
+    // feat stays as a local branch: viewing leaves it to gh pr checkout.
     let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
     w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
     w("api-user", "me\n");
     w("pr-list", &format!("[{}]", gh_pr(7, "feat", "main", "alice", "OPEN")));
     w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
-    w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q -b feat --track origin/feat\n");
+    w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q feat && git branch -q -u origin/feat\n");
     w("pr-merge-7.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/feat\n", origin.display()));
     let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
     let env = [("PATH", path.as_str()), ("FAKE_GH", gh.to_str().unwrap())];
@@ -1023,6 +1027,7 @@ fn pull_requests_from_the_command_line() {
     let (ok, out) = grove(&dir, &agent, &["view", "7", "--json"]);
     assert!(ok && out.starts_with(r#"{"id":"pr@7","message":"viewing #7 in "#), "{out}");
     let wt7 = common.join("grove/worktrees/pr@7");
+    assert!(std::fs::read_to_string(gh.join("log")).unwrap().contains("\npr-checkout-7 pr checkout 7\n"));
     let (ok, out) = grove(&wt7, &env, &["current"]);
     assert!(ok && out.starts_with("id:        #7\nname:      PR 7\nbranch:    feat\n") && out.contains("\nbase:      main\n") && out.contains("\nchecks:    passing\nreview:    approved\nmergeable: mergeable\nahead:     0\nbehind:    0\n"), "{out}");
     let (ok, out) = grove(&dir, &env, &["current", "#7", "--json"]);
