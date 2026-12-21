@@ -24,6 +24,13 @@ body{ background:var(--bar); display:flex; flex-direction:column; user-select:no
 .row.minor .nm{ color:var(--mut) }
 .empty{ color:var(--mut); padding:12px }
 mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
+/* The diff (#55): changed procs marked, the rest of the diffed project
+   dimmed. */
+:root{ --dx-add:#16a34a; --dx-del:#dc2626; --dx-mod:#d97706 }
+:root[data-theme="dark"]{ --dx-add:#4ade80; --dx-del:#f87171; --dx-mod:#fbbf24 }
+.row.dx-dim > .nm, .row.dx-dim > .badge{ opacity:.4 }
+.row .dx{ margin-left:auto; padding-left:6px; font:700 12px/1 var(--mono) }
+.row .dx.added{ color:var(--dx-add) } .row .dx.changed, .row .dx.touched, .row .dx.unchecked{ color:var(--dx-mod) }
 </style>
 </head>
 <body>
@@ -44,6 +51,16 @@ function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return { '&':'
 function post(m){ if (window.parent !== window) window.parent.postMessage(m, location.origin); }
 
 var data = null, active = { path: null, proc: null, project: null };
+/* The active tab's diff: its procs' statuses by qualified name, and what it
+   covers (a project's directory, or one file); null with the diff off. */
+var dx = null;
+var DX_SIGN = { added: '+', changed: '~', touched: '~', unchecked: '!' };
+var DX_TIP = { added: 'added', changed: 'its diagram changed', touched: 'a func it shows changed its implementation', unchecked: 'doesn\u2019t check on a side' };
+function dxCovers(f){ return !!dx && (dx.project != null ? !!f.project && f.project.dir === dx.project : f.path === dx.path); }
+// A proc's or a file's status in the diff: the proc's, or a file's if any
+// of its procs changed.
+function dxItem(it){ return dx && dx.marks[it.qual] || ((it.children || []).some(function(c){ return dxItem(c); }) ? 'changed' : null); }
+function dxFile(f){ return f.items.some(function(it){ return dxItem(it); }) ? 'changed' : null; }
 /* Directories holding a vandorf.toml, by path: their project info. */
 function projects(){
   var out = {};
@@ -124,12 +141,14 @@ function render(){
       var key = 'i:' + file.path + '#' + it.qual, op = q ? true : isOpen(key, false);
       var sel = it.kind === 'proc' && active.path === file.path && active.proc === it.qual;
       var entry = it.kind === 'proc' && it.entry, badge = inIface ? 'interface' : it.kind;
-      h.push('<div class="row' + (kids.length && op ? ' open' : '') + (sel ? ' sel' : '') + (it.kind !== 'proc' ? ' minor' : '') + '"' + pad(d) +
+      var dxm = dxCovers(file) ? dxItem(it) : null, dxd = dxCovers(file) && !dxm;
+      h.push('<div class="row' + (kids.length && op ? ' open' : '') + (sel ? ' sel' : '') + (it.kind !== 'proc' ? ' minor' : '') + (dxd ? ' dx-dim' : '') + '"' + pad(d) +
         ' data-k="' + esc(key) + '" data-kind="' + it.kind + '" data-path="' + esc(file.path) + '" data-qual="' + esc(it.qual) + '" data-line="' + it.line + '"' +
         (kids.length ? ' data-tw="1"' : '') + ' title="' + esc((inIface ? 'interface func' : it.kind) + ' ' + it.qual + ' — ' + file.path + ':' + (it.line + 1) + (entry ? '\nentry point: ' + entry.join(', ') : '') + (it.doc ? '\n\n' + it.doc : '')) + '">' +
         '<span class="tw">' + (kids.length ? '▶' : '') + '</span>' +
         '<span class="badge ' + badge + (entry ? ' entry' : '') + '">' + { proc: 'P', func: 'ƒ', type: 'T', interface: 'I' }[badge] + '</span>' +
-        '<span class="nm">' + hl(it.name, q) + '</span></div>');
+        '<span class="nm">' + hl(it.name, q) + '</span>' +
+        (dxm ? '<span class="dx ' + esc(dxm) + '" title="' + esc(DX_TIP[dxm] || dxm) + '">' + (DX_SIGN[dxm] || '~') + '</span>' : '') + '</div>');
       if (kids.length && op) items(kids, file, d + 1, it.kind === 'interface');
     });
   }
@@ -162,11 +181,12 @@ function render(){
       var nameHit = q && f.path.toLowerCase().indexOf(q) >= 0;
       if (q && !matching.length && !nameHit) return;
       var op = q ? true : isOpen(key, active.path === f.path);
-      var sel = active.path === f.path && !active.proc;
-      h.push('<div class="row' + (op ? ' open' : '') + (sel ? ' sel' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1" data-file="' + esc(f.path) + '"' +
+      var sel = active.path === f.path && !active.proc, fdx = dxCovers(f) ? dxFile(f) : null;
+      h.push('<div class="row' + (op ? ' open' : '') + (sel ? ' sel' : '') + (dxCovers(f) && !fdx ? ' dx-dim' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1" data-file="' + esc(f.path) + '"' +
         ' title="' + esc(f.path + (f.project ? ' — project ' + f.project.name : '') + (f.error ? '\n' + f.error : '')) + '">' +
         '<span class="tw">▶</span><span class="badge file">S</span><span class="nm">' + hl(f.path.split('/').pop(), q) + '</span>' +
-        (f.error ? '<span class="er" title="' + esc(f.error) + '">!</span>' : '') + '</div>');
+        (f.error ? '<span class="er" title="' + esc(f.error) + '">!</span>' : '') +
+        (fdx ? '<span class="dx changed" title="procs in it changed">~</span>' : '') + '</div>');
       if (op) items(nameHit && !matching.length ? kids : kids, f, d + 1);
     });
   }
@@ -222,6 +242,7 @@ window.addEventListener('message', function(e){
   var m = e.data;
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
   if (m.type === 'ide-refresh') load();
+  if (m.type === 'ide-diff-marks'){ dx = m.marks ? { marks: m.marks, project: m.project, path: m.path } : null; render(); }
   if (m.type === 'ide-active'){
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
     if (m.path && /\.sys$/i.test(m.path) && !(open && ('f:' + m.path) in open)) setOpen('f:' + m.path, true);

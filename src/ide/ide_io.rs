@@ -827,3 +827,34 @@ pub fn git_show_all(dir: Str, rev: Str, paths: List<Str>) -> Result<List<Str>, S
         })
         .collect())
 }
+
+// ---- Sides of diffs ----
+
+const SIDES_KEPT: usize = 4;
+
+fn sides() -> &'static Mutex<Vec<(Str, DiffSide)>> {
+    static SIDES: OnceLock<Mutex<Vec<(Str, DiffSide)>>> = OnceLock::new();
+    SIDES.get_or_init(|| Mutex::new(vec![]))
+}
+
+/// Gets the side kept for key, if there is one.
+pub fn side_get(key: Str) -> Result<MaybeSide, String> {
+    let mut ss = sides().lock().unwrap();
+    Ok(match ss.iter().position(|(k, _)| *k == key) {
+        Some(i) => {
+            let hit = ss.remove(i);
+            ss.insert(0, hit.clone());
+            MaybeSide::Some(hit.1)
+        }
+        None => MaybeSide::None,
+    })
+}
+
+/// Keeps a side, dropping the least recently used past four.
+pub fn side_put(key: Str, side: DiffSide) -> Result<bool, String> {
+    let mut ss = sides().lock().unwrap();
+    ss.retain(|(k, _)| *k != key);
+    ss.insert(0, (key, side));
+    ss.truncate(SIDES_KEPT);
+    Ok(true)
+}

@@ -114,8 +114,8 @@ proc DiffFiles(s: { base: string, project: Json, new: SideFiles, sources: []stri
 // name (the new side's from the disk, the old side's at the base) and
 // answers with the marks.
 proc DiffSides(s: { base: string, project: Json, old: SideFiles, new: SideFiles }): HttpResponse {
-	DiffSides -> CheckSide(s = { paths = this.s.old.paths, srcs = this.s.old.srcs }) as Old;
-	Old -> CheckSide(s = { paths = DiffSides.s.new.paths, srcs = DiffSides.s.new.srcs }) as New;
+	DiffSides -> KeptSide(s = { paths = this.s.old.paths, srcs = this.s.old.srcs }) as Old;
+	Old -> KeptSide(s = { paths = DiffSides.s.new.paths, srcs = DiffSides.s.new.srcs }) as New;
 	New -> Git.ShowAll(dir = DiffSides.s.old.root, rev = DiffSides.s.base, paths = LeafPaths(side = Old)) as OldLeaves;
 	OldLeaves -> Files.ReadAll(paths = JoinAll(dir = DiffSides.s.new.root, paths = LeafPaths(side = New))) as NewLeaves;
 	NewLeaves -> Diff(s = { old = { ..Old, leaves = Zip(keys = LeafPaths(side = Old), values = OldLeaves) }, new = { ..New, leaves = Zip(keys = LeafPaths(side = New), values = this) } });
@@ -169,4 +169,16 @@ proc GalleryCases(s: { dir: string, names: []string, i: int, acc: []Json }): []J
 		{ key = "newLeaf", value = Str(Files.ReadAll[3]) },
 		{ key = "result", value = this }
 	])] });
+}
+
+// Checks a side for a diff, or gets it kept from an earlier diff of the
+// same files.
+proc KeptSide(s: { paths: []string, srcs: []string }): DiffSide {
+	KeptSide -> Sides.Get(key = CheckKey(srcs = this.s.paths + this.s.srcs));
+	Sides.Get switch {
+		Some(side) -> id(side),
+		else -> CheckSide(s = KeptSide.s)
+	};
+	CheckSide -> Sides.Put(key = CheckKey(srcs = KeptSide.s.paths + KeptSide.s.srcs), side = this);
+	Sides.Put -> id(CheckSide);
 }

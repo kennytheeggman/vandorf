@@ -226,3 +226,28 @@ fn lists_the_files_that_arent_sys() {
     assert!(others.contains(&"Cargo.toml") && others.contains(&"src/lib.rs") && others.contains(&"tests/ide.rs"), "{others:?}");
     assert!(!others.iter().any(|p| p.starts_with("target/") || p.ends_with(".sys")), "{others:?}");
 }
+
+#[test]
+fn names_the_base_a_diff_compares_with() {
+    // A revision resolves to its commit; one that could be read as an
+    // option is no revision, so there's no base.
+    let head = req("GET", "/api/base", &[("rev", "HEAD")], &[], "");
+    assert_eq!(head.status, 200);
+    let base = head.body.split(r#""base":""#).nth(1).and_then(|r| r.split('"').next()).unwrap_or("");
+    assert!(base.len() == 40 && base.bytes().all(|b| b.is_ascii_hexdigit()), "{}", head.body);
+    let opt = req("GET", "/api/base", &[("rev", "--all")], &[], "");
+    assert!(opt.body.contains(r#""base":"""#), "{}", opt.body);
+    let d = req("POST", "/api/diff", &[], &[], r#"{"path": "x.sys", "source": "", "base": "--all"}"#);
+    assert!(d.body.contains(r#""nobase":true"#) && d.body.contains(r#""ok":false"#), "{}", d.body);
+    assert!(req("POST", "/api/diff", &[], &[], "{}").body.contains(r#"provide \"path\""#));
+}
+
+#[test]
+fn diffs_the_gallerys_pairs() {
+    let g = req("GET", "/api/diff/gallery", &[("dir", "tests/corpus/diff")], &[], "");
+    assert_eq!(g.status, 200);
+    let cases = std::fs::read_dir("tests/corpus/diff").unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".old.sys.txt")).count();
+    assert!(cases > 0 && g.body.matches(r#""name":"#).count() >= cases, "{}", &g.body[..200.min(g.body.len())]);
+    assert!(g.body.contains(r#""name":"rewire""#) && g.body.contains(r#""diff":{"#), "{}", &g.body[..200.min(g.body.len())]);
+    assert_eq!(req("GET", "/api/diff/gallery", &[("dir", "../..")], &[], "").status, 400);
+}

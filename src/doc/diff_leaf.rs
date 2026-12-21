@@ -1436,7 +1436,9 @@ pub fn assemble(old: DiffSide, new: DiffSide, procs: List<JsonField>) -> Result<
                     d,
                     vec![("func", jstr(q))],
                 ));
-                touched.entry(q.clone()).or_default().push(name);
+                if a.is_some() && b.is_some() {
+                    touched.entry(q.clone()).or_default().push(name);
+                }
             }
         }
         // An implementation file that changed outside the functions funcs
@@ -1478,6 +1480,12 @@ pub fn assemble(old: DiffSide, new: DiffSide, procs: List<JsonField>) -> Result<
                 continue;
             }
             let name = qual(n);
+            if procs
+                .get(&name)
+                .is_some_and(|m| get_str(m, "status") == "added")
+            {
+                continue;
+            }
             let badges = arr(funcs
                 .iter()
                 .map(|(q, imps)| {

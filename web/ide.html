@@ -560,7 +560,7 @@ function addTab(o, g){
   var isProject = o.project != null;
   var t = { id: ++seq, project: o.project, path: o.path || null, proc: o.proc || null, group: g,
             key: isProject ? projectKey(o.project) : keyOf(o.path, o.proc),
-            mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line };
+            mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line, diffGo: o.diffGo };
   t.el = document.createElement('div');
   t.el.className = 'tab';
   t.el.draggable = true;
@@ -597,7 +597,7 @@ function open(o, g){
   var t = !o.newTab && g.tabs.find(function(x){ return x.key === key; });
   if (!t) return activate(addTab(o, g));
   activate(t);
-  if (o.line != null || o.mode) post(t.frame.contentWindow, { type: 'ide-goto', line: o.line, mode: o.mode });
+  if (o.line != null || o.mode || o.diffGo) post(t.frame.contentWindow, { type: 'ide-goto', line: o.line, mode: o.mode, diffGo: o.diffGo });
   if (t.popup) t.popup.win.focus();
 }
 
@@ -738,7 +738,9 @@ window.addEventListener('message', function(e){
   case 'viewer-ready':
     if (!t) return;
     post(e.source, { type: 'ide-init', path: t.path, proc: t.proc, mode: t.mode, line: t.line, theme: theme,
-                     buffer: buffers[t.path] != null ? buffers[t.path] : null, active: t === t.group.active });
+                     buffer: buffers[t.path] != null ? buffers[t.path] : null, active: t === t.group.active,
+                     base: diffBase.base, describe: diffBase.describe, diffOn: diffOn, diffGo: t.diffGo });
+    t.diffGo = null;
     break;
   case 'ide-focus':
     if (t && t !== active) activate(t);
@@ -796,8 +798,43 @@ window.addEventListener('message', function(e){
   case 'ide-ifaces':
     // A diagram's own I button: the other tabs follow.
     setIfaces(!!m.on); break;
+  case 'ide-diff-toggle':
+    // A diagram's Diff button: the other tabs follow.
+    diffOn = !!m.on; store('vandorf.ide.diff', diffOn ? '1' : '0');
+    tabs.forEach(function(x){ if (x.frame.contentWindow !== e.source) post(x.frame.contentWindow, { type: 'ide-diff-on', on: diffOn }); });
+    if (!diffOn) post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: null });
+    break;
+  case 'ide-diff':
+    // The active tab's procs that changed: the explorer marks them.
+    if (!t || t !== active) return;
+    var fi = t.path && fileInfo(t.path);
+    post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: m.procs, project: fi && fi.project ? fi.project.dir : null, path: t.path });
+    break;
   }
 });
+
+/* ---------- the diff's base (#55) ----------
+   What the Diff toggle compares the working tree with: the base grove's
+   `context` message names (an idea's fork point, a viewed pull request's
+   merge-base), else this worktree's refs/worktree/base. The toggle shows
+   only when there is one. */
+var diffBase = { base: '', describe: '' }, diffOn = store('vandorf.ide.diff') === '1';
+function loadBase(rev){
+  fetch('/api/base' + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(function(r){ return r.json(); }).then(function(b){
+    // grove's base wins over the ref, whichever answers first.
+    if (!b.ok || (rev && !b.base) || (!rev && diffBase.grove)) return;
+    diffBase = { base: b.base, describe: b.describe, grove: !!rev };
+    tabs.forEach(function(x){ post(x.frame.contentWindow, { type: 'ide-base', base: b.base, describe: b.describe }); });
+  }).catch(function(){});
+}
+window.addEventListener('message', function(e){
+  // grove runs the IDE as an interior, from another origin: only its
+  // context's base is taken, and only as a revision to look up.
+  var m = e.data;
+  if (e.source !== window.parent || window.parent === window || !m || m.grove !== 1 || m.type !== 'context') return;
+  if (typeof m.base === 'string' && /^[0-9A-Za-z][0-9A-Za-z._\/-]{0,200}$/.test(m.base)) loadBase(m.base);
+});
+loadBase('');
 
 /* ---------- restore ---------- */
 rootGroup = activeGroup = group();

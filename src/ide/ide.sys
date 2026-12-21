@@ -111,6 +111,18 @@ interface Checks {
 	func Put(key: string, c: UnitCheck): bool = "ide_io.rs:check_put";
 }
 
+// A side of a diff, checked, if one is kept.
+type MaybeSide = enum { None, Some(DiffSide) };
+
+// Sides of diffs kept by the sources they were checked from, so a diff
+// against a base that hasn't moved checks the base once.
+interface Sides {
+	// Gets the side kept for key, if there is one.
+	func Get(key: string): MaybeSide = "ide_io.rs:side_get";
+	// Keeps a side, dropping the least recently used past four.
+	func Put(key: string, side: DiffSide): bool = "ide_io.rs:side_put";
+}
+
 // Parses a file, returning a failure as a value, its message and where it
 // is, rather than failing.
 func TryParse(src: string, file: int): Res<File> = "ide_io.rs:try_parse";
