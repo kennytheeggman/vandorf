@@ -58,6 +58,27 @@ ide --addr 127.0.0.1:9000
   details panel shows a func's, proc's or type's doc in full, under its signature (the
   signature node's is its proc's), and the explorer's tooltips and the
   project overview's entry points show them too.
+- **Diff** (the `± Diff` button, shown when the worktree has a base):
+  what this worktree changed against its parent, as marks on the
+  diagram you already have
+  ([#55](https://github.com/kennytheeggman/vandorf/issues/55)). The base is
+  grove's (an idea's fork, or a viewed pull request's merge-base with its
+  base branch, see [grove](grove.md#ideas)), else `refs/worktree/base`.
+  Turning it on restyles the diagram and never moves anything: what
+  changed is at full strength, what's next to a change a little faded, and
+  the rest dimmed. Outlines say how: green with + for added, amber with ~
+  for modified (a node whose kind, arguments or expression changed), red
+  with − for removed. A removed node becomes a tombstone pill on the node
+  that survives next to it; a removed edge between two nodes that survive
+  is drawn dashed red. A rewired edge or a rename is a removal and an
+  addition. The change list beside the diagram lists every change by proc,
+  with ‹ › (or `]` and `[`) to step through them; the diagram opens on the
+  first. Changes outside the diagrams (types, funcs, implementations,
+  procs that don't check) are listed too, with a badge on the node they
+  touch and their text diff under the list. The explorer marks the procs
+  and files that changed and dims the rest. The new side is the working
+  tree, with your edits, diffed again on each compile; the old side is the
+  project at the base, read with git. The toggle is shared by every tab.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
   buttons that run vcc on the active file's project. Terminals are offered
   only when the IDE listens on a loopback address.
@@ -74,6 +95,7 @@ or a path to one.
 | Shift + click | Select a proc in a diagram without expanding it |
 | Ctrl/⌘ + click | Open a proc in a new tab |
 | Middle-click a tab | Close it |
+| `]` / `[` | With the diff on, the next or previous change |
 
 Other pages:
 
@@ -83,6 +105,13 @@ Other pages:
 - `/workbench`: an editor beside the generated Go and Rust, for trying
   things out.
 - `/viz`: the diagram on its own, for a `.sys` file given by path.
+- `/diff-gallery?dir=rs/tests/corpus/diff`: each pair of programs in a
+  directory (`<case>.old.sys.txt`, `<case>.new.sys.txt`) drawn with its
+  diff's marks, its change list and its texts, for checking how diffs look.
+
+`GET /api/base` names the base (`?rev=` resolves a revision instead), and
+`POST /api/diff {path, source, base}` gives the marks for path's project
+with source in place of its file.
 
 Saving writes only text files that already exist, and refuses a path that
 leads out of the source directory, through a symlink too. Writes and

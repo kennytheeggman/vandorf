@@ -79,6 +79,16 @@ remote branch; a local branch that was rebased here and not pushed is
 checked out as it is; a fork's branch, or any other that's a local branch
 already, is checked out by `gh pr checkout`, which asks GitHub for it again.
 
+In a worktree grove made, a viewed pull request's base
+(`refs/worktree/base`, what the IDE's Diff compares with, see
+[#55](https://github.com/kennytheeggman/vandorf/issues/55)) is where its
+branch meets its base branch (HEAD's remote's, else the local branch). It's
+set when it's viewed and again on each refresh, so it follows pushes,
+rebases and a new base branch, but it only moves forward while the old base
+is still in the branch: one stacked on a pull request that's squash-merged
+and retargeted keeps diffing as its own commits until it's rebased (which
+the refresh does at once, unless it's held). HEAD has no base.
+
 **Stop viewing** one by right-clicking it. It discards the ideas on it, as
 discarding does, so the tree asks first, listing them, and nothing changes
 if any of them, or its worktree, has changes that aren't committed, or a
@@ -196,7 +206,11 @@ clean. Ideas hang from HEAD or from the viewed pull request they fork from.
 An idea is a local branch `idea/<id>` with its own worktree. Each is
 branched from HEAD, a viewed pull request or another idea, at its head, and
 its base (`refs/worktree/base`, see #16) is set to the commit it was
-branched at. HEAD or the pull request at the top of an idea's line is **its
+branched at, and moved to the new fork each time it's rebased. The IDE's
+Diff compares with it
+([#55](https://github.com/kennytheeggman/vandorf/issues/55)): what the idea
+changed, not what its parent has done since. An idea moved without a
+rebase keeps its fork, so it still diffs as its own commits. HEAD or the pull request at the top of an idea's line is **its
 top**.
 
 - **Branch** from any node: the branch button in the sidebar,
@@ -817,8 +831,10 @@ Interiors and grove may talk by `postMessage`, all optional, each message
 carrying `grove: 1`:
 
 - **grove → interior:** `context` {idea, worktree, base, theme} when it
-  loads, `visible` {visible} as its section comes on screen (expanded, in the
-  node shown) or leaves it, and
+  loads (base is an idea's fork; "" for a pull request or HEAD, whose
+  worktree's `refs/worktree/base` is the base, if any), `visible` {visible}
+  as its section comes on screen (expanded, in the node shown) or leaves it,
+  and
   `focus`.
 - **interior → grove:** `ready`; `title` {title} for its header;
   `attention` {message}, a dot on its header and its idea's node until it's
