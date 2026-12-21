@@ -579,13 +579,21 @@ pub fn toplevel(_n: i64) -> Result<ResString, String> {
 /// answer's body. An error if there's no $GROVE_URL, or grove can't be
 /// reached in a few seconds, or it turns the request away.
 pub fn notify(path: Str, body: Str) -> Result<ResString, String> {
-    Ok(match post(&path, &body) {
-        Ok(b) => ResString::Ok(b.into()),
-        Err(e) => err_str(e),
-    })
+    notify_wait(path, body, 5)
 }
 
-fn post(path: &str, body: &str) -> Result<String, String> {
+/// As Notify, but waits up to secs seconds for grove's answer, for a
+/// request that starts something slow, as an agent is.
+pub fn notify_wait(path: Str, body: Str, secs: i64) -> Result<ResString, String> {
+    Ok(
+        match post(&path, &body, Duration::from_secs(secs.max(1) as u64)) {
+            Ok(b) => ResString::Ok(b.into()),
+            Err(e) => err_str(e),
+        },
+    )
+}
+
+fn post(path: &str, body: &str, answer: Duration) -> Result<String, String> {
     use std::io::Write;
     use std::net::{TcpStream, ToSocketAddrs};
     let url = std::env::var("GROVE_URL").unwrap_or_default();
@@ -605,7 +613,7 @@ fn post(path: &str, body: &str) -> Result<String, String> {
     let wait = Duration::from_secs(5);
     let mut c = TcpStream::connect_timeout(&addr, wait)
         .map_err(|e| format!("cannot reach grove at {url}: {e}"))?;
-    let _ = c.set_read_timeout(Some(wait));
+    let _ = c.set_read_timeout(Some(answer));
     let _ = c.set_write_timeout(Some(wait));
     let req = format!(
         "POST {path} HTTP/1.1\r\nHost: {host}\r\nX-Vandorf-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

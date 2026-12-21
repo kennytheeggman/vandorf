@@ -1208,6 +1208,7 @@ function toggle(s){
 function close(s){
   var v = s.v;
   if (s.interior === 'terminal' && s.term){ dropped[s.term] = true; api('/api/term/kill?id=' + s.term, {}).catch(function(){}); }
+  if (isAgent(s.interior) && s.session) droppedSession[s.session] = true;
   s.el.remove(); v.secs.splice(v.secs.indexOf(s), 1);
   layout(v); save(v);
 }
@@ -1302,21 +1303,38 @@ function run(v, cmd){
     if (t.ready) tell(t, { type: 'run', cmd: cmd }); else t.queue.push(cmd);
   });
 }
-/* Shows the terminals an agent opened in a shown idea (`grove run`, which
-   keeps them in its sections) as sections of its view: running ones grove
-   opened in its worktree that no section has, and none of those closed
-   here. */
+/* Shows the sections grove added to a shown idea since its view was built
+   as sections of the view: the terminals an agent opened there (`grove
+   run`), running ones grove opened in its worktree that no section has, and
+   the agents' sessions started there (`grove acp`, `grove branch --acp`)
+   that no section has. None of those closed here. They're the only
+   sections grove adds to an idea it has; where it puts a terminal or a
+   session in a section of the view's instead, that section's own iframe
+   gives it another, and the one grove put there is adopted as a new
+   section. A view's save posts its whole list, so one that hadn't adopted
+   them would delete them on the server (their terminals and sessions still
+   running); one saved before the next refresh still can. */
 var dropped = {};                     // terminal id -> true, once no section's
+var droppedSession = {};              // agent session id -> true, likewise
 function adopt(){
   var want = [];
   views.forEach(function(v){
     var i = byId[v.id];
     if (v.gone || !i) return;
+    var added = false;
     (i.sections || []).forEach(function(x){
+      if (isAgent(x.interior) && x.session){
+        // A session's chat reattaches by id, so no check is needed.
+        if (droppedSession[x.session] || v.secs.some(function(s){ return s.session === x.session; })) return;
+        addSection(v, x.interior, x.expanded, 0, true, x.session);
+        added = true;
+        return;
+      }
       if (x.interior !== 'terminal' || !x.term || dropped[x.term]) return;
       if (v.secs.some(function(s){ return s.term === x.term; })) return;
       want.push({ v: v, x: x });
     });
+    if (added){ layout(v); save(v); }
   });
   if (!want.length) return;
   // Only a terminal opened in the view's own worktree: an id kept from
@@ -1346,7 +1364,7 @@ window.addEventListener('message', function(e){
     s.queue.splice(0).forEach(function(c){ tell(s, { type: 'run', cmd: c }); });
     break;
   case 'session':
-    if (isAgent(s.interior) && typeof m.session === 'string' && s.session !== m.session){ s.session = m.session; save(s.v); }
+    if (isAgent(s.interior) && typeof m.session === 'string' && s.session !== m.session){ if (s.session) droppedSession[s.session] = true; s.session = m.session; save(s.v); }
     break;
   case 'title': s.title = String(m.title || ''); s.sub.textContent = s.title; break;
   case 'exit': s.sub.textContent = (s.title ? s.title + ' · ' : '') + 'exited'; s.ready = false; break;
