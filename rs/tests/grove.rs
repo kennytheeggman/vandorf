@@ -166,6 +166,23 @@ fn ideas_are_branches_with_worktrees() {
     std::fs::write(&manifest, "[interior.ide]\nmode = \"sometimes\"\nstart = \"ide\"\n").unwrap();
     let bad = req("GET", "/api/ideas", "", "", "").body;
     assert!(bad.ends_with(r#"grove/interiors.toml: interior.ide.mode must be \"shared\" or \"per-worktree\", found \"sometimes\"","ok":false}"#), "{bad}");
+    // Agents, [agent.<name>] with the command that runs them speaking ACP,
+    // are interiors of mode agent, shown by grove's agent page.
+    std::fs::write(&manifest, "[agent.claude]\nacp = \"npx -y @agentclientprotocol/claude-agent-acp\"\n[interior.docs]\nstart = \"serve\"\n").unwrap();
+    let tree = req("GET", "/api/ideas", "", "", "").body;
+    assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"},{"mode":"agent","name":"claude"},{"mode":"per-worktree","name":"docs"}]"#), "{tree}");
+    assert_eq!(req("POST", "/api/interior/open", "", &token, &format!(r#"{{"idea": "{a}", "interior": "claude"}}"#)).status, 400, "not on a loopback address");
+    for (text, err) in [
+        ("[agent.x]\nstart = \"y\"\n", "agent.x: unknown key `start`, expected `acp`"),
+        ("[agent.x]\n", "agent.x needs `acp`, the command that runs it speaking ACP"),
+        ("[agent.x]\nacp = 3\n", "agent.x.acp must be a string"),
+        ("[agent.x]\nacp = \"a\"\n[interior.x]\nstart = \"b\"\n", "`x` is both an interior and an agent"),
+        ("[agents.x]\nacp = \"a\"\n", "unknown table `agents`, expected `interior` or `agent`"),
+    ] {
+        std::fs::write(&manifest, text).unwrap();
+        let bad = req("GET", "/api/ideas", "", "", "").body;
+        assert!(bad.ends_with(&format!(r#"grove/interiors.toml: {err}","ok":false}}"#)), "{text}: {bad}");
+    }
     std::fs::remove_file(&manifest).unwrap();
 
     // Called in-process, not listening on a loopback address: no terminals,
@@ -174,6 +191,8 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(term.body, r#"{"error":"terminals are off: the IDE isn't listening on a loopback address","ok":false}"#);
     let open = req("POST", "/api/interior/open", "", &token, r#"{"idea": "", "interior": "terminal"}"#);
     assert_eq!(open.status, 400);
+    let acp = req("POST", "/api/acp/open", "", &token, r#"{"idea": "", "agent": "claude", "session": ""}"#);
+    assert_eq!(acp.body, r#"{"error":"terminals are off: the IDE isn't listening on a loopback address","ok":false}"#);
 
     // The agent routes take the agents' token, not the session's; the wait
     // answers at once without a count.
@@ -1139,6 +1158,426 @@ fn terminals_are_their_own_worktrees() {
     for t in [&ta, &tb, &th] {
         call(port, "POST", &format!("/api/term/kill?id={t}"), &token, "");
     }
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- The agent interior: ACP ----
+
+/// A small fake ACP agent, for the agent interior's tests: this test binary
+/// run again as `env GROVE_FAKE_ACP=<dir> <test binary> --exact
+/// fake_acp_agent -q`, it speaks ACP on its stdio (what libtest prints there
+/// isn't JSON, which the bridge leaves out). As a test, it does nothing.
+///
+/// It loads sessions, keeping their chats in <dir>/<session>.jsonl, and its
+/// modes are ask and auto. A prompt's first word says what it does: hello
+/// (says hi), read <path> and write <path> <text> (through the client's
+/// fs/*), ask (a permission request), term (a terminal/create, which grove
+/// turns down), wait (until cancelled), refuse, float (a usage_update with a
+/// cost of 0.25), env (its $GROVE_URL, $GROVE_TOKEN and PATH), die (exits
+/// mid-turn, saying why on stderr).
+#[test]
+fn fake_acp_agent() {
+    let Ok(dir) = std::env::var("GROVE_FAKE_ACP") else { return };
+    use serde_json::{json, Value};
+    use std::io::{BufRead, Write};
+    let dir = PathBuf::from(dir);
+    std::fs::write(dir.join(format!("pid-{}", std::process::id())), "").unwrap();
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    let send = |v: Value| {
+        let mut out = std::io::stdout().lock();
+        out.write_all(format!("{v}\n").as_bytes()).unwrap();
+        out.flush().unwrap();
+    };
+    let chunk = |sid: &str, kind: &str, text: &str| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}});
+    let modes = json!({"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "auto", "name": "Auto"}]});
+    let mut next_id = 100;
+    let mut sessions = 0;
+    let mut cancelled_early = false;
+    // Its own requests to the client: sends one and reads on until its
+    // answer, noting a session/cancel on the way.
+    let mut ask = |lines: &mut dyn Iterator<Item = std::io::Result<String>>, method: &str, params: Value, cancelled: &mut bool| -> Value {
+        next_id += 1;
+        let id = next_id;
+        send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        while let Some(line) = lines.next() {
+            let m: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if m["method"] == "session/cancel" {
+                *cancelled = true;
+            }
+            if m["id"] == id && m.get("method").is_none() {
+                return m;
+            }
+        }
+        std::process::exit(0);
+    };
+    while let Some(Ok(line)) = lines.next() {
+        let m: Value = serde_json::from_str(&line).unwrap();
+        let (id, params) = (m["id"].clone(), &m["params"]);
+        let reply = |result: Value| send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        match m["method"].as_str().unwrap_or("") {
+            "initialize" => {
+                assert_eq!(params["protocolVersion"], 1);
+                assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], true);
+                assert_eq!(params["clientCapabilities"]["terminal"], false);
+                reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
+            }
+            "session/new" => {
+                sessions += 1;
+                let sid = format!("s{sessions}-{}", std::process::id());
+                std::fs::write(dir.join(format!("{sid}.jsonl")), "").unwrap();
+                std::fs::write(dir.join(format!("{sid}.cwd")), params["cwd"].as_str().unwrap()).unwrap();
+                reply(json!({"sessionId": sid, "modes": modes}))
+            }
+            "session/load" => {
+                let sid = params["sessionId"].as_str().unwrap();
+                let Ok(chat) = std::fs::read_to_string(dir.join(format!("{sid}.jsonl"))) else {
+                    send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": format!("no session {sid}")}}));
+                    continue;
+                };
+                for l in chat.lines() {
+                    let x: Value = serde_json::from_str(l).unwrap();
+                    send(chunk(sid, x["kind"].as_str().unwrap(), x["text"].as_str().unwrap()));
+                }
+                reply(json!({"modes": modes}))
+            }
+            "session/set_mode" => reply(json!({})),
+            "session/cancel" => cancelled_early = true,
+            "session/prompt" => {
+                let sid = params["sessionId"].as_str().unwrap().to_string();
+                let text = params["prompt"][0]["text"].as_str().unwrap_or("").to_string();
+                let mut words = text.splitn(3, ' ');
+                let (verb, a, b) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
+                let mut cancelled = std::mem::take(&mut cancelled_early);
+                let mut stop = "end_turn";
+                let said = match verb {
+                    "hello" => format!("hi: {text}"),
+                    "read" => {
+                        let r = ask(&mut lines, "fs/read_text_file", json!({"sessionId": sid, "path": a}), &mut cancelled);
+                        r["result"]["content"].as_str().map_or_else(|| format!("error: {}", r["error"]["message"]), |c| format!("content: {c}"))
+                    }
+                    "write" => {
+                        let r = ask(&mut lines, "fs/write_text_file", json!({"sessionId": sid, "path": a, "content": b}), &mut cancelled);
+                        if r.get("error").is_some() { format!("error: {}", r["error"]["message"]) } else { "wrote".into() }
+                    }
+                    "ask" => {
+                        let r = ask(&mut lines, "session/request_permission", json!({"sessionId": sid, "toolCall": {"toolCallId": "t1", "title": "edit a.txt", "kind": "edit"}, "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}), &mut cancelled);
+                        let o = &r["result"]["outcome"];
+                        if cancelled { stop = "cancelled"; }
+                        format!("{} {}", o["outcome"].as_str().unwrap_or("?"), o["optionId"].as_str().unwrap_or(""))
+                    }
+                    "term" => {
+                        let r = ask(&mut lines, "terminal/create", json!({"sessionId": sid, "command": "ls"}), &mut cancelled);
+                        format!("terminal error {}", r["error"]["code"])
+                    }
+                    "wait" => {
+                        while !cancelled {
+                            let Some(Ok(l)) = lines.next() else { std::process::exit(0) };
+                            let x: Value = serde_json::from_str(&l).unwrap();
+                            cancelled = x["method"] == "session/cancel";
+                        }
+                        stop = "cancelled";
+                        "stopped".into()
+                    }
+                    "refuse" => { stop = "refusal"; String::new() }
+                    "float" => {
+                        send(json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": 10, "size": 100, "cost": {"amount": 0.25, "currency": "USD"}}}}));
+                        "floated".into()
+                    }
+                    "env" => format!("url={} token={} path={}", std::env::var("GROVE_URL").unwrap_or_default(), std::env::var("GROVE_TOKEN").map_or(0, |t| t.len()), std::env::var("PATH").unwrap_or_default().split(':').next().unwrap_or("")),
+                    "die" => {
+                        // Not eprintln!, which libtest would keep.
+                        std::io::stderr().write_all(b"fake agent: told to die\n").unwrap();
+                        std::process::exit(3)
+                    }
+                    _ => format!("unknown: {text}"),
+                };
+                if !said.is_empty() {
+                    send(chunk(&sid, "agent_message_chunk", &said));
+                }
+                let mut f = std::fs::OpenOptions::new().append(true).open(dir.join(format!("{sid}.jsonl"))).unwrap();
+                writeln!(f, "{}", json!({"kind": "user_message_chunk", "text": text})).unwrap();
+                writeln!(f, "{}", json!({"kind": "agent_message_chunk", "text": said})).unwrap();
+                reply(json!({"stopReason": stop}))
+            }
+            _ if !id.is_null() => send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "unknown method"}})),
+            _ => {}
+        }
+    }
+    std::process::exit(0);
+}
+
+/// A session's stream from an offset: the agent page's read.
+fn acp_read(port: u16, token: &str, idea: &str, session: &str, from: u64, epoch: u64) -> serde_json::Value {
+    let (status, body) = call(port, "GET", &format!("/api/acp/read?idea={idea}&agent=fake&session={session}&from={from}&epoch={epoch}"), token, "");
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+/// Reads a session's stream on from `from` until an event passes `want`,
+/// giving the events read and where the next read starts. Fails after 20 s.
+fn acp_until(port: u16, token: &str, idea: &str, session: &str, from: &mut u64, want: impl Fn(&serde_json::Value) -> bool) -> Vec<serde_json::Value> {
+    let mut seen = vec![];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let r = acp_read(port, token, idea, session, *from, 0);
+        *from = r["next"].as_u64().unwrap();
+        for e in r["events"].as_array().unwrap() {
+            seen.push(e.clone());
+            if want(e) {
+                return seen;
+            }
+        }
+        if r["closed"] == true {
+            break;
+        }
+    }
+    panic!("not on the stream: {}", serde_json::Value::Array(seen));
+}
+
+/// A prompt turn's end: the agent's answer to session/prompt.
+fn turn_end(e: &serde_json::Value) -> bool {
+    e["dir"] == "in" && e["msg"]["result"]["stopReason"].is_string()
+}
+
+/// The text of the agent's message chunks among events.
+fn said(events: &[serde_json::Value]) -> String {
+    events.iter().filter(|e| e["msg"]["params"]["update"]["sessionUpdate"] == "agent_message_chunk").map(|e| e["msg"]["params"]["update"]["content"]["text"].as_str().unwrap_or("").to_string()).collect()
+}
+
+/// What the bridge says of an idea on its node, once it says want (up to
+/// 5 s): its state and message.
+fn status_soon(port: u16, idea: &str, want: &str) -> (String, String) {
+    let mut last = (String::new(), String::new());
+    for _ in 0..50 {
+        let tree: serde_json::Value = serde_json::from_str(&call(port, "GET", "/api/ideas", "", "").1).unwrap();
+        let node = tree["ideas"].as_array().unwrap().iter().find(|i| i["id"] == idea).cloned().unwrap_or_default();
+        last = (node["agent"]["state"].as_str().unwrap_or("").to_string(), node["agent"]["message"].as_str().unwrap_or("").to_string());
+        if last.0 == want {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    last
+}
+
+#[test]
+fn agents_chat_over_acp() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-acp-test");
+    let common = dir.join(".git");
+    let fake = common.join("fake-acp");
+    std::fs::create_dir_all(&fake).unwrap();
+    let me = std::env::current_exe().unwrap();
+    std::fs::create_dir_all(common.join("grove")).unwrap();
+    std::fs::write(common.join("grove/interiors.toml"), format!(
+        "[agent.fake]\nacp = \"env GROVE_FAKE_ACP={} {} --exact fake_acp_agent -q --test-threads=1\"\n", fake.display(), me.display()
+    )).unwrap();
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--no-terminal", "--json"]);
+    assert!(ok, "{a}");
+    let a = id_of(&a);
+    let wt = common.join("grove/worktrees").join(&a);
+    let (server, port, token) = serve(&dir, &[]);
+    let post = |path: &str, body: Value| -> Value {
+        let (_, b) = call(port, "POST", path, &token, &body.to_string());
+        serde_json::from_str(&b).unwrap_or_else(|e| panic!("{e}: {b}"))
+    };
+    let pids = || std::fs::read_dir(&fake).unwrap().flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("pid-").map(String::from)).collect::<Vec<_>>();
+
+    // The agent is listed with the interiors, and its section is grove's
+    // agent page.
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    assert!(tree.contains(r#"{"mode":"agent","name":"fake"}"#), "{tree}");
+    assert_eq!(post("/api/interior/open", json!({"idea": a, "interior": "fake"}))["url"], format!("/agent?idea={a}&agent=fake"));
+    let page = call(port, "GET", "/agent", "", "").1;
+    assert!(page.contains(&format!("var TOKEN = '{token}'")), "the agent page carries the token");
+    // Opening a session is a write.
+    assert_eq!(call(port, "POST", "/api/acp/open", "wrong", &json!({"idea": a, "agent": "fake", "session": ""}).to_string()).0, 403);
+
+    // A new session, on a process started in the idea's worktree.
+    let open = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": ""}));
+    assert_eq!(open["ok"], true, "{open}");
+    let sid = open["session"].as_str().unwrap().to_string();
+    assert_eq!(open["modes"]["currentModeId"], "ask");
+    assert_eq!(open["agent"]["name"], "fake");
+    assert_eq!(open["load"], true);
+    assert_eq!(std::fs::read_to_string(fake.join(format!("{sid}.cwd"))).unwrap(), wt.display().to_string());
+    let mut from = 0;
+
+    // A turn: the prompt goes out, the agent's chunks and its answer come
+    // in, and the node goes working, then done.
+    let p = post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "hello there"}));
+    assert_eq!(p["ok"], true, "{p}");
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(ev[0]["dir"], "out");
+    assert_eq!(ev[0]["msg"]["method"], "session/prompt");
+    assert_eq!(said(&ev), "hi: hello there");
+    assert_eq!(status_soon(port, &a, "done"), ("done".into(), "".into()));
+
+    // The agent's environment is grove's.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "env"}));
+    let grove_dir = dunce::canonicalize(env!("CARGO_BIN_EXE_grove")).unwrap().parent().unwrap().display().to_string();
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(said(&ev), format!("url=http://127.0.0.1:{port} token=32 path={grove_dir}"));
+
+    // Files: read and written inside the worktree, never outside it.
+    let outside = dir.join("outside.txt");
+    std::fs::write(&outside, "secret\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, wt.join("link")).unwrap();
+    for (prompt, want) in [
+        (format!("read {}/a.txt", wt.display()), "content: a\n".to_string()),
+        (format!("read {}/../../../../outside.txt", wt.display()), format!("error: \"{}/../../../../outside.txt is outside the worktree\"", wt.display())),
+        (format!("read {}/link", wt.display()), format!("error: \"{}/link is outside the worktree\"", wt.display())),
+        ("read a.txt".to_string(), "error: \"a.txt isn't an absolute path\"".to_string()),
+        (format!("write {}/new/b.txt hello there", wt.display()), "wrote".to_string()),
+        (format!("write {}/x.txt no", common.display()), format!("error: \"{}/x.txt is outside the worktree\"", common.display())),
+        ("term".to_string(), "terminal error -32601".to_string()),
+    ] {
+        if prompt.ends_with("/link") && !cfg!(unix) {
+            continue;
+        }
+        post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": prompt}));
+        let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+        assert_eq!(said(&ev), want, "{prompt}");
+        // fs/* aren't on the stream.
+        assert!(!ev.iter().any(|e| e["msg"]["method"].as_str().is_some_and(|m| m.starts_with("fs/"))), "{prompt}");
+    }
+    assert_eq!(std::fs::read_to_string(wt.join("new/b.txt")).unwrap(), "hello there");
+    assert!(!common.join("x.txt").exists());
+
+    // Numbers that aren't ints pass through as they are.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "float"}));
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert!(ev.iter().any(|e| e["msg"]["params"]["update"]["cost"]["amount"] == 0.25), "{ev:?}");
+
+    // A permission request waits on the stream, turning the node amber with
+    // what it wants, and stays there for a reloaded page until answered.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "ask"}));
+    let ev = acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["method"] == "session/request_permission");
+    let req_id = ev.last().unwrap()["msg"]["id"].to_string();
+    assert_eq!(status_soon(port, &a, "attention"), ("attention".into(), "wants to: edit a.txt".into()));
+    let again = acp_read(port, &token, &a, &sid, 0, 0);
+    assert!(again["events"].as_array().unwrap().iter().any(|e| e["msg"]["method"] == "session/request_permission"));
+    assert_eq!(post("/api/acp/permission", json!({"idea": a, "agent": "fake", "session": sid, "id": req_id, "option": "allow"}))["ok"], true);
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(ev[0]["dir"], "out", "the answer is on the stream");
+    assert_eq!(ev[0]["msg"]["result"]["outcome"]["optionId"], "allow");
+    assert_eq!(said(&ev), "selected allow");
+    assert_eq!(status_soon(port, &a, "done").0, "done");
+
+    // Cancelling a turn answers its permission request as cancelled.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "ask"}));
+    acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["method"] == "session/request_permission");
+    assert_eq!(post("/api/acp/cancel", json!({"idea": a, "agent": "fake", "session": sid}))["ok"], true);
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(said(&ev), "cancelled ");
+    assert_eq!(ev.last().unwrap()["msg"]["result"]["stopReason"], "cancelled");
+    assert_eq!(status_soon(port, &a, "done"), ("done".into(), "cancelled".into()));
+
+    // And a turn that waits for it.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "wait"}));
+    assert_eq!(status_soon(port, &a, "working").0, "working");
+    post("/api/acp/cancel", json!({"idea": a, "agent": "fake", "session": sid}));
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(ev.last().unwrap()["msg"]["result"]["stopReason"], "cancelled");
+
+    // A refusal needs attention.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "refuse"}));
+    acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(status_soon(port, &a, "attention"), ("attention".into(), "the agent refused".into()));
+
+    // Modes: set, said on the stream, and kept for a reopened section,
+    // which doesn't load the session again while it's open.
+    assert_eq!(post("/api/acp/mode", json!({"idea": a, "agent": "fake", "session": sid, "mode": "auto"}))["ok"], true);
+    acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["params"]["update"]["currentModeId"] == "auto");
+    let reopen = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": sid}));
+    assert_eq!(reopen["modes"]["currentModeId"], "auto", "{reopen}");
+    let all = acp_read(port, &token, &a, &sid, 0, 0);
+    assert!(!all["events"].as_array().unwrap().iter().any(|e| e["msg"]["params"]["update"]["sessionUpdate"] == "user_message_chunk"), "not replayed");
+
+    // Another section is another session on the same process.
+    let other = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": ""}));
+    let sid2 = other["session"].as_str().unwrap().to_string();
+    assert_ne!(sid2, sid);
+    assert_eq!(pids().len(), 1, "one process per agent per idea");
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid2, "text": "hello two"}));
+    let ev = acp_until(port, &token, &a, &sid2, &mut 0, turn_end);
+    assert_eq!(said(&ev), "hi: hello two", "the other session's stream is its own");
+    assert!(ev.iter().all(|e| e["msg"]["params"]["sessionId"].as_str().is_none_or(|s| s == sid2)), "{ev:?}");
+
+    // The section keeps its session in the idea's metadata.
+    let lay = post("/api/ideas/layout", json!({"id": a, "sections": [{"interior": "fake", "session": sid}]}));
+    assert_eq!(lay["ok"], true, "{lay}");
+    let meta = std::fs::read_to_string(common.join(format!("grove/ideas/{a}.toml"))).unwrap();
+    assert!(meta.contains(&format!("interior = \"fake\"\nexpanded = true\nterm = 0\nsession = \"{sid}\"\n")), "{meta}");
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    assert!(tree.contains(&format!(r#""sections":[{{"expanded":true,"interior":"fake","session":"{sid}","term":0}}]"#)), "{tree}");
+    // An idea branched from it starts its own chats.
+    let b = post("/api/ideas/branch", json!({"from": a}));
+    let b = b["id"].as_str().unwrap().to_string();
+    let meta_b = std::fs::read_to_string(common.join(format!("grove/ideas/{b}.toml"))).unwrap();
+    assert!(meta_b.contains("interior = \"fake\"") && !meta_b.contains("session ="), "{meta_b}");
+
+    // After a restart, opening the section loads its session, which replays
+    // the chat onto a new stream.
+    drop(server);
+    let (server, port, token) = serve(&dir, &[]);
+    let post = |path: &str, body: Value| -> Value {
+        let (_, b) = call(port, "POST", path, &token, &body.to_string());
+        serde_json::from_str(&b).unwrap_or_else(|e| panic!("{e}: {b}"))
+    };
+    let back = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": sid}));
+    assert_eq!(back["session"], sid.as_str(), "{back}");
+    assert_eq!(pids().len(), 2);
+    let mut from = 0;
+    let ev = acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["params"]["update"]["content"]["text"] == "hi: hello there");
+    assert!(ev.iter().any(|e| e["msg"]["params"]["update"]["sessionUpdate"] == "user_message_chunk" && e["msg"]["params"]["update"]["content"]["text"] == "hello there"), "{ev:?}");
+    let gone = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": "nope"}));
+    assert_eq!(gone["error"], "cannot load the session: no session nope", "{gone}");
+
+    // An agent that exits mid-turn: the stream closes, saying why, and the
+    // node needs attention. Opening the section starts it again.
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "die"}));
+    let ev = acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["method"] == "_grove/exited");
+    let exit = &ev.last().unwrap()["msg"]["params"];
+    assert_eq!(exit["code"], 3);
+    assert_eq!(exit["stderr"], "fake agent: told to die");
+    assert_eq!(status_soon(port, &a, "attention"), ("attention".into(), "the agent exited mid-turn".into()));
+    let mut closed = false;
+    for _ in 0..50 {
+        if acp_read(port, &token, &a, &sid, from, 0)["closed"] == true {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "the stream closes");
+    let prompt = post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "text": "hello"}));
+    assert_eq!(prompt["error"], "the agent isn't running: reopen its section");
+    assert_eq!(post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": sid}))["ok"], true);
+    assert_eq!(pids().len(), 3);
+
+    // Discarding the idea stops its agent, and keeps the section's session
+    // for when it's restored.
+    let live = pids().into_iter().max_by_key(|p| p.parse::<u32>().unwrap()).unwrap();
+    std::fs::remove_file(wt.join("link")).ok();
+    std::fs::remove_dir_all(wt.join("new")).unwrap();
+    assert_eq!(post("/api/ideas/discard", json!({"id": b}))["ok"], true);
+    let d = post("/api/ideas/discard", json!({"id": a}));
+    assert_eq!(d["ok"], true, "{d}");
+    let mut dead = false;
+    for _ in 0..50 {
+        if !Command::new("kill").args(["-0", &live]).status().unwrap().success() {
+            dead = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(dead, "the agent's process stopped with its idea");
+    let meta = std::fs::read_to_string(common.join(format!("grove/ideas/{a}.toml"))).unwrap();
+    assert!(meta.contains(&format!("session = \"{sid}\"")), "{meta}");
+
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
