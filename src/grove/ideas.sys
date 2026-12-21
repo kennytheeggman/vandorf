@@ -26,8 +26,14 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // own (its head isn't its fork, or with no fork, its top's head) and
 // they're all in its top (merged: by top, `git for-each-ref --merged
 // <head>` lines). It's behind when it's active and its fork isn't its
-// parent's head. agents: what agents said of each node.
-func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, failures: map[string]string, mode: PrMode): Json = "grove_leaf.rs:tree_json";
+// parent's head. agents: what agents said of each node. follow: how a node
+// follows its parent (follows, from the queue: follow.sys), null when it's
+// up to date: state queued, waiting, conflict (also while a rebase is
+// stopped in its worktree) or behind (not in the queue), why in words, and
+// whether a person has seen it; HEAD's says why it can't fast-forward; a
+// pull request's, never moved, whether it's behind its parent or would
+// conflict with it (and then it's behind).
+func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, follows: map[string]Standing, mode: PrMode): Json = "grove_leaf.rs:tree_json";
 // Whether pull requests are on, as kept (KeepMode): "on", or why they're
 // off; "" before grove has checked.
 func KeptMode(kept: string): PrMode = "prs_leaf.rs:kept_mode";
@@ -68,29 +74,37 @@ proc IdeasRoute(req: HttpRequest): HttpResponse {
 	};
 }
 
+// Loads the tree's JSON (TreeWith), with where each node stands in this
+// grove's queue (Follow).
+proc LoadTree(repo: Repo): Res<Json> {
+	LoadTree -> Follow.All(n = 0);
+	Follow.All -> TreeWith(s = { repo = LoadTree.repo, follows = this });
+	TreeWith -> id(this);
+}
+
 // Loads the tree's JSON (TreeJson): HEAD, the viewed pull requests and the
 // ideas (LoadForest), how far each pull request's branch is from its
-// remote's (PrCounts), whether pull requests are on as last checked, and
-// the interiors that can be opened.
-proc LoadTree(repo: Repo): Res<Json> {
-	LoadTree -> Grove.Git(dir = this.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+// remote's (PrCounts), whether pull requests are on as last checked, where
+// each node stands in the queue (follows), and the interiors that can be
+// opened.
+proc TreeWith(s: { repo: Repo, follows: map[string]Standing }): Res<Json> {
+	TreeWith -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
 	Worktrees switch {
-		Ok(_) -> LoadForest(repo = LoadTree.repo),
+		Ok(_) -> LoadForest(repo = TreeWith.s.repo),
 		Err(e) -> id(Err(e))
 	};
 	LoadForest switch {
-		Ok(f) -> MergedInto(s = { repo = LoadTree.repo, ids = Candidates(prs = f.prs), heads = f.heads, i = 0, acc = [:] }),
+		Ok(f) -> MergedInto(s = { repo = TreeWith.s.repo, ids = Candidates(prs = f.prs), heads = f.heads, i = 0, acc = [:] }),
 		Err(e) -> id(Err(e))
 	};
-	MergedInto -> PrCounts(s = { repo = LoadTree.repo, prs = UnwrapForest(r = LoadForest).prs, i = 0, acc = [:] });
-	PrCounts -> LoadInteriors(repo = LoadTree.repo);
+	MergedInto -> PrCounts(s = { repo = TreeWith.s.repo, prs = UnwrapForest(r = LoadForest).prs, i = 0, acc = [:] });
+	PrCounts -> LoadInteriors(repo = TreeWith.s.repo);
 	LoadInteriors switch {
 		Ok(xs) -> Grove.Statuses(n = 0),
 		Err(e) -> id(Err(e))
 	};
-	Grove.Statuses -> Grove.RebaseFailures(n = 0);
-	Grove.RebaseFailures -> Grove.Kept(key = "mode");
-	Grove.Kept -> id(Ok(TreeJson(repo = LoadTree.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, failures = Grove.RebaseFailures, mode = KeptMode(kept = this))));
+	Grove.Statuses -> Grove.Kept(key = "mode");
+	Grove.Kept -> id(Ok(TreeJson(repo = TreeWith.s.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, follows = TreeWith.s.follows, mode = KeptMode(kept = this))));
 }
 
 // How far each viewed pull request's local branch is ahead of and behind
@@ -160,14 +174,19 @@ proc DeleteIdea(s: { repo: Repo, id: string }): Res<string> {
 }
 
 // Serves POST /api/ideas/restore {id}: gives a discarded idea its worktree
-// back.
+// back (RestoreIdea), and queues it to follow its parent (Restored).
 proc RestoreRoute(req: HttpRequest): HttpResponse {
 	RestoreRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> RestoreIdea(s = { repo = w.repo, id = StrOr(j = w.j, key = "id", d = "") })
+		Go(w) -> id({ repo = w.repo, id = StrOr(j = w.j, key = "id", d = "") }) as W
 	};
-	RestoreIdea -> id(Answer(r = this, key = "id"));
+	W -> RestoreIdea(s = this);
+	RestoreIdea switch {
+		Ok(i) -> Restored(s = { repo = W.repo, id = i }),
+		Err(_) -> id(Answer(r = RestoreIdea, key = "id")) as Failed
+	};
+	Restored -> id(Answer(r = RestoreIdea, key = "id"));
 }
 
 // Serves POST /api/ideas/rename {id, name}.
@@ -262,7 +281,8 @@ proc DiscardIdea(s: { repo: Repo, id: string }): Res<string> {
 
 // Restores a discarded idea, or one whose worktree was removed outside
 // grove: a worktree for its branch again, with its base where it was
-// branched. Gives its id.
+// branched. One whose parent is a pull request no longer viewed (closed,
+// say) goes to HEAD. Gives its id.
 proc RestoreIdea(s: { repo: Repo, id: string }): Res<string> {
 	RestoreIdea switch {
 		(this.s.id == "" || IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = OrStr(a = this.s.id, d = "HEAD") + " isn't an idea to restore"))),
@@ -272,20 +292,30 @@ proc RestoreIdea(s: { repo: Repo, id: string }): Res<string> {
 		Ok(i) -> id(i) as I,
 		Err(e) -> id(Err(e))
 	};
-	I -> IdeaWorktree(s = RestoreIdea.s);
+	// One on a pull request that's no longer viewed (closed, say) goes to
+	// HEAD.
+	I switch {
+		(IsPrId(id = this.parent)) -> LoadPr(s = { repo = RestoreIdea.s.repo, id = this.parent }) as Viewed,
+		else -> id(I.parent) as Parent
+	};
+	Viewed switch {
+		Ok(_) -> id(I.parent) as Parent,
+		Err(_) -> id("") as Parent
+	};
+	Parent -> IdeaWorktree(s = RestoreIdea.s);
 	IdeaWorktree switch {
 		Ok(_) -> id(Err(GroveErr(msg = "idea " + I.id + " isn't discarded"))),
 		Err(_) -> Grove.Git(dir = RestoreIdea.s.repo.top, args = ["worktree", "add", WorktreePath(common = RestoreIdea.s.repo.common, id = I.id), "idea/" + I.id]) as Add
 	};
 	Add switch {
 		Ok(_) -> switch {
-			(I.fork == "") -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active" } }),
+			(I.fork == "") -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active", parent = Parent } }),
 			else -> Grove.Git(dir = WorktreePath(common = RestoreIdea.s.repo.common, id = I.id), args = ["update-ref", "refs/worktree/base", I.fork]) as SetBase
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot restore " + I.id + ": " + e.msg)))
 	};
 	SetBase switch {
-		Ok(_) -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active" } }),
+		Ok(_) -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active", parent = Parent } }),
 		Err(e) -> id(Err(GroveErr(msg = "cannot set the base: " + e.msg)))
 	};
 }

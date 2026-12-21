@@ -99,7 +99,8 @@ func Typed(run: string): string = "grove_leaf.rs:typed";
 func WithTerminal(xs: []Section, term: int): []Section = "grove_leaf.rs:with_terminal";
 // The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 // and idea indented under its parent, with * on here's (none if here is
-// "-").
+// "-"), and how a node follows its parent when it isn't up to date
+// ([conflict: why], [waiting for ...], [queued] or [behind]).
 func TreeText(tree: Json, here: string): string = "grove_leaf.rs:tree_text";
 // A node of the tree (TreeJson) as text: its id, name, branch and worktree;
 // for a pull request its number, base, checks, review, mergeability and how
@@ -135,9 +136,11 @@ proc WaitRoute(req: HttpRequest): HttpResponse {
 	Grove.Wait -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "v", value = Num(this) }])));
 }
 
-// Serves POST /api/agent/notify {idea, open, run}: counts a change to the
-// tree, made by `grove` on the command line; with open, first opens a
-// terminal in the idea (OpenTerminal), typing run into it.
+// Serves POST /api/agent/notify {idea, open, run, rebase, restore}: counts a
+// change to the tree, made by `grove` on the command line; with open, first
+// opens a terminal in the idea (OpenTerminal), typing run into it; with
+// rebase (the idea was rebased), queues its children and runs the queue
+// (AfterRebase); with restore (it was restored), queues it (Restored).
 proc NotifyRoute(req: HttpRequest): HttpResponse {
 	NotifyRoute -> AgentGate(req = this.req);
 	AgentGate switch {
@@ -150,13 +153,15 @@ proc NotifyRoute(req: HttpRequest): HttpResponse {
 	};
 	Grove.Repo switch {
 		Ok(r) -> switch {
-			(BoolOr(j = UnwrapJ(r = ParseJson), key = "rebase", d = false)) -> Grove.SetRebaseFailure(id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""), message = ""),
+			(BoolOr(j = UnwrapJ(r = ParseJson), key = "restore", d = false)) -> Restored(s = { repo = r, id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "") }),
+			(BoolOr(j = UnwrapJ(r = ParseJson), key = "rebase", d = false)) -> AfterRebase(s = { repo = r, id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "") }),
 			(BoolOr(j = UnwrapJ(r = ParseJson), key = "open", d = false)) -> OpenTerminal(s = { repo = r, id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""), run = StrOr(j = UnwrapJ(r = ParseJson), key = "run", d = "") }),
 			else -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told
 		},
 		Err(e) -> id(ApiErr(msg = e.msg))
 	};
-	Grove.SetRebaseFailure -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told;
+	AfterRebase -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told;
+	Restored -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told;
 	OpenTerminal -> id(this) as Told;
 	Told -> Grove.Changed(n = 0);
 	Grove.Changed -> id(Answer(r = Told, key = "idea"));
@@ -383,24 +388,28 @@ proc Here(repo: Repo): Res<string> {
 	};
 }
 
-// `grove list`: the ideas, as a tree, with * on the one here.
+// `grove list`: the ideas, as a tree, with * on the one here, and how each
+// follows its parent, as the running grove has it (Standings).
 proc CliList(repo: Repo): Res<Said> {
 	CliList -> Here(repo = this.repo);
-	Here -> LoadTree(repo = CliList.repo);
-	LoadTree switch {
+	Here -> Standings(n = 0);
+	Standings -> TreeWith(s = { repo = CliList.repo, follows = this });
+	TreeWith switch {
 		Ok(j) -> id(SaysJson(r = Ok(j), text = TreeText(tree = j, here = OkOr(r = Here, d = "-")))),
 		Err(e) -> id(Err(e))
 	};
 }
 
-// `grove current`: the idea here.
+// `grove current`: the idea here, and how it follows its parent, as the
+// running grove has it (Standings).
 proc CliCurrent(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliCurrent -> Target(s = this.s);
 	Target switch {
-		Ok(_) -> LoadTree(repo = CliCurrent.s.repo),
+		Ok(_) -> Standings(n = 0),
 		Err(e) -> id(Err(e))
 	};
-	LoadTree switch {
+	Standings -> TreeWith(s = { repo = CliCurrent.s.repo, follows = this });
+	TreeWith switch {
 		Ok(j) -> switch {
 			(IsOk(r = IdeaText(tree = j, id = UnwrapR2(r = Target)))) -> id(SaysJson(r = NodeJson(tree = j, id = UnwrapR2(r = Target)), text = UnwrapR2(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))),
 			else -> id(Err(GroveErr(msg = UnwrapErr(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))))
@@ -465,11 +474,11 @@ proc CliRename(s: { repo: Repo, a: CliArgs }): Res<string> {
 }
 
 // `grove restore <idea>`: gives a discarded idea its worktree back, then
-// tells grove.
+// tells grove, which queues it to follow its parent (Restored).
 proc CliRestore(s: { repo: Repo, a: CliArgs }): Res<string> {
 	CliRestore -> RestoreIdea(s = { repo = this.s.repo, id = Arg0(a = this.s.a) });
 	RestoreIdea switch {
-		Ok(i) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = i, open = false, run = "")),
+		Ok(i) -> Grove.Notify(path = "/api/agent/notify", body = RestoreNotice(idea = i)),
 		Err(e) -> id(Err(e))
 	};
 	Grove.Notify -> id(Ok(ToldText(done = "restored " + UnwrapR2(r = RestoreIdea) + " in " + WorktreePath(common = CliRestore.s.repo.common, id = UnwrapR2(r = RestoreIdea)), notified = this)));
@@ -513,13 +522,16 @@ proc CliStatus(s: { repo: Repo, a: CliArgs }): Res<string> {
 	};
 }
 
-// Tells the server a failed rebase has been retried.
+// The body telling grove a node was rebased (or its stopped rebase
+// finished), so its children are queued.
 func RebaseNotice(idea: string): string = "grove_leaf.rs:rebase_notice";
+// The body telling grove an idea was restored, so it's queued.
+func RestoreNotice(idea: string): string = "grove_leaf.rs:restore_notice";
 
 // `grove rebase [--idea <idea>] [--continue]`: rebases this idea (or --idea)
 // onto its parent's head, in its worktree. On a conflict it stops there to
 // be resolved, then `grove rebase --continue` finishes it. Tells grove, which
-// clears its failed rebase flag.
+// queues its children (AfterRebase).
 proc CliRebase(s: { repo: Repo, a: CliArgs }): Res<string> {
 	CliRebase switch {
 		(this.s.a.has_idea) -> Named(s = { repo = this.s.repo, name = this.s.a.idea }),

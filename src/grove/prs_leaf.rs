@@ -1215,8 +1215,9 @@ pub fn is_grove_worktree(common: Str, path: Str) -> Result<bool, String> {
     Ok(std::path::Path::new(&*path).starts_with(&root))
 }
 
-/// What became of a viewed pull request that went: merged into its base or
-/// closed, and where its ideas went.
+/// What became of a viewed pull request that went: merged into its base, and
+/// where its ideas went, or closed, and how many of its ideas were
+/// discarded.
 pub fn retired_text(
     p: Pr,
     merged: bool,
@@ -1235,18 +1236,17 @@ pub fn retired_text(
             "closed without merging".into()
         }
     );
-    if moved > 0 {
+    let ideas = if moved == 1 {
+        "idea".to_string()
+    } else {
+        format!("{moved} ideas")
+    };
+    if moved > 0 && !merged {
         out.push_str(&format!(
-            "; its {} moved to {to}",
-            if moved == 1 {
-                "idea".to_string()
-            } else {
-                format!("{moved} ideas")
-            }
+            "; its {ideas} discarded (restored, one moves to HEAD and is rebased there)"
         ));
-        if !merged {
-            out.push_str(", flagged");
-        }
+    } else if moved > 0 {
+        out.push_str(&format!("; its {ideas} moved to {to}"));
     }
     if !skipped.is_empty() {
         out.push_str(&format!(

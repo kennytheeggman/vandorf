@@ -83,7 +83,7 @@ fn ideas_are_branches_with_worktrees() {
     // worktree, named after it. Pull requests are off until grove checks.
     let tree = req("GET", "/api/ideas", "", "", "").body;
     let top = dir.to_str().unwrap();
-    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
+    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","follow":null,"fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
     assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"},{"mode":"agent","name":"claude"}]"#), "{tree}");
     assert!(tree.contains(r#""prs":{"on":false,"why":""}"#), "{tree}");
 
@@ -102,7 +102,7 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(lay.body, format!(r#"{{"id":"{a}","ok":true}}"#));
     let b = id_of(&req("POST", "/api/ideas/branch", "", &token, &format!(r#"{{"from": "{a}"}}"#)).body);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active","top":"""#)), "{tree}");
     for (body, err) in [
         (r#"{"id": "../x", "sections": []}"#, "invalid idea id: ../x"),
         (r#"{"id": "nobranch", "sections": []}"#, "no such idea: nobranch"),
@@ -122,9 +122,9 @@ fn ideas_are_branches_with_worktrees() {
     assert!(!wt.exists());
     assert_eq!(git(&dir, &["rev-parse", &format!("idea/{a}")]), head);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
     // Its child went with it, and still hangs from it.
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"""#)), "{tree}");
     let again = req("POST", "/api/ideas/discard", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.body.contains("has no worktree"), "{}", again.body);
     assert_eq!(req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#)).status, 200);
@@ -155,7 +155,7 @@ fn ideas_are_branches_with_worktrees() {
     // forks from: here HEAD.
     git(&dir, &["branch", "idea/byhand"]);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"","rebaseFailure":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
+    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
 
     // Interiors from the repository's manifest: they can replace the IDE's
     // entry, not the terminal's, and add their own after.
@@ -517,6 +517,25 @@ fn idea_in(port: u16, name: &str) -> (String, bool, bool, String, String) {
     (field("status"), field("behind") == "true", field("rebasing") == "true", state, field("parent"))
 }
 
+/// The commit a ref names in dir.
+fn head_of(dir: &Path, r: &str) -> String {
+    git(dir, &["rev-parse", r])
+}
+
+/// How the node named name follows its parent, from the tree: its state
+/// ("" when it's up to date), why, and whether it's been seen.
+fn follow_in(port: u16, name: &str) -> (String, String, bool) {
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    let at = tree.find(&format!(r#""name":"{name}""#)).unwrap_or_else(|| panic!("no {name} in {tree}"));
+    let start = tree[..at].rfind(r#"{"agent":"#).unwrap();
+    let f = tree[start..at].split(r#""follow":"#).nth(1).unwrap();
+    if f.starts_with("null") {
+        return (String::new(), String::new(), false);
+    }
+    let field = |k: &str| f.split(&format!(r#""{k}":""#)).nth(1).unwrap().split('"').next().unwrap().to_string();
+    (field("state"), field("why"), f.starts_with(r#"{"seen":true"#))
+}
+
 #[test]
 fn merging_rebases_the_tree_and_agents_report() {
     let dir = repo_named("grove-merge-test");
@@ -550,18 +569,18 @@ fn merging_rebases_the_tree_and_agents_report() {
 
     // Merging B, which is on the root's head: the root fast-forwards to it,
     // B is merged, and the others are rebased onto it; D conflicts, so it's
-    // left as it was and flagged.
+    // left as it was, in conflict, naming the file.
     let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{b}"}}"#));
     assert_eq!(status, 200, "{merged}");
-    assert!(merged.contains("merged B into main; not rebased onto it, so flagged: D (rebasing onto its parent conflicts)"), "{merged}");
+    assert!(merged.contains("merged B into main; not rebased onto it, so flagged: D (conflicts in: idea-a.txt)"), "{merged}");
     assert!(dir.join("idea-b.txt").exists() && dir.join("idea-a.txt").exists());
     assert!(!wt(&b).exists());
     assert_eq!(idea_in(port, "B").0, "merged");
     assert!(wt(&c).join("idea-b.txt").exists() && wt(&c).join("idea-c.txt").exists());
     assert_eq!(idea_in(port, "C"), ("active".into(), false, false, String::new(), "".into()));
     assert_eq!(idea_in(port, "D"), ("active".into(), true, false, String::new(), "".into()));
-    let failed_rebase = || call(port, "GET", "/api/ideas", "", "").1.contains("Not rebased onto its parent");
-    assert!(failed_rebase());
+    assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), false));
+    assert_eq!(follow_in(port, "C"), (String::new(), String::new(), false));
     assert_eq!(git(&wt(&d), &["status", "--porcelain"]), "");
     // A came in with B, so it's merged and left where it was.
     assert_eq!(idea_in(port, "A").0, "merged");
@@ -610,8 +629,9 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert!(!seen("C"));
     assert_eq!(ack(latest_report()), 200);
     assert!(seen("C"));
+    // Shown, a conflict is seen, and stays so while it's the same one.
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{d}"}}"#)).0, 200);
-    assert!(failed_rebase());
+    assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), true));
     // A working status stays unseen.
     assert_eq!(grove(&wt(&c), &env, &["status", "working"]).0, true);
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{c}"}}"#)).0, 200);
@@ -624,6 +644,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let (ok, out) = grove(&wt(&d), &env, &["rebase"]);
     assert!(!ok && out.contains("the rebase stopped on a conflict"), "{out}");
     assert!(idea_in(port, "D").2);
+    assert!(follow_in(port, "D").1.starts_with("a rebase stopped on a conflict"));
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{d}"}}"#)).0, 200);
     assert!(idea_in(port, "D").2);
     let retry = call(port, "POST", "/api/ideas/rebase", &token, &format!(r#"{{"id": "{d}"}}"#)).1;
@@ -631,7 +652,8 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert!(idea_in(port, "D").2);
     git(&wt(&d), &["rebase", "--abort"]);
     assert!(!idea_in(port, "D").2);
-    assert!(!failed_rebase());
+    // Given up, the conflict is still remembered: neither side has moved.
+    assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), true));
     assert!(!grove(&wt(&d), &env, &["rebase"]).0);
     assert!(idea_in(port, "D").2);
     std::fs::write(wt(&d).join("idea-a.txt"), "a and d\n").unwrap();
@@ -639,6 +661,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let (ok, out) = grove(&wt(&d), &env, &["rebase", "--continue"]);
     assert!(ok && out.starts_with(&format!("rebased: {d}")), "{out}");
     assert_eq!(idea_in(port, "D"), ("active".into(), false, false, String::new(), "".into()));
+    assert_eq!(follow_in(port, "D"), (String::new(), String::new(), false));
 
     // Discarding C takes the idea under it too.
     let (ok, out) = grove(&wt(&c), &env, &["branch", "E", "--no-terminal"]);
@@ -921,6 +944,48 @@ fn viewing_pull_requests() {
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
     assert!(!common.join("grove/prs/7.toml").exists() && !wt7.exists());
     assert_eq!(idea_in(port, "later").4, "");
+
+    // Viewed again, with a commit of its own here, and two ideas on it; then
+    // closed on GitHub without merging. Its ideas are discarded, but not while
+    // one has changes that aren't committed.
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
+    git(&dir, &["branch", "-qD", "feat"]);
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    let commit = |wt: &Path, file: &str| {
+        std::fs::write(wt.join(file), "x\n").unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", file]);
+    };
+    commit(&wt7, "feat-more.txt");
+    let d = id_of(&post("/api/ideas/branch", r#"{"from": "pr@7", "name": "doomed"}"#));
+    let wd = common.join("grove/worktrees").join(&d);
+    commit(&wd, "doomed.txt");
+    let e = id_of(&post("/api/ideas/branch", &format!(r#"{{"from": "{d}", "name": "doomed child"}}"#)));
+    let we = common.join("grove/worktrees").join(&e);
+    commit(&we, "child.txt");
+    commit(&dir, "main-more.txt");
+    std::fs::write(wd.join("wip.txt"), "wip\n").unwrap();
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "CLOSED"));
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 was closed: it stays until the changes in doomed are committed or removed"), "{r}");
+    assert!(common.join("grove/prs/7.toml").exists() && wd.exists());
+    std::fs::remove_file(wd.join("wip.txt")).unwrap();
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 (PR 7) was closed without merging; its 2 ideas discarded"), "{r}");
+    assert!(!common.join("grove/prs/7.toml").exists() && !wt7.exists());
+    assert_eq!(idea_in(port, "doomed").0, "discarded");
+    assert_eq!(idea_in(port, "doomed child").0, "discarded");
+    // Restored, each comes onto HEAD (the child onto its parent) and is
+    // rebased there at once: only its own commits, not the closed pull
+    // request's.
+    assert!(post("/api/ideas/restore", &format!(r#"{{"id": "{d}"}}"#)).contains(r#""ok":true"#));
+    assert_eq!(idea_in(port, "doomed").4, "");
+    assert_eq!(follow_in(port, "doomed"), (String::new(), String::new(), false));
+    assert!(wd.join("doomed.txt").exists() && wd.join("main-more.txt").exists() && !wd.join("feat-more.txt").exists());
+    assert_eq!(git(&dir, &["rev-list", "--count", &format!("HEAD..idea/{d}")]), "1");
+    assert!(post("/api/ideas/restore", &format!(r#"{{"id": "{e}"}}"#)).contains(r#""ok":true"#));
+    assert_eq!(idea_in(port, "doomed child").4, d);
+    assert!(we.join("child.txt").exists() && we.join("doomed.txt").exists() && we.join("main-more.txt").exists() && !we.join("feat-more.txt").exists());
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&gh);
@@ -1710,4 +1775,284 @@ fn agents_die_with_grove() {
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn following_head_rebases_outwards() {
+    let dir = repo_named("grove-follow-test");
+    let common = dir.join(".git");
+    let wt = |id: &str| common.join("grove/worktrees").join(id);
+    let pid = std::process::id();
+    // HEAD tracks origin/main, which another clone pushes to.
+    let origin = std::env::temp_dir().join(format!("grove-follow-origin-{pid}.git"));
+    let other = std::env::temp_dir().join(format!("grove-follow-other-{pid}"));
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-q", "-u", "origin", "main"]);
+    git(&dir, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+    let push = |file: &str, text: &str| {
+        std::fs::write(other.join(file), text).unwrap();
+        git(&other, &["add", "."]);
+        git(&other, &["commit", "-qm", file]);
+        git(&other, &["push", "-q", "origin", "main"]);
+    };
+    let commit = |id: &str, file: &str, text: &str| {
+        std::fs::write(wt(id).join(file), text).unwrap();
+        git(&wt(id), &["add", "."]);
+        git(&wt(id), &["commit", "-qm", file]);
+    };
+    let make = |name: &str, from: Option<&str>, file: &str, text: &str| -> String {
+        let mut args = vec!["branch", name, "--no-terminal"];
+        if let Some(f) = from { args.extend(["--from", f]); }
+        let (ok, out) = grove(&dir, &[], &args);
+        assert!(ok, "{out}");
+        let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+        commit(&id, file, text);
+        id
+    };
+    // A, and B on it; C, which changes a.txt as upstream will, and K on C;
+    // W, which will have changes not committed; G, whose agent is working.
+    let a = make("A", None, "idea-a.txt", "a\n");
+    let b = make("B", Some(&a), "idea-b.txt", "b\n");
+    let c = make("C", None, "a.txt", "c\n");
+    let k = make("K", Some(&c), "idea-k.txt", "k\n");
+    let w = make("W", None, "idea-w.txt", "w\n");
+    let g = make("G", None, "idea-g.txt", "g\n");
+    // Two viewed pull requests on HEAD (their metadata written as viewing
+    // them would): P7, which changes a.txt as upstream will, and P8, which
+    // doesn't.
+    for (n, branch, file) in [(7, "feature", "a.txt"), (8, "other", "other.txt")] {
+        git(&dir, &["checkout", "-q", "-b", branch]);
+        std::fs::write(dir.join(file), format!("{branch}\n")).unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", branch]);
+        git(&dir, &["checkout", "-q", "main"]);
+        std::fs::create_dir_all(common.join("grove/prs")).unwrap();
+        std::fs::write(common.join(format!("grove/prs/{n}.toml")), format!("number = {n}\nname = \"P{n}\"\ntitle = \"P{n}\"\nhead = \"{branch}\"\nbase = \"main\"\nbranch = \"{branch}\"\nstate = \"OPEN\"\n")).unwrap();
+    }
+    let pr_heads = (head_of(&dir, "feature"), head_of(&dir, "other"));
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+    let refresh = || {
+        let (status, body) = call(port, "POST", "/api/prs/refresh", &token, "{}");
+        assert_eq!(status, 200, "{body}");
+    };
+    let none = || (String::new(), String::new(), false);
+    let head = |r: &str| git(&dir, &["rev-parse", r]);
+    // The first refresh rebuilds the queue: everything is up to date.
+    refresh();
+    for name in ["A", "B", "C", "K", "W", "G", "P7", "P8"] {
+        assert_eq!(follow_in(port, name), none(), "{name}");
+    }
+
+    let envs = dir.join(".git/env.txt");
+    type_in_terminal(port, &token, "", &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
+    let text = read_soon(&envs);
+    let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or_else(|| panic!("no {k} in {text}")).to_string();
+    let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+    assert!(grove(&wt(&g), &env, &["status", "working"]).0);
+    std::fs::write(wt(&w).join("wip.txt"), "not yet\n").unwrap();
+    let (b_head, c_head, w_head, g_head) = (head(&format!("idea/{b}")), head(&format!("idea/{c}")), head(&format!("idea/{w}")), head(&format!("idea/{g}")));
+
+    // Upstream moves: HEAD fast-forwards, and the queue runs outwards: A,
+    // then B on A's new head. C conflicts, so it and K stay as they are; W
+    // and G aren't idle, so they wait, untouched.
+    push("a.txt", "upstream\n");
+    push("up.txt", "up\n");
+    refresh();
+    assert_eq!(head("HEAD"), head("origin/main"));
+    assert!(dir.join("up.txt").exists());
+    for (name, id) in [("A", &a), ("B", &b)] {
+        assert_eq!(follow_in(port, name), none(), "{name}");
+        assert_eq!(idea_in(port, name).1, false, "{name}");
+        assert!(wt(id).join("up.txt").exists(), "{name}");
+        assert_eq!(git(&wt(id), &["status", "--porcelain"]), "");
+    }
+    assert_eq!(git(&dir, &["merge-base", &format!("idea/{a}"), &format!("idea/{b}")]), head(&format!("idea/{a}")));
+    assert_ne!(head(&format!("idea/{b}")), b_head);
+    assert_eq!(follow_in(port, "C"), ("conflict".into(), "conflicts in: a.txt".into(), false));
+    assert_eq!(head(&format!("idea/{c}")), c_head);
+    assert_eq!(git(&wt(&c), &["status", "--porcelain"]), "");
+    assert_eq!(follow_in(port, "K"), none());
+    assert_eq!(follow_in(port, "W"), ("waiting".into(), "waiting for uncommitted changes".into(), false));
+    assert_eq!(head(&format!("idea/{w}")), w_head);
+    assert_eq!(std::fs::read_to_string(wt(&w).join("wip.txt")).unwrap(), "not yet\n");
+    assert_eq!(follow_in(port, "G"), ("waiting".into(), "waiting for the agent to finish".into(), false));
+    assert_eq!(head(&format!("idea/{g}")), g_head);
+    // The pull requests aren't moved, but each is tested against HEAD: P7
+    // would conflict, P8 is only behind.
+    assert_eq!(follow_in(port, "P7"), ("conflict".into(), "conflicts in: a.txt".into(), false));
+    assert_eq!(follow_in(port, "P8"), ("behind".into(), "behind main: a pull request isn't rebased automatically; rebase it onto main and push it".into(), false));
+    assert_eq!((head("feature"), head("other")), pr_heads);
+    // As the command line lists it, and in --json.
+    let (ok, list) = grove(&dir, &env, &["list"]);
+    assert!(ok && list.contains("C  [conflict: conflicts in: a.txt]") && list.contains("W  [waiting for uncommitted changes]"), "{list}");
+    assert!(list.contains("(feature → main)  [conflict: conflicts in: a.txt]") && list.contains("(other → main)  [behind]"), "{list}");
+    let (ok, json) = grove(&dir, &env, &["list", "--json"]);
+    assert!(ok && json.contains(r#""follow":{"seen":false,"state":"conflict","why":"conflicts in: a.txt"}"#), "{json}");
+    // Merging C is refused before anything is tried, naming the conflict.
+    let (_, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{c}"}}"#));
+    assert!(merged.contains("C conflicts with main's head (conflicts in: a.txt)"), "{merged}");
+
+    // G's agent finishing frees it; W is found clean on the next refresh.
+    assert!(grove(&wt(&g), &env, &["status", "done"]).0);
+    assert_eq!(follow_in(port, "G"), none());
+    assert!(wt(&g).join("up.txt").exists());
+    std::fs::remove_file(wt(&w).join("wip.txt")).unwrap();
+    refresh();
+    assert_eq!(follow_in(port, "W"), none());
+    assert!(wt(&w).join("up.txt").exists());
+    // C's conflict isn't tried again while neither side moves.
+    let reflog = git(&wt(&c), &["reflog", "--format=%H"]);
+    refresh();
+    assert_eq!(follow_in(port, "C").0, "conflict");
+    assert_eq!(git(&wt(&c), &["reflog", "--format=%H"]), reflog);
+
+    // Resolved by hand, C's children are queued: K follows it.
+    let (ok, out) = grove(&wt(&c), &env, &["rebase"]);
+    assert!(!ok && out.contains("the rebase stopped on a conflict"), "{out}");
+    assert_eq!(follow_in(port, "C").0, "conflict");
+    std::fs::write(wt(&c).join("a.txt"), "upstream and c\n").unwrap();
+    git(&wt(&c), &["add", "a.txt"]);
+    let (ok, out) = grove(&wt(&c), &env, &["rebase", "--continue"]);
+    assert!(ok, "{out}");
+    assert_eq!(follow_in(port, "C"), none());
+    assert_eq!(follow_in(port, "K"), none());
+    assert_eq!(std::fs::read_to_string(wt(&k).join("a.txt")).unwrap(), "upstream and c\n");
+    assert!(wt(&k).join("idea-k.txt").exists());
+
+    // HEAD diverged from its upstream: it stays, and nothing below it moves.
+    std::fs::write(dir.join("local.txt"), "local\n").unwrap();
+    git(&dir, &["add", "local.txt"]);
+    git(&dir, &["commit", "-qm", "local"]);
+    push("up2.txt", "up2\n");
+    let a_head = head(&format!("idea/{a}"));
+    refresh();
+    assert_eq!(follow_in(port, "main"), ("conflict".into(), "HEAD has diverged from origin/main".into(), false));
+    assert_eq!(head(&format!("idea/{a}")), a_head);
+    assert!(!dir.join("up2.txt").exists());
+    // Changes in the way of its fast-forward: it waits for them.
+    git(&dir, &["reset", "-q", "--hard", "origin/main"]);
+    push("up.txt", "up again\n");
+    std::fs::write(dir.join("up.txt"), "mine\n").unwrap();
+    refresh();
+    assert_eq!(follow_in(port, "main"), ("waiting".into(), "waiting for uncommitted changes in the way of origin/main".into(), false));
+    assert_ne!(head("HEAD"), head("origin/main"));
+    git(&dir, &["checkout", "-q", "up.txt"]);
+    refresh();
+    assert_eq!(follow_in(port, "main"), none());
+    assert_eq!(head("HEAD"), head("origin/main"));
+    assert_eq!(std::fs::read_to_string(wt(&a).join("up.txt")).unwrap(), "up again\n");
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
+fn older_git_rebases_in_the_worktree_and_stale_agents_dont_hold() {
+    let dir = repo_named("grove-oldgit-test");
+    let common = dir.join(".git");
+    let wt = |id: &str| common.join("grove/worktrees").join(id);
+    // A git without replay or merge-tree --write-tree, as before 2.44; every
+    // call logged.
+    let bin = std::env::temp_dir().join(format!("grove-oldgit-bin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = bin.join("log");
+    std::fs::write(bin.join("git"), format!(r#"#!/bin/sh
+echo "$1" >> {}
+case "$1" in replay|merge-tree) echo "git: '$1' is not a git command. See 'git --help'." >&2; exit 1;; esac
+exec /usr/bin/git "$@"
+"#, log.display())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let make = |name: &str, file: &str, text: &str| -> String {
+        let (ok, out) = grove(&dir, &[], &["branch", name, "--no-terminal"]);
+        assert!(ok, "{out}");
+        let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+        std::fs::write(wt(&id).join(file), text).unwrap();
+        git(&wt(&id), &["add", "."]);
+        git(&wt(&id), &["commit", "-qm", name]);
+        id
+    };
+    // M, merged into HEAD; A, clean on top of it; C, which conflicts with it;
+    // G, whose agent says it's working, but whose terminal is at its prompt.
+    let m = make("M", "a.txt", "m\n");
+    let a = make("A", "idea-a.txt", "a\n");
+    let c = make("C", "a.txt", "c\n");
+    let g = make("G", "idea-g.txt", "g\n");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path))]);
+    let envs = dir.join(".git/env.txt");
+    type_in_terminal(port, &token, &g, &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
+    let text = read_soon(&envs);
+    let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap().to_string();
+    let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
+    assert!(grove(&wt(&g), &[("GROVE_URL", &url), ("GROVE_TOKEN", &agent)], &["status", "working"]).0);
+    // Its shell is back at its prompt once env has run.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{m}"}}"#));
+    assert_eq!(status, 200, "{merged}");
+    assert!(merged.contains("merged M into main; not rebased onto it, so flagged: C (rebasing onto its parent conflicts)"), "{merged}");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("merge-tree\n") && calls.contains("rebase\n"), "{calls}");
+    assert_eq!(follow_in(port, "A"), (String::new(), String::new(), false));
+    assert_eq!(std::fs::read_to_string(wt(&a).join("a.txt")).unwrap(), "m\n");
+    assert_eq!(follow_in(port, "C"), ("conflict".into(), "rebasing onto its parent conflicts".into(), false));
+    assert_eq!(git(&wt(&c), &["status", "--porcelain"]), "");
+    assert_eq!(std::fs::read_to_string(wt(&c).join("a.txt")).unwrap(), "c\n");
+    // G's working is stale: the program that said it has exited.
+    assert_eq!(follow_in(port, "G"), (String::new(), String::new(), false));
+    assert_eq!(std::fs::read_to_string(wt(&g).join("a.txt")).unwrap(), "m\n");
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bin);
+}
+
+#[test]
+fn the_first_run_checks_head_first() {
+    let dir = repo_named("grove-firstrun-test");
+    let common = dir.join(".git");
+    let pid = std::process::id();
+    let origin = std::env::temp_dir().join(format!("grove-firstrun-origin-{pid}.git"));
+    let other = std::env::temp_dir().join(format!("grove-firstrun-other-{pid}"));
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-q", "-u", "origin", "main"]);
+    git(&dir, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+    // X, discarded; then upstream moves while grove isn't running.
+    let (ok, out) = grove(&dir, &[], &["branch", "X", "--no-terminal"]);
+    assert!(ok, "{out}");
+    let x = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+    let wx = common.join("grove/worktrees").join(&x);
+    std::fs::write(wx.join("x.txt"), "x\n").unwrap();
+    git(&wx, &["add", "."]);
+    git(&wx, &["commit", "-qm", "x"]);
+    assert!(grove(&dir, &[], &["discard", &x]).0);
+    std::fs::write(other.join("up.txt"), "up\n").unwrap();
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-qm", "up"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+
+    // Restoring X is the queue's first run, before any refresh: HEAD is
+    // fetched and fast-forwarded first, so X comes onto upstream's commit.
+    let (status, body) = call(port, "POST", "/api/ideas/restore", &token, &format!(r#"{{"id": "{x}"}}"#));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    assert!(wx.join("up.txt").exists() && wx.join("x.txt").exists());
+    assert_eq!(follow_in(port, "X"), (String::new(), String::new(), false));
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
 }

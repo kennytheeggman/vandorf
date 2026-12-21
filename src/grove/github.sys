@@ -15,7 +15,8 @@
 // its parent's branch (HEAD's, or the pull request it was stacked on)
 // fast-forwards to its remote branch, and its ideas move onto its parent,
 // rebased past its commits. One closed without merging goes the same way,
-// but its ideas just move to HEAD, flagged for attention.
+// but its ideas are discarded; restored, each moves to HEAD and is rebased
+// there.
 
 // What a refresh did: on, why (off) and the toast to show ("" for none),
 // and what happened to viewed pull requests (merged, closed), a line each.
@@ -61,8 +62,9 @@ func BranchWorktree(porcelain: string, branch: string): string = "prs_leaf.rs:br
 // Whether path is one of grove's worktrees: under grove/worktrees in the
 // common git directory.
 func IsGroveWorktree(common: string, path: string): bool = "prs_leaf.rs:is_grove_worktree";
-// What became of a viewed pull request that went: merged into its base or
-// closed, and where its ideas went.
+// What became of a viewed pull request that went: merged into its base, and
+// where its ideas went, or closed, and how many of its ideas were
+// discarded.
 func RetiredText(p: Pr, merged: bool, to: string, moved: int, skipped: []string, kept: string): string = "prs_leaf.rs:retired_text";
 
 // Checks whether pull requests are on (PrModeOf), and keeps it for the tree:
@@ -188,7 +190,9 @@ proc UpdatePrs(s: { repo: Repo, prs: []Pr, open: []Pr, i: int, said: []string })
 // worktree; then its ideas move onto its parent and are rebased there
 // (Restack), past its commits even after a squash. If the parent couldn't
 // fast-forward (changes in the way), it's flagged, and the ideas only move,
-// flagged too. Closed, its ideas move to HEAD, flagged. Gives what it did.
+// flagged too. Closed, its ideas (and those under them) are discarded, as
+// stopping viewing it would, so they can be restored; until none has
+// changes that aren't committed, it stays, flagged. Gives what it did.
 proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 	RetirePr -> LoadForest(repo = this.s.repo) as Before;
 	Before switch {
@@ -199,7 +203,18 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 		Ok(p) -> id(p) as P,
 		Err(e) -> id(Err(e))
 	};
-	P -> Grove.Git(dir = RetirePr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	// Closed, its ideas are discarded, so none may have changes that aren't
+	// committed: until they're gone, it stays, flagged.
+	P switch {
+		(RetirePr.s.merged) -> id(0) as Clean,
+		else -> DirtyOnes(s = { repo = RetirePr.s.repo, xs = Beneath(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), i = 0, acc = [] })
+	};
+	DirtyOnes switch {
+		(this.len > 0) -> Grove.SetStatus(id = RetirePr.s.id, state = "attention", message = "#" + Itoa(i = P.number) + " was closed, but these ideas on it have changes that aren't committed: " + JoinWith(xs = this, sep = ", ") + ": commit or remove them, and grove discards them and closes it") as Held,
+		else -> id(0) as Clean
+	};
+	Held -> id(Ok("#" + Itoa(i = P.number) + " was closed: it stays until the changes in " + JoinWith(xs = DirtyOnes, sep = ", ") + " are committed or removed"));
+	Clean -> Grove.Git(dir = RetirePr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
 	Worktrees switch {
 		Ok(out) -> id(PrWorktreeOf(porcelain = out, p = P)) as Wt,
 		Err(e) -> id(Err(e))
@@ -227,9 +242,14 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 	Grove.Remove switch {
 		Ok(_) -> switch {
 			(RetirePr.s.merged && !PrLoose(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id)) -> Grove.Git(dir = RetirePr.s.repo.top, args = ["fetch", "--all", "--prune", "--quiet"]) as Fetch,
+			(!RetirePr.s.merged) -> DiscardEach(s = { repo = RetirePr.s.repo, xs = Beneath(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), i = 0 }),
 			else -> id(false) as Moved
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot forget #" + Itoa(i = P.number) + ": " + e.msg)))
+	};
+	DiscardEach switch {
+		Ok(_) -> id(Ok(RetiredText(p = P, merged = false, to = "", moved = LiveCount(xs = Beneath(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = [], kept = ""))),
+		Err(e) -> id(Err(GroveErr(msg = "#" + Itoa(i = P.number) + " was closed, but its ideas couldn't all be discarded: " + e.msg)))
 	};
 	Fetch -> IdeaWorktree(s = { repo = RetirePr.s.repo, id = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id) }) as ParentDir;
 	ParentDir switch {
@@ -252,7 +272,7 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 	};
 	FlagEach -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = ""), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = [], kept = "")));
 	After switch {
-		Ok(f) -> Restack(s = { repo = RetirePr.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = To)), i = 0, skipped = [] }),
+		Ok(f) -> Restack(s = { repo = RetirePr.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = To)) }),
 		Err(e) -> id(Err(e))
 	};
 	Restack -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = To), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = this, kept = "")));
@@ -467,15 +487,21 @@ func IntOr(j: Json, key: string, d: int): int = "prs_leaf.rs:int_or";
 // The answer to a route that gives Json: it, or the error.
 func JsonAnswer(r: Res<Json>): HttpResponse = "prs_leaf.rs:json_answer";
 
-// Serves POST /api/prs/refresh {}: checks whether pull requests are on, and
-// brings the viewed ones up to date (RefreshPrs).
+// Serves POST /api/prs/refresh {}, which the page sends every minute:
+// checks whether pull requests are on, and brings the viewed ones up to date
+// (RefreshPrs); then fetches HEAD's upstream and fast-forwards HEAD to it
+// (FollowHead), and runs the queue (Propagate), which also finds the waiting
+// ideas that have since become idle.
 proc PrRefreshRoute(req: HttpRequest): HttpResponse {
 	PrRefreshRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> RefreshPrs(repo = w.repo)
+		Go(w) -> id(w.repo) as R
 	};
-	RefreshPrs -> Grove.Changed(n = 0);
+	R -> RefreshPrs(repo = this);
+	RefreshPrs -> FollowHead(repo = R);
+	FollowHead -> Propagate(repo = R);
+	Propagate -> Grove.Changed(n = 0);
 	Grove.Changed -> id(JsonAnswer(r = RefreshPrs));
 }
 

@@ -69,7 +69,9 @@ The page refreshes the viewed pull requests when grove starts, every
 minute, when the window gets focus, and with the refresh button: grove
 fetches, reads the open pull requests with gh, and stores each viewed one's
 details. One that's no longer open goes (see
-[When a pull request goes](#when-a-pull-request-goes)).
+[When a pull request goes](#when-a-pull-request-goes)). The same refresh
+fetches HEAD's upstream, with or without gh, and moves the tree along (see
+[Following HEAD's upstream](#following-heads-upstream)).
 
 ### Viewing one
 
@@ -145,7 +147,9 @@ time grove sees it: its node goes (it has no history on the map), its
 worktree closes if grove made it, and its terminals stop. grove fetches,
 and its parent's branch fast-forwards to its remote branch, in the parent's
 worktree; HEAD's, when its base is HEAD's branch. Its ideas move onto that
-parent and are rebased onto it, past its commits, even after a squash. If
+parent and are queued to be rebased onto it, past its commits, even after a
+squash, as any move is (see
+[Following HEAD's upstream](#following-heads-upstream)). If
 the parent can't fast-forward (it has commits of its own, or changes in the
 way), it's flagged for attention instead, and the ideas move without a
 rebase, flagged too. A pull request stacked on the merged one moves with
@@ -153,9 +157,14 @@ its base: merged by grove, it's retargeted onto the merged one's base before
 the branch is deleted (see [Merging one](#merging-one)); merged elsewhere,
 it's up to GitHub. The next refresh hangs it from the new base.
 
-One closed without merging goes the same way, but its ideas move to HEAD,
-flagged for attention. One whose worktree has changes that aren't
-committed stays, flagged, until they're committed or removed.
+One closed without merging goes the same way, but its ideas, and those
+under them, are discarded, as stopping viewing it would: not deleted, so
+each can be restored from the history. Restored, one that was on the pull
+request goes to HEAD (the others stay on their parents), and is queued at
+once, so it's rebased there: only its own commits are replayed, not the
+closed pull request's. One whose worktree, or one of whose ideas, has
+changes that aren't committed stays, flagged, until they're committed or
+removed.
 
 ### From pins
 
@@ -182,7 +191,10 @@ top**.
   it, stops their terminals and the interiors and agents started for them,
   and keeps their branches, so each can be **restored**; an agent
   section's chat loads again in a restored idea. If any of them has changes
-  that aren't committed, nothing is discarded.
+  that aren't committed, nothing is discarded. A restored idea is queued to
+  follow its parent (see
+  [Following HEAD's upstream](#following-heads-upstream)); one whose parent
+  was a pull request no longer viewed goes to HEAD.
 - **Delete permanently** is in a discarded or merged node's right-click
   menu in the history view. It removes the branch, remaining worktree and sessions, and
   idea metadata. Delete any child ideas first. Git protects uncommitted
@@ -234,23 +246,90 @@ can't conflict:
    branch stays. It leaves the map (the history button shows it), and its
    top's tooltip lists it.
 3. Its children become its top's.
-4. Every other idea on its top is rebased onto its parent, parents first,
-   so the top's whole tree is on its new head. An idea that can't be
-   (changes not committed, or a conflict) is left exactly as it was, its
-   rebase undone, and flagged for attention with why. An idea whose commits
+4. Every other idea on its top is queued to be rebased onto its parent,
+   and the queue runs outwards, parents first, so the top's whole tree
+   comes onto its new head (see
+   [Following HEAD's upstream](#following-heads-upstream)). An idea that
+   isn't idle waits, and one that conflicts is left exactly as it was, in
+   red; the merge's message names both, with why. An idea whose commits
    are all in its parent already (merged some other way, such as with git
-   by hand) is left alone too: it's merged, and replaying its commits would
+   by hand) is left alone: it's merged, and replaying its commits would
    only copy them. Its children go to its parent, as if grove had merged
    it. An idea merged only partly that way replays just the commits its
    parent hasn't.
 
-An idea not on its top's head can't merge until it's rebased: right-click
-it for **Rebase onto <parent>**, which undoes itself on a conflict. An
-agent in the idea can do it with `grove rebase`, which stops on a conflict
-for it to resolve, then `grove rebase --continue`. A rebase only moves the
-idea's own branch, so it's safe for agents; merging and discarding are
-people's. A pull request isn't merged into anything here: it's merged on
-GitHub (see [Merging one](#merging-one)).
+An idea not on its top's head can't merge until it's rebased. Merging one
+(the tree's **Merge** or `grove merge`) tests it first with `git
+merge-tree`, so a conflict with its top shows, naming the files, before
+anything is attempted. To rebase one by hand, right-click it for **Rebase
+onto <parent>**, which undoes itself on a conflict. An agent in the idea
+can do it with `grove rebase`, which stops on a conflict for it to
+resolve, then `grove rebase --continue`. Either way, once it succeeds, its
+children are queued to follow it. A rebase only moves the idea's own
+branch, so it's safe for agents; merging and discarding are people's. A
+pull request isn't merged into anything here: it's merged on GitHub (see
+[Merging one](#merging-one)).
+
+### Following HEAD's upstream
+
+grove keeps the tree on the branch it's built on. On the minute's refresh
+(see [Pull requests need gh](#pull-requests-need-gh)), it fetches the
+remote of HEAD's upstream (`git fetch <remote>`), and if HEAD's branch is
+only behind its upstream, fast-forwards it in the repository's own
+worktree. HEAD comes first: if it can't fast-forward, because changes that
+aren't committed are in the way or it has diverged from its upstream,
+nothing below it moves, and HEAD shows why (a yellow ring while it waits
+for the changes, red when it has diverged). A detached HEAD, or a branch
+with no upstream, follows nothing.
+
+Viewed pull requests' branches aren't moved: they're shared on GitHub, so
+they're pulled (`grove pull`), rebased (**Rebase onto <parent>**) and
+pushed by hand. Each run of the queue still tests every one against its
+parent's head with `git merge-tree`, so one that's behind shows it (a gray
+dotted edge), and one that would conflict is marked as an idea's conflict
+is (a red broken edge and a red node, naming the files), until it's
+rebased or either side moves. Its ideas follow its branch regardless.
+
+When something moves, its ideas are rebased outwards along the tree, one
+level at a time. There are no checks on a timer: events put ideas in a
+**queue**, and the queue runs parents first.
+
+- **Queued by:** HEAD moving after a fetch; a merge grove made or saw (an
+  idea merged into its top, a pull request that went); a rebase that
+  succeeded, which queues that idea's children; a finished `grove
+  rebase --continue` (or **Rebase onto <parent>**), likewise; and an idea
+  being restored. The queue lives in memory, so when grove starts, its
+  first run, whatever sets it off, checks HEAD against its upstream first
+  (fetching, and fast-forwarding it or holding what's below it), so
+  nothing is rebased onto a HEAD that's about to move, and then queues
+  every active idea once to rebuild it.
+- **Idle:** an idea is rebased only when it's idle: its agent isn't
+  `working`, its worktree has no changes that aren't committed, and no
+  rebase or merge is going on there. grove never stashes. An agent's
+  `working` can go stale if it dies mid-turn (statuses are kept until grove
+  stops), so it's ignored once every terminal grove opened in the idea is
+  back at its prompt (the program that said it has exited), or after an
+  hour.
+- **Busy:** an idea that isn't idle waits, its subtree with it. Its agent
+  reporting anything but `working` puts it back in the queue; changes being
+  committed or removed are found on the next minute's refresh.
+- **Conflict:** the idea and its subtree leave the queue; its siblings
+  carry on. The conflict is remembered by the heads it was found between,
+  its parent's and its own, so it isn't tried again until one of them
+  moves. grove does nothing else: resolve it however you like (a terminal
+  in the idea, an agent, `grove rebase`, or **Rebase onto <parent>**), and
+  once that succeeds its children are queued.
+
+Agents' writes don't go through grove, so there's no lock for them to
+respect; the window in which a rebase could meet one is kept small
+instead. The rebase is tested with `git merge-tree --write-tree`, which
+also names the files of a conflict, and the rebased commits are built with
+`git replay`, neither touching the worktree. Then grove checks the idea is
+still idle and its branch hasn't moved, and moves its branch and worktree
+in one `git reset --keep`, which refuses rather than overwrite a change
+made meanwhile. With a git older than 2.44 (no `git replay`), or commits
+`git replay` can't replay (merges), the idea is rebased in its worktree
+instead, and the rebase undone on a conflict.
 
 ## The window
 
@@ -297,18 +376,36 @@ GitHub (see [Merging one](#merging-one)).
 
   A node shows what the agent in its idea last said (`grove status`): a
   spinner while it's **working**, amber with a pulse when it needs
-  **attention** (also when a rebase stopped or couldn't be made), green
-  when it's **done**. Once someone views the idea, a done report's node
-  looks idle again (hollow), and an attention report's turns a quieter
-  blue. That acknowledgment applies across windows and
-  reloads until the agent reports again. A failed rebase remains amber
-  until rebased successfully or retried interactively. A stopped rebase
-  stays amber until it finishes or is aborted. HEAD is the largest blue
-  node, with a ring. A pull request is a blue node with an outer arc for
-  its checks: green passing, red failing, amber pending, none without
-  checks; a draft's node is hollow and dashed. A dotted edge means the idea
-  isn't on its parent's latest commit; a dashed one, a pull request whose
-  base isn't viewed.
+  **attention**, green when it's **done**. Once someone views the idea, a
+  done report's node looks idle again (hollow), and an attention report's
+  turns a quieter blue. That acknowledgment applies across windows and
+  reloads until the agent reports again. HEAD is the largest blue node,
+  with a ring. A pull request is a blue node with an outer arc for its
+  checks: green passing, red failing, amber pending, none without checks;
+  a draft's node is hollow and dashed.
+
+  How an idea follows its parent (see
+  [Following HEAD's upstream](#following-heads-upstream)) shows on the edge
+  to it; only a conflict also marks the node:
+
+  | State | Edge | Node |
+  |---|---|---|
+  | Up to date | gray, solid | as usual |
+  | Behind, in the queue | gray, dotted | as usual |
+  | Behind, waiting for it to be idle | yellow, broken | as usual |
+  | Behind, conflict | red, broken | red |
+
+  A red node needs attention, as an agent's amber does, and turns a quieter
+  red once someone has shown it, until the conflict changes; a rebase
+  stopped on a conflict in the idea is red too, until it finishes or is
+  aborted. A rebase never turns a node amber: amber is an agent, an
+  interior, or a pull request that went asking for attention. HEAD is red
+  when it has diverged from its upstream, and has a yellow ring while
+  changes are in the way of its fast-forward. The tooltip says why in
+  words: "waiting for the agent to finish", "waiting for uncommitted
+  changes", "conflicts in: a.rs, b.rs", "HEAD has diverged from
+  origin/dev". A gray dashed edge is a pull request whose base isn't
+  viewed.
 - **Sections** (right): under a slim bar with the shown node's name, its
   interiors, stacked, each with a
   header like VS Code's sidebar views. Click a header to collapse or expand
@@ -545,7 +642,7 @@ carrying `grove: 1`:
 an agent (Claude, say) in one of grove's terminals can grow the tree itself:
 
 ```
-grove list                          # HEAD, the viewed pull requests and the ideas; * marks this one
+grove list                          # the tree; * marks this one, [..] how one follows its parent
 grove current                       # this node: id, name, branch, worktree, and a pull request's state
 grove branch "try a cache" --run 'claude "make lookups cached"'
 grove branch "on #42" --from '#42'  # from a viewed pull request
@@ -578,7 +675,13 @@ and says which nodes are new.
 **--json**, on any command, prints what it did as JSON on stdout: the tree
 (`list`), the node (`current`), the picker's rows (`prs`), or
 `{"ok": true, "message", "id"}`; an error as `{"ok": false, "error"}`, with
-exit status 1.
+exit status 1. In the tree, each node's `follow` is how it follows its
+parent: `null` when it's up to date, else `{"state", "why", "seen"}`, state
+`queued`, `waiting`, `conflict` or `behind` (behind but not in the queue,
+such as under a conflict, and a pull request behind its parent); HEAD's
+says why it can't fast-forward. The
+queue lives in the running grove, so `list` and `current` ask it through
+`$GROVE_URL`: run anywhere else, they show none.
 
 - **branch** makes a new idea from this one's head. grove opens a terminal
   in it, kept as one of its sections, and types `--run`'s command there.
@@ -612,7 +715,7 @@ exit status 1.
   its own commits there, or a viewed pull request's branch onto its
   parent's head. On a conflict it stops for the agent (or you) to resolve
   it in the worktree, `git add` the files, and run `grove rebase
-  --continue`. Afterwards the rebase warning clears.
+  --continue`. Afterwards its children are queued to follow it.
 - **prs** lists the open pull requests, stacked by base, `*` on the viewed
   ones: `--author me|<login>|any`, `--status
   any|draft|review|approved|changes|failing`, `--updated 30d|any`; without
@@ -701,10 +804,13 @@ path. Scripts and agents that may run where `PATH` has been reset again
 
 The routes behind it:
 
-- `POST /api/agent/notify {idea, open, run}`, with the agents' token: counts
-  a change, and with `open` opens a terminal in the idea, typing `run`.
+- `POST /api/agent/notify {idea, open, run, rebase}`, with the agents'
+  token: counts a change, and with `open` opens a terminal in the idea,
+  typing `run`; with `rebase` (the idea was rebased), queues its children.
 - `POST /api/agent/run {idea, cmd, new}`, with the agents' token: types
   `cmd` into a terminal of the idea as above, answering `{idea, opened}`.
+- `POST /api/agent/follow {}`, with the agents' token: where each node
+  stands in the queue, by id, for `grove list` and `grove current`.
 - `GET /api/ideas/wait?v=`: the count of changes, as soon as it isn't `v`
   (up to 25 s). The page long-polls it.
 - `GET /api/term/mine?idea=`, with the session's token: the ids of the
@@ -726,8 +832,8 @@ try an alternative in parallel."
 
 ## Not yet
 
-Compare, merging into an idea rather than its top, ship, and restacking
-onto a tracked branch (#26); restoring terminals after a restart, resume
+Compare, merging into an idea rather than its top, and ship (#26);
+restoring terminals after a restart, resume
 rules for agent CLIs, and idle stops (#27); terminals that keep running
 across a restart (#31); and the inbox (#29). Terminals die with grove for
 now, and so do agents' processes, though their chats load again. There's no MCP server: agents work the tree with the commands above.

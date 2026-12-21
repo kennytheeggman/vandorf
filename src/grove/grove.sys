@@ -101,10 +101,6 @@ interface Grove {
 	func SeeStatus(id: string, report: int): bool = "grove_io.rs:see_status";
 	// What agents last said of each idea, by id.
 	func Statuses(n: int): map[string]AgentStatus = "grove_io.rs:statuses";
-	// A failed rebase's message, cleared by a successful retry or by entering
-	// a stopped rebase (whose state comes from Git).
-	func SetRebaseFailure(id: string, message: string): int = "grove_io.rs:set_rebase_failure";
-	func RebaseFailures(n: int): map[string]string = "grove_io.rs:rebase_failures";
 }
 
 // Makes an error with no source position.

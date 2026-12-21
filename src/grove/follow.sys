@@ -1,0 +1,542 @@
+// grove following the tracked branch (#53): keeping the tree on its
+// parents' latest commits. HEAD's branch fast-forwards to its upstream on
+// the minute's refresh (FollowHead), and each move (HEAD's after a fetch, a
+// merge grove made or saw, a rebase that succeeded) puts the ideas on what
+// moved in a queue, run outwards along the tree, parents first
+// (Propagate). There are no checks on a timer: only events queue ideas.
+//
+// An idea is rebased only while it's idle (Idleness): its agent isn't
+// working, its worktree has no changes that aren't committed, and no rebase
+// or merge is going on there. One that isn't waits, its subtree with it,
+// until an event frees it: its agent reporting something other than
+// working, or the minute's refresh finding it clean. Nothing is stashed. A
+// conflict takes the idea and its subtree out of the queue, its siblings
+// carrying on, and is remembered by the heads it was found between (its
+// parent's and its own), so it isn't tried again until one of them moves.
+// It's resolved by hand: grove rebase in the idea, or Rebase onto <parent>;
+// once that succeeds, its children are queued.
+//
+// Agents' writes don't go through grove, so nothing locks them out; the
+// window is kept small instead (Shift): git merge-tree tests the rebase and
+// git replay (git 2.44+) builds the rebased commits without touching the
+// worktree, idle is checked again, and the worktree moves in one `git reset
+// --keep`, which refuses rather than overwrite a change made meanwhile.
+// Without them (an older git), the idea is rebased in its worktree, the
+// rebase undone on a conflict.
+//
+// Viewed pull requests aren't moved: their branches are shared on GitHub,
+// so they're rebased by hand. Each run of the queue tests them against
+// their parents with git merge-tree all the same (CheckPrs), so one that's
+// behind, or would conflict, shows it.
+//
+// The queue lives in memory (Follow), by id: what's queued, waiting or in
+// conflict, a pull request that's behind or in conflict, and HEAD's own
+// state ("" for HEAD) when it can't fast-forward.
+// It's rebuilt by the first run after grove starts, which queues every
+// active idea.
+
+// Where a node stands in following its parent, kept while grove runs.
+// state: queued, waiting (for idle) or conflict, or for a pull request
+// behind; why, in words (waiting for
+// the agent to finish, conflicts in: a.rs, b.rs); for a conflict, the
+// parent's head and the node's own when it was found; seen: whether a
+// person has shown the node since.
+type Standing = { state: string, why: string, parent: string, head: string, seen: bool };
+
+// What one idea's rebase came to (Shift): done is rebased, merged (its
+// commits are in its parent already), waiting (it's busy: why), conflict
+// (why), or moved (its branch moved while it was being rebased, so it stays
+// queued).
+type Shifted = { done: string, why: string };
+
+interface Follow {
+	// Keeps where a node stands for as long as grove runs, state "" forgetting
+	// it; a node whose state and why don't change stays seen. Gives how many
+	// nodes stand somewhere.
+	func Set(id: string, s: Standing): int = "grove_io.rs:follow_set";
+	// Where each node stands, by id.
+	func All(n: int): map[string]Standing = "grove_io.rs:follow_all";
+	// Marks a node's standing seen; whether it changed.
+	func See(id: string): bool = "grove_io.rs:follow_see";
+	// Takes the queue's turn: true if no one has it (or whoever had it has
+	// held it for five minutes, and failed); else asks whoever has it to
+	// run once more, and gives false.
+	func Begin(n: int): bool = "grove_io.rs:follow_begin";
+	// Ends a run of the queue: true, keeping the turn, if another run was
+	// asked for meanwhile; else gives the turn up and gives false.
+	func End(n: int): bool = "grove_io.rs:follow_end";
+}
+
+// No standing: up to date, or nothing known.
+func Nothing(n: int): Standing = "follow_leaf.rs:nothing";
+// Queued, to be rebased onto its parent.
+func Queued(n: int): Standing = "follow_leaf.rs:queued";
+// The state of id in m: queued, waiting, conflict, behind, or "" if it has
+// none.
+func FollowStateOf(m: map[string]Standing, id: string): string = "follow_leaf.rs:state_of";
+// What holds an idea back, from its ancestors in xs (its line up to HEAD,
+// "", and HEAD's own standing, or up to the pull request it hangs from,
+// whose own standing holds nothing back): "drop" if one is in conflict,
+// "wait" if one is queued or waiting, else "".
+func Holding(xs: []Idea, m: map[string]Standing, id: string): string = "follow_leaf.rs:holding";
+// The files git merge-tree --write-tree --name-only --no-messages printed
+// for a conflict (its tree, then a file a line); none if out isn't that (git
+// failed some other way).
+func ConflictFiles(out: string): []string = "follow_leaf.rs:conflict_files";
+// Why a conflict stops an idea: conflicts in: and the files.
+func ConflictWhy(files: []string): string = "follow_leaf.rs:conflict_why";
+// The commit git replay moved branch to, from its `update <ref> <new> <old>`
+// lines; d when it printed none (there was nothing to replay).
+func ReplayedHead(out: string, d: string): string = "follow_leaf.rs:replayed_head";
+// Whether an agent's working status (reported at, in seconds) is stale by
+// now: past an hour, or when the idea has terminals grove opened (mine)
+// that are running (live) and every one of them is at its prompt (idle), so
+// the agent's program has exited. With none running, only the hour tells.
+func WorkingStale(at: int, now: int, mine: []int, live: []int, idle: []int): bool = "follow_leaf.rs:working_stale";
+// The state of what agents said of id: working, attention, done, or "".
+func AgentState(m: map[string]AgentStatus, id: string): string = "follow_leaf.rs:agent_state";
+// When the agent's status of id was reported, in seconds; 0 if it has none.
+func AgentAt(m: map[string]AgentStatus, id: string): int = "follow_leaf.rs:agent_at";
+// How HEAD stands to its upstream, from `git rev-list --left-right --count
+// HEAD...@{upstream}` as CountsOf gives it ("1 2"): same (nothing to pull),
+// forward (only behind: it can fast-forward), or diverged (both).
+func HeadMove(counts: string): string = "follow_leaf.rs:head_move";
+// Why a pull request is behind its parent (label) though it doesn't
+// conflict: it isn't rebased automatically.
+func PrBehind(label: string): string = "follow_leaf.rs:pr_behind";
+// The names of the ideas of xs that are waiting or in conflict, each with
+// why.
+func Held(xs: []Idea, m: map[string]Standing): []string = "follow_leaf.rs:held";
+
+// Queues each idea of xs, but one in conflict: it stays so (Step tries it
+// again once a side has moved). Gives how many there were.
+proc Enqueue(s: { xs: []Idea, i: int }): int {
+	Enqueue switch {
+		(this.s.i == this.s.xs.len) -> id(this.s.i),
+		else -> Follow.All(n = 0)
+	};
+	Follow.All switch {
+		(FollowStateOf(m = this, id = Enqueue.s.xs[Enqueue.s.i].id) == "conflict") -> Enqueue(s = { ..Enqueue.s, i = Enqueue.s.i + 1 }) as Skip,
+		else -> Follow.Set(id = Enqueue.s.xs[Enqueue.s.i].id, s = Queued(n = 0))
+	};
+	Follow.Set -> Enqueue(s = { ..Enqueue.s, i = Enqueue.s.i + 1 });
+}
+
+// Runs the queue (Pass), one run at a time: one asked for while another is
+// going makes that one run again instead. Gives how many ideas the run
+// looked at (0 when it was left to another).
+proc Propagate(repo: Repo): int {
+	Propagate -> Follow.Begin(n = 0);
+	Follow.Begin switch {
+		(this) -> Turn(repo = Propagate.repo),
+		else -> id(0)
+	};
+	Turn -> id(this);
+}
+
+// Runs the queue until no other run has been asked for, holding the turn.
+proc Turn(repo: Repo): int {
+	Turn -> Pass(repo = this.repo);
+	Pass -> Follow.End(n = 0);
+	Follow.End switch {
+		(this) -> Turn(repo = Turn.repo),
+		else -> id(Pass)
+	};
+}
+
+// One run of the queue: on grove's first, HEAD is checked against its
+// upstream first (FollowHead) if it hasn't been yet, so nothing is rebased
+// onto a HEAD about to move or held back, and every active idea is queued
+// (the queue only lives in memory); then each active idea is stepped in the
+// tree's order, parents first (Steps), and the pull requests tested
+// (CheckPrs).
+proc Pass(repo: Repo): int {
+	Pass -> Grove.Kept(key = "head checked") as HeadKept;
+	HeadKept switch {
+		(this == "") -> FollowHead(repo = Pass.repo),
+		else -> id(0) as Checked
+	};
+	FollowHead -> id(0) as Checked;
+	Checked -> Grove.Kept(key = "followed");
+	Grove.Kept switch {
+		(this == "") -> Grove.Keep(key = "followed", value = "1"),
+		else -> id(false) as Fresh
+	};
+	Grove.Keep -> id(true) as Fresh;
+	Fresh -> LoadForest(repo = Pass.repo);
+	LoadForest switch {
+		Ok(f) -> switch {
+			(Fresh) -> Enqueue(s = { xs = TreeOrder(xs = f.ideas), i = 0 }),
+			else -> id(0) as Ready
+		},
+		Err(_) -> id(0)
+	};
+	Enqueue -> id(0) as Ready;
+	Ready -> Steps(s = { repo = Pass.repo, xs = TreeOrder(xs = UnwrapForest(r = LoadForest).ideas), i = 0 });
+	Steps -> CheckPrs(s = { repo = Pass.repo, f = UnwrapForest(r = LoadForest), i = 0 });
+	CheckPrs -> id(Steps);
+}
+
+// Tests each viewed pull request of f against its parent's head (HEAD's, or
+// the pull request's it's stacked on), without moving it: pull requests'
+// branches are shared on GitHub, so they're rebased by hand. One that has
+// its parent's head stands nowhere; one that hasn't stands behind, or in
+// conflict, naming the files, as git merge-tree finds; one that hangs from
+// HEAD loosely, or has no head, stands nowhere. A pull request whose heads
+// and its parent's haven't moved since it was tested isn't tested again.
+// Gives how many there were.
+proc CheckPrs(s: { repo: Repo, f: Forest, i: int }): int {
+	CheckPrs switch {
+		(this.s.i == this.s.f.prs.len) -> id(this.s.i),
+		(PrLoose(prs = this.s.f.prs, main = this.s.f.main, id = this.s.f.prs[this.s.i].id)) -> Follow.Set(id = this.s.f.prs[this.s.i].id, s = Nothing(n = 0)) as Loose,
+		else -> id(this.s.f.prs[this.s.i]) as P
+	};
+	Loose -> id(0) as Next;
+	P -> NodeHead(s = { repo = CheckPrs.s.repo, id = PrParentOf(prs = CheckPrs.s.f.prs, main = CheckPrs.s.f.main, id = this.id) }) as Parent;
+	Parent switch {
+		Ok(_) -> NodeHead(s = { repo = CheckPrs.s.repo, id = P.id }) as Own,
+		Err(_) -> Follow.Set(id = P.id, s = Nothing(n = 0)) as NoParent
+	};
+	NoParent -> id(0) as Next;
+	Own switch {
+		Ok(h) -> Grove.Git(dir = CheckPrs.s.repo.top, args = ["merge-base", UnwrapR2(r = Parent), h]) as Base,
+		Err(_) -> Follow.Set(id = P.id, s = Nothing(n = 0)) as NoHead
+	};
+	NoHead -> id(0) as Next;
+	Base -> Follow.All(n = 0);
+	Follow.All switch {
+		(OkOr(r = Base, d = "") == "") -> Follow.Set(id = P.id, s = Nothing(n = 0)) as Unrelated,
+		(OkOr(r = Base, d = "") == UnwrapR2(r = Parent)) -> Follow.Set(id = P.id, s = Nothing(n = 0)) as Based,
+		(FollowStateOf(m = this, id = P.id) != "" && this[P.id].parent == UnwrapR2(r = Parent) && this[P.id].head == UnwrapR2(r = Own)) -> id(0) as Next,
+		else -> Grove.Git(dir = CheckPrs.s.repo.top, args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base=" + UnwrapR2(r = Base), UnwrapR2(r = Parent), UnwrapR2(r = Own)]) as Test
+	};
+	Unrelated -> id(0) as Next;
+	Based -> id(0) as Next;
+	Test switch {
+		Err(e) -> switch {
+			(ConflictFiles(out = e.msg).len > 0) -> Follow.Set(id = P.id, s = { state = "conflict", why = ConflictWhy(files = ConflictFiles(out = e.msg)), parent = UnwrapR2(r = Parent), head = UnwrapR2(r = Own), seen = false }) as Conflict,
+			else -> Follow.Set(id = P.id, s = { state = "behind", why = PrBehind(label = NodeLabel(f = CheckPrs.s.f, id = PrParentOf(prs = CheckPrs.s.f.prs, main = CheckPrs.s.f.main, id = P.id))), parent = UnwrapR2(r = Parent), head = UnwrapR2(r = Own), seen = false }) as Untested
+		},
+		Ok(_) -> Follow.Set(id = P.id, s = { state = "behind", why = PrBehind(label = NodeLabel(f = CheckPrs.s.f, id = PrParentOf(prs = CheckPrs.s.f.prs, main = CheckPrs.s.f.main, id = P.id))), parent = UnwrapR2(r = Parent), head = UnwrapR2(r = Own), seen = false }) as Behind
+	};
+	Conflict -> id(0) as Next;
+	Untested -> id(0) as Next;
+	Behind -> id(0) as Next;
+	Next -> CheckPrs(s = { ..CheckPrs.s, i = CheckPrs.s.i + 1 });
+}
+
+// Steps each idea of xs in turn (Step), with where every node stands as it
+// is by then. Gives how many.
+proc Steps(s: { repo: Repo, xs: []Idea, i: int }): int {
+	Steps switch {
+		(this.s.i == this.s.xs.len) -> id(this.s.i),
+		else -> Follow.All(n = 0)
+	};
+	Follow.All -> Step(s = { repo = Steps.s.repo, xs = Steps.s.xs, i = Steps.s.i, m = this });
+	Step -> Steps(s = { ..Steps.s, xs = this, i = Steps.s.i + 1 });
+}
+
+// Takes one idea of xs (the i-th) as far as it can go, if it stands
+// anywhere (m): queued, waiting, or in conflict. One whose line is held
+// (Holding) waits with it, or leaves the queue if that's a conflict. One
+// that's on its parent's head, or has no worktree, is done. A conflict found
+// between the same heads as before stays. One that isn't idle waits. The
+// rest are rebased (Shift): one rebased queues its children; one whose
+// commits are all in its parent already gives its children to its parent,
+// queued, as merging it would have; one that conflicts is remembered with
+// the heads it was found between. Gives xs, with any children moved.
+proc Step(s: { repo: Repo, xs: []Idea, i: int, m: map[string]Standing }): []Idea {
+	Step -> id(this.s.xs[this.s.i]) as I;
+	I switch {
+		(FollowStateOf(m = Step.s.m, id = this.id) == "") -> id(Step.s.xs),
+		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "wait") -> id(Step.s.xs),
+		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "drop" && FollowStateOf(m = Step.s.m, id = this.id) == "conflict") -> id(Step.s.xs),
+		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "drop") -> Follow.Set(id = this.id, s = Nothing(n = 0)) as Dropped,
+		else -> IdeaWorktree(s = { repo = Step.s.repo, id = this.id })
+	};
+	Dropped -> id(Step.s.xs);
+	IdeaWorktree switch {
+		Ok(dir) -> ParentHead(s = { repo = Step.s.repo, parent = I.parent }),
+		Err(_) -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Inactive
+	};
+	Inactive -> id(Step.s.xs);
+	ParentHead switch {
+		Ok(h) -> Grove.Git(dir = Step.s.repo.top, args = ["rev-parse", "--verify", "--quiet", "refs/heads/idea/" + I.id]) as Head,
+		Err(_) -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Orphan
+	};
+	Orphan -> id(Step.s.xs);
+	Head switch {
+		Ok(h) -> switch {
+			(UnwrapR2(r = ParentHead) == I.fork) -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Current,
+			(FollowStateOf(m = Step.s.m, id = I.id) == "conflict" && Step.s.m[I.id].parent == UnwrapR2(r = ParentHead) && Step.s.m[I.id].head == h) -> id(Step.s.xs),
+			else -> Idleness(s = { repo = Step.s.repo, id = I.id, dir = UnwrapR2(r = IdeaWorktree) })
+		},
+		Err(_) -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Headless
+	};
+	Current -> id(Step.s.xs);
+	Headless -> id(Step.s.xs);
+	Idleness switch {
+		(this != "") -> Follow.Set(id = I.id, s = { state = "waiting", why = this, parent = "", head = "", seen = false }) as Busy,
+		else -> Shift(s = { repo = Step.s.repo, idea = I, dir = UnwrapR2(r = IdeaWorktree), phead = UnwrapR2(r = ParentHead), head = UnwrapR2(r = Head) })
+	};
+	Busy -> id(Step.s.xs);
+	Shift switch {
+		(this.done == "rebased") -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Rebased,
+		(this.done == "merged") -> Reparent(s = { repo = Step.s.repo, xs = ChildrenOf(xs = Step.s.xs, id = I.id), to = I.parent, i = 0 }),
+		(this.done == "conflict") -> Follow.Set(id = I.id, s = { state = "conflict", why = this.why, parent = UnwrapR2(r = ParentHead), head = UnwrapR2(r = Head), seen = false }) as Stuck,
+		(this.done == "waiting") -> Follow.Set(id = I.id, s = { state = "waiting", why = this.why, parent = "", head = "", seen = false }) as Later,
+		else -> id(Step.s.xs)
+	};
+	Rebased -> Enqueue(s = { xs = ChildrenOf(xs = Step.s.xs, id = I.id), i = 0 }) as Children;
+	Children -> id(Step.s.xs);
+	Reparent -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Merged;
+	Merged -> Enqueue(s = { xs = ChildrenOf(xs = Step.s.xs, id = I.id), i = 0 }) as Lifted;
+	Lifted -> id(WithParents(xs = Step.s.xs, from = I.id, to = I.parent));
+	Stuck -> id(Step.s.xs);
+	Later -> id(Step.s.xs);
+}
+
+// Why an idea isn't idle, in words, or "" if it is: a rebase or a merge is
+// going on in its worktree (dir), it has changes there that aren't
+// committed, or its agent is working (unless that's stale: WorkingStale).
+proc Idleness(s: { repo: Repo, id: string, dir: string }): string {
+	Idleness -> Grove.Git(dir = this.s.dir, args = ["symbolic-ref", "--quiet", "HEAD"]) as Attached;
+	Attached switch {
+		Ok(_) -> Grove.Git(dir = Idleness.s.dir, args = ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]) as Merging,
+		Err(_) -> id("waiting for the rebase in progress")
+	};
+	Merging switch {
+		Ok(_) -> id("waiting for the merge in progress"),
+		Err(_) -> Grove.Git(dir = Idleness.s.dir, args = ["status", "--porcelain"]) as Dirty
+	};
+	Dirty switch {
+		Ok(out) -> switch {
+			(out != "") -> id("waiting for uncommitted changes"),
+			else -> Grove.Statuses(n = 0)
+		},
+		Err(e) -> id("waiting: " + e.msg)
+	};
+	Grove.Statuses switch {
+		(AgentState(m = this, id = Idleness.s.id) == "working") -> Grove.OpenedIn(dir = Idleness.s.dir),
+		else -> id("")
+	};
+	Grove.OpenedIn -> Term.List(n = 0);
+	Term.List -> Term.Idle(n = 0);
+	Term.Idle -> Grove.Now(n = 0);
+	Grove.Now switch {
+		(WorkingStale(at = AgentAt(m = Grove.Statuses, id = Idleness.s.id), now = this, mine = Grove.OpenedIn, live = Term.List, idle = Term.Idle)) -> id(""),
+		else -> id("waiting for the agent to finish")
+	};
+}
+
+// Rebases an idea onto its parent's head (phead), from its head, in its
+// worktree dir, touching the worktree only at the end. One whose commits
+// are all in its parent already (merged some other way) is left alone:
+// merged. Otherwise the commits it has past its fork (or past where it
+// meets its parent, if that's later: some were merged by hand) are tested
+// with git merge-tree, which names the files of a conflict, and replayed
+// onto its parent with git replay, making new commits but moving nothing
+// (one with none of its own just moves to its parent's head).
+// Then, if it's still idle and its head hasn't moved, its branch and
+// worktree move there at once (git reset --keep, which refuses rather than
+// overwrite a change made meanwhile), and its fork is recorded. Where git
+// has neither (before 2.44), or replay can't (a merge commit), it's rebased
+// in its worktree instead, undone on a conflict (RebaseIdea).
+proc Shift(s: { repo: Repo, idea: Idea, dir: string, phead: string, head: string }): Shifted {
+	Shift -> Grove.Git(dir = this.s.dir, args = ["merge-base", "HEAD", this.s.phead]) as Base;
+	Base switch {
+		Ok(b) -> switch {
+			(b == Shift.s.head && b != OrStr(a = Shift.s.idea.fork, d = Shift.s.phead)) -> id({ done = "merged", why = "" }),
+			(Shift.s.idea.fork == "") -> id(b) as Start,
+			else -> Grove.Git(dir = Shift.s.dir, args = ["merge-base", "--is-ancestor", Shift.s.idea.fork, b]) as Past
+		},
+		Err(_) -> id({ done = "conflict", why = "no history in common with its parent" })
+	};
+	Past switch {
+		Ok(_) -> id(UnwrapR2(r = Base)) as Start,
+		Err(_) -> id(Shift.s.idea.fork) as Start
+	};
+	Start -> Grove.Git(dir = Shift.s.dir, args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base=" + this, Shift.s.phead, Shift.s.head]) as Test;
+	Test switch {
+		Ok(_) -> switch {
+			(Start == Shift.s.head) -> id("") as Built,
+			else -> Grove.Git(dir = Shift.s.dir, args = ["replay", "--onto", Shift.s.phead, Start + "..refs/heads/idea/" + Shift.s.idea.id]) as Replay
+		},
+		Err(e) -> switch {
+			(ConflictFiles(out = e.msg).len > 0) -> id({ done = "conflict", why = ConflictWhy(files = ConflictFiles(out = e.msg)) }),
+			else -> id(0) as Fallback
+		}
+	};
+	Replay switch {
+		Ok(out) -> id(out) as Built,
+		Err(_) -> id(0) as Fallback
+	};
+	Built -> Idleness(s = { repo = Shift.s.repo, id = Shift.s.idea.id, dir = Shift.s.dir });
+	Idleness switch {
+		(this != "") -> id({ done = "waiting", why = this }),
+		else -> Grove.Git(dir = Shift.s.dir, args = ["rev-parse", "HEAD"]) as Now
+	};
+	Now switch {
+		Ok(h) -> switch {
+			(h != Shift.s.head) -> id({ done = "moved", why = "" }),
+			else -> Grove.Git(dir = Shift.s.dir, args = ["reset", "--quiet", "--keep", ReplayedHead(out = Built, d = Shift.s.phead)]) as Move
+		},
+		Err(_) -> id({ done = "moved", why = "" })
+	};
+	Move switch {
+		Ok(_) -> SetFork(s = { repo = Shift.s.repo, idea = Shift.s.idea, dir = Shift.s.dir, head = Shift.s.phead }),
+		Err(_) -> id({ done = "waiting", why = "waiting for uncommitted changes" })
+	};
+	SetFork switch {
+		Ok(_) -> id({ done = "rebased", why = "" }),
+		Err(e) -> id({ done = "conflict", why = e.msg })
+	};
+	Fallback -> RebaseIdea(s = { repo = Shift.s.repo, idea = Shift.s.idea, keep = false });
+	RebaseIdea switch {
+		Ok(r) -> switch {
+			(r == "already in its parent") -> id({ done = "merged", why = "" }),
+			(r == "rebase in progress") -> id({ done = "waiting", why = "waiting for the rebase in progress" }),
+			else -> id({ done = "rebased", why = "" })
+		},
+		Err(e) -> switch {
+			(e.msg == "it has changes that aren't committed") -> id({ done = "waiting", why = "waiting for uncommitted changes" }),
+			else -> id({ done = "conflict", why = e.msg })
+		}
+	};
+}
+
+// Brings HEAD up to its upstream, after fetching the upstream's remote:
+// fast-forwards its branch, in the repository's own worktree, when it's
+// only behind, and then queues the ideas on it. When it can't (changes in
+// the way, or it has diverged), HEAD stands so (Follow, id ""), and nothing
+// below it moves until it can. A detached HEAD, or a branch with no
+// upstream, follows nothing. Kept as checked, for the queue's first run
+// (Pass). Gives whether HEAD moved.
+proc FollowHead(repo: Repo): bool {
+	FollowHead -> Grove.Keep(key = "head checked", value = "1");
+	Grove.Keep -> Grove.Git(dir = FollowHead.repo.top, args = ["symbolic-ref", "--quiet", "--short", "HEAD"]) as Branch;
+	Branch switch {
+		Ok(b) -> Grove.Git(dir = FollowHead.repo.top, args = ["rev-parse", "--abbrev-ref", b + "@{upstream}"]) as Up,
+		Err(_) -> Follow.Set(id = "", s = Nothing(n = 0)) as Detached
+	};
+	Detached -> id(false);
+	Up switch {
+		Ok(_) -> Grove.Git(dir = FollowHead.repo.top, args = ["config", "--get", "branch." + UnwrapR2(r = Branch) + ".remote"]) as Remote,
+		Err(_) -> Follow.Set(id = "", s = Nothing(n = 0)) as Untracked
+	};
+	Untracked -> id(false);
+	Remote switch {
+		Ok(r) -> switch {
+			(r == ".") -> id(0) as Fetched,
+			else -> Grove.Git(dir = FollowHead.repo.top, args = ["fetch", "--quiet", r]) as Fetch
+		},
+		Err(_) -> id(0) as Fetched
+	};
+	Fetch -> id(0) as Fetched;
+	Fetched -> Grove.Git(dir = FollowHead.repo.top, args = ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) as Counts;
+	Counts switch {
+		(HeadMove(counts = CountsOf(r = this)) == "forward") -> Grove.Git(dir = FollowHead.repo.top, args = ["merge", "--ff-only", "--quiet", "@{upstream}"]) as Forward,
+		(HeadMove(counts = CountsOf(r = this)) == "diverged") -> Follow.Set(id = "", s = { state = "conflict", why = "HEAD has diverged from " + UnwrapR2(r = Up), parent = "", head = "", seen = false }) as Diverged,
+		else -> Follow.Set(id = "", s = Nothing(n = 0)) as Even
+	};
+	Diverged -> id(false);
+	Even -> id(false);
+	Forward switch {
+		Ok(_) -> Follow.Set(id = "", s = Nothing(n = 0)) as Moved,
+		Err(_) -> Follow.Set(id = "", s = { state = "waiting", why = "waiting for uncommitted changes in the way of " + UnwrapR2(r = Up), parent = "", head = "", seen = false }) as Blocked
+	};
+	Blocked -> id(false);
+	Moved -> AllIdeas(repo = FollowHead.repo);
+	AllIdeas switch {
+		Ok(xs) -> Enqueue(s = { xs = ChildrenOf(xs = TreeOrder(xs = xs), id = ""), i = 0 }),
+		Err(_) -> id(true)
+	};
+	Enqueue -> id(true);
+}
+
+// After a node was rebased by hand (Rebase onto <parent>, or grove rebase
+// and grove rebase --continue): it stands nowhere any more, and its
+// children are queued and the queue run. Gives how many were queued.
+proc AfterRebase(s: { repo: Repo, id: string }): int {
+	AfterRebase -> Follow.Set(id = this.s.id, s = Nothing(n = 0));
+	Follow.Set -> AllIdeas(repo = AfterRebase.s.repo);
+	AllIdeas switch {
+		Ok(xs) -> Enqueue(s = { xs = ChildrenOf(xs = TreeOrder(xs = xs), id = AfterRebase.s.id), i = 0 }),
+		Err(_) -> id(0)
+	};
+	Enqueue -> Propagate(repo = AfterRebase.s.repo);
+	Propagate -> id(Enqueue);
+}
+
+// After an idea was restored (grove restore, or Restore in the history):
+// it's queued and the queue run, so it comes onto its parent's head, as
+// grove would have rebased it while it was discarded. Gives how many ideas
+// the run looked at.
+proc Restored(s: { repo: Repo, id: string }): int {
+	Restored -> Follow.Set(id = this.s.id, s = Queued(n = 0));
+	Follow.Set -> Propagate(repo = Restored.s.repo);
+	Propagate -> id(this);
+}
+
+// After a rebase by hand failed: the node is queued (unless it's in
+// conflict already, which stays, or a pull request, which is tested on
+// every run) and the queue run, so it stands as it should, waiting (with
+// why) or in conflict (with the files). Gives how many ideas the run looked
+// at.
+proc RebaseFailed(s: { repo: Repo, id: string }): int {
+	RebaseFailed -> Follow.All(n = 0);
+	Follow.All switch {
+		(FollowStateOf(m = this, id = RebaseFailed.s.id) == "conflict" || IsPrId(id = RebaseFailed.s.id)) -> id(0) as Queue,
+		else -> Follow.Set(id = RebaseFailed.s.id, s = Queued(n = 0))
+	};
+	Follow.Set -> id(0) as Queue;
+	Queue -> Propagate(repo = RebaseFailed.s.repo);
+	Propagate -> id(this);
+}
+
+// Runs the queue for an event that may free a waiting idea: its agent
+// reported something other than working. Gives how many ideas the run
+// looked at (0 if none was waiting).
+proc Freed(s: { id: string, state: string }): int {
+	Freed -> Follow.All(n = 0);
+	Follow.All switch {
+		(Freed.s.state != "working" && FollowStateOf(m = this, id = Freed.s.id) == "waiting") -> Grove.Repo(n = 0),
+		else -> id(0)
+	};
+	Grove.Repo switch {
+		Ok(r) -> Propagate(repo = r),
+		Err(_) -> id(0)
+	};
+	Propagate -> id(this);
+}
+
+// Where each node stands as JSON: an object by id, each {state, why,
+// parent, head, seen}.
+func StandingsJson(m: map[string]Standing): Json = "follow_leaf.rs:standings_json";
+// Where each node stands, from the running grove's answer to
+// /api/agent/follow ({"ok", "follow": StandingsJson}); none if it couldn't
+// be asked or said something else.
+func StandingsOf(r: Res<Json>): map[string]Standing = "follow_leaf.rs:standings_of";
+
+// Where each node stands in the running grove's queue, for the command
+// line, whose own process has none: asked through $GROVE_URL
+// (/api/agent/follow); none when grove can't be asked (it isn't running, or
+// this isn't one of its terminals).
+proc Standings(n: int): map[string]Standing {
+	Standings -> Grove.Notify(path = "/api/agent/follow", body = "{}");
+	Grove.Notify switch {
+		Ok(text) -> id(StandingsOf(r = ParseJson(text = text))),
+		Err(_) -> id(StandingsOf(r = Err(GroveErr(msg = "grove isn't running"))))
+	};
+}
+
+// Serves POST /api/agent/follow {}, with the agents' token: where each node
+// stands in the queue (StandingsJson), for grove list and grove current.
+proc FollowRoute(req: HttpRequest): HttpResponse {
+	FollowRoute -> AgentGate(req = this.req);
+	AgentGate switch {
+		Shut(r) -> id(r),
+		else -> Follow.All(n = 0)
+	};
+	Follow.All -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "follow", value = StandingsJson(m = this) }])));
+}

@@ -689,6 +689,9 @@ pub fn set_status(id: Str, state: Str, message: Str) -> Result<i64, String> {
                 message,
                 seen: false,
                 report: REPORTS.fetch_add(1, Ordering::Relaxed),
+                at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64),
             },
         );
     }
@@ -720,30 +723,90 @@ pub fn statuses(_n: i64) -> Result<Map<Str, AgentStatus>, String> {
         .collect())
 }
 
-fn rebase_failure_map() -> &'static Mutex<HashMap<Str, Str>> {
-    static FAILURES: OnceLock<Mutex<HashMap<Str, Str>>> = OnceLock::new();
-    FAILURES.get_or_init(Default::default)
+/// Where each node stands in following its parent (follow.sys), by id, and
+/// the queue's turn: whether a run holds it, since when, and whether another
+/// was asked for meanwhile.
+fn follow_map() -> &'static Mutex<HashMap<Str, Standing>> {
+    static FOLLOW: OnceLock<Mutex<HashMap<Str, Standing>>> = OnceLock::new();
+    FOLLOW.get_or_init(Default::default)
 }
 
-/// A failed rebase's message, cleared by a successful retry or by entering
-/// a stopped rebase (whose state comes from Git).
-pub fn set_rebase_failure(id: Str, message: Str) -> Result<i64, String> {
-    let mut failures = rebase_failure_map().lock().unwrap();
-    if message.is_empty() {
-        failures.remove(&id);
+fn follow_turn() -> &'static Mutex<(Option<Instant>, bool)> {
+    static TURN: OnceLock<Mutex<(Option<Instant>, bool)>> = OnceLock::new();
+    TURN.get_or_init(Default::default)
+}
+
+/// Keeps where a node stands for as long as grove runs, state "" forgetting
+/// it; a node whose state and why don't change stays seen. Gives how many
+/// nodes stand somewhere.
+pub fn follow_set(id: Str, s: Standing) -> Result<i64, String> {
+    let mut m = follow_map().lock().unwrap();
+    if s.state.is_empty() {
+        m.remove(&id);
     } else {
-        failures.insert(id, message);
+        let seen = m
+            .get(&id)
+            .is_some_and(|o| o.seen && o.state == s.state && o.why == s.why);
+        m.insert(
+            id,
+            Standing {
+                seen: seen || s.seen,
+                ..s
+            },
+        );
     }
-    Ok(failures.len() as i64)
+    Ok(m.len() as i64)
 }
 
-pub fn rebase_failures(_n: i64) -> Result<Map<Str, Str>, String> {
-    Ok(rebase_failure_map()
+/// Where each node stands, by id.
+pub fn follow_all(_n: i64) -> Result<Map<Str, Standing>, String> {
+    Ok(follow_map()
         .lock()
         .unwrap()
         .iter()
-        .map(|(id, msg)| (id.clone(), msg.clone()))
+        .map(|(k, v)| (k.clone(), v.clone()))
         .collect())
+}
+
+/// Marks a node's standing seen; whether it changed.
+pub fn follow_see(id: Str) -> Result<bool, String> {
+    Ok(match follow_map().lock().unwrap().get_mut(&id) {
+        Some(st) if !st.seen => {
+            st.seen = true;
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Takes the queue's turn: true if no one has it (or whoever had it has
+/// held it for five minutes, and failed); else asks whoever has it to
+/// run once more, and gives false.
+pub fn follow_begin(_n: i64) -> Result<bool, String> {
+    let mut t = follow_turn().lock().unwrap();
+    match t.0 {
+        Some(since) if since.elapsed() < Duration::from_secs(300) => {
+            t.1 = true;
+            Ok(false)
+        }
+        _ => {
+            *t = (Some(Instant::now()), false);
+            Ok(true)
+        }
+    }
+}
+
+/// Ends a run of the queue: true, keeping the turn, if another run was
+/// asked for meanwhile; else gives the turn up and gives false.
+pub fn follow_end(_n: i64) -> Result<bool, String> {
+    let mut t = follow_turn().lock().unwrap();
+    if t.1 {
+        *t = (Some(Instant::now()), false);
+        Ok(true)
+    } else {
+        *t = (None, false);
+        Ok(false)
+    }
 }
 
 /// Deletes a discarded or merged leaf, merged meaning in base, its top's
@@ -859,7 +922,7 @@ pub fn delete(repo: Repo, id: Str, base: Str) -> Result<ResString, String> {
             });
         }
         set_status(id.clone(), s(""), s(""))?;
-        set_rebase_failure(id.clone(), s(""))?;
+        follow_map().lock().unwrap().remove(&id);
         let path = meta_path(repo.common.clone(), id.clone())?;
         match fs::remove_file(&*path) {
             Ok(()) => Ok(()),
