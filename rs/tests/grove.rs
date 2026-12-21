@@ -944,6 +944,48 @@ fn viewing_pull_requests() {
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
     assert!(!common.join("grove/prs/7.toml").exists() && !wt7.exists());
     assert_eq!(idea_in(port, "later").4, "");
+
+    // Viewed again, with a commit of its own here, and two ideas on it; then
+    // closed on GitHub without merging. Its ideas are discarded, but not while
+    // one has changes that aren't committed.
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
+    git(&dir, &["branch", "-qD", "feat"]);
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    let commit = |wt: &Path, file: &str| {
+        std::fs::write(wt.join(file), "x\n").unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", file]);
+    };
+    commit(&wt7, "feat-more.txt");
+    let d = id_of(&post("/api/ideas/branch", r#"{"from": "pr@7", "name": "doomed"}"#));
+    let wd = common.join("grove/worktrees").join(&d);
+    commit(&wd, "doomed.txt");
+    let e = id_of(&post("/api/ideas/branch", &format!(r#"{{"from": "{d}", "name": "doomed child"}}"#)));
+    let we = common.join("grove/worktrees").join(&e);
+    commit(&we, "child.txt");
+    commit(&dir, "main-more.txt");
+    std::fs::write(wd.join("wip.txt"), "wip\n").unwrap();
+    w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "CLOSED"));
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 was closed: it stays until the changes in doomed are committed or removed"), "{r}");
+    assert!(common.join("grove/prs/7.toml").exists() && wd.exists());
+    std::fs::remove_file(wd.join("wip.txt")).unwrap();
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 (PR 7) was closed without merging; its 2 ideas discarded"), "{r}");
+    assert!(!common.join("grove/prs/7.toml").exists() && !wt7.exists());
+    assert_eq!(idea_in(port, "doomed").0, "discarded");
+    assert_eq!(idea_in(port, "doomed child").0, "discarded");
+    // Restored, each comes onto HEAD (the child onto its parent) and is
+    // rebased there at once: only its own commits, not the closed pull
+    // request's.
+    assert!(post("/api/ideas/restore", &format!(r#"{{"id": "{d}"}}"#)).contains(r#""ok":true"#));
+    assert_eq!(idea_in(port, "doomed").4, "");
+    assert_eq!(follow_in(port, "doomed"), (String::new(), String::new(), false));
+    assert!(wd.join("doomed.txt").exists() && wd.join("main-more.txt").exists() && !wd.join("feat-more.txt").exists());
+    assert_eq!(git(&dir, &["rev-list", "--count", &format!("HEAD..idea/{d}")]), "1");
+    assert!(post("/api/ideas/restore", &format!(r#"{{"id": "{e}"}}"#)).contains(r#""ok":true"#));
+    assert_eq!(idea_in(port, "doomed child").4, d);
+    assert!(we.join("child.txt").exists() && we.join("doomed.txt").exists() && we.join("main-more.txt").exists() && !we.join("feat-more.txt").exists());
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&gh);

@@ -174,14 +174,19 @@ proc DeleteIdea(s: { repo: Repo, id: string }): Res<string> {
 }
 
 // Serves POST /api/ideas/restore {id}: gives a discarded idea its worktree
-// back.
+// back (RestoreIdea), and queues it to follow its parent (Restored).
 proc RestoreRoute(req: HttpRequest): HttpResponse {
 	RestoreRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> RestoreIdea(s = { repo = w.repo, id = StrOr(j = w.j, key = "id", d = "") })
+		Go(w) -> id({ repo = w.repo, id = StrOr(j = w.j, key = "id", d = "") }) as W
 	};
-	RestoreIdea -> id(Answer(r = this, key = "id"));
+	W -> RestoreIdea(s = this);
+	RestoreIdea switch {
+		Ok(i) -> Restored(s = { repo = W.repo, id = i }),
+		Err(_) -> id(Answer(r = RestoreIdea, key = "id")) as Failed
+	};
+	Restored -> id(Answer(r = RestoreIdea, key = "id"));
 }
 
 // Serves POST /api/ideas/rename {id, name}.
@@ -276,7 +281,8 @@ proc DiscardIdea(s: { repo: Repo, id: string }): Res<string> {
 
 // Restores a discarded idea, or one whose worktree was removed outside
 // grove: a worktree for its branch again, with its base where it was
-// branched. Gives its id.
+// branched. One whose parent is a pull request no longer viewed (closed,
+// say) goes to HEAD. Gives its id.
 proc RestoreIdea(s: { repo: Repo, id: string }): Res<string> {
 	RestoreIdea switch {
 		(this.s.id == "" || IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = OrStr(a = this.s.id, d = "HEAD") + " isn't an idea to restore"))),
@@ -286,20 +292,30 @@ proc RestoreIdea(s: { repo: Repo, id: string }): Res<string> {
 		Ok(i) -> id(i) as I,
 		Err(e) -> id(Err(e))
 	};
-	I -> IdeaWorktree(s = RestoreIdea.s);
+	// One on a pull request that's no longer viewed (closed, say) goes to
+	// HEAD.
+	I switch {
+		(IsPrId(id = this.parent)) -> LoadPr(s = { repo = RestoreIdea.s.repo, id = this.parent }) as Viewed,
+		else -> id(I.parent) as Parent
+	};
+	Viewed switch {
+		Ok(_) -> id(I.parent) as Parent,
+		Err(_) -> id("") as Parent
+	};
+	Parent -> IdeaWorktree(s = RestoreIdea.s);
 	IdeaWorktree switch {
 		Ok(_) -> id(Err(GroveErr(msg = "idea " + I.id + " isn't discarded"))),
 		Err(_) -> Grove.Git(dir = RestoreIdea.s.repo.top, args = ["worktree", "add", WorktreePath(common = RestoreIdea.s.repo.common, id = I.id), "idea/" + I.id]) as Add
 	};
 	Add switch {
 		Ok(_) -> switch {
-			(I.fork == "") -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active" } }),
+			(I.fork == "") -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active", parent = Parent } }),
 			else -> Grove.Git(dir = WorktreePath(common = RestoreIdea.s.repo.common, id = I.id), args = ["update-ref", "refs/worktree/base", I.fork]) as SetBase
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot restore " + I.id + ": " + e.msg)))
 	};
 	SetBase switch {
-		Ok(_) -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active" } }),
+		Ok(_) -> SaveIdea(s = { repo = RestoreIdea.s.repo, idea = { ..I, status = "active", parent = Parent } }),
 		Err(e) -> id(Err(GroveErr(msg = "cannot set the base: " + e.msg)))
 	};
 }

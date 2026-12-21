@@ -1380,6 +1380,11 @@ pub fn rebase_notice(idea: Str) -> Result<Str, String> {
     Ok(format!(r#"{{"idea": {}, "rebase": true}}"#, json_quote(&idea)).into())
 }
 
+/// The body telling grove an idea was restored, so it's queued.
+pub fn restore_notice(idea: Str) -> Result<Str, String> {
+    Ok(format!(r#"{{"idea": {}, "restore": true}}"#, json_quote(&idea)).into())
+}
+
 /// A notification's JSON body: {"idea", "open", "run"}.
 pub fn notify_body(idea: Str, open: bool, run: Str) -> Result<Str, String> {
     Ok(format!(

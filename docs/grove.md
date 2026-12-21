@@ -157,9 +157,14 @@ its base: merged by grove, it's retargeted onto the merged one's base before
 the branch is deleted (see [Merging one](#merging-one)); merged elsewhere,
 it's up to GitHub. The next refresh hangs it from the new base.
 
-One closed without merging goes the same way, but its ideas move to HEAD,
-flagged for attention. One whose worktree has changes that aren't
-committed stays, flagged, until they're committed or removed.
+One closed without merging goes the same way, but its ideas, and those
+under them, are discarded, as stopping viewing it would: not deleted, so
+each can be restored from the history. Restored, one that was on the pull
+request goes to HEAD (the others stay on their parents), and is queued at
+once, so it's rebased there: only its own commits are replayed, not the
+closed pull request's. One whose worktree, or one of whose ideas, has
+changes that aren't committed stays, flagged, until they're committed or
+removed.
 
 ### From pins
 
@@ -186,7 +191,10 @@ top**.
   it, stops their terminals and the interiors and agents started for them,
   and keeps their branches, so each can be **restored**; an agent
   section's chat loads again in a restored idea. If any of them has changes
-  that aren't committed, nothing is discarded.
+  that aren't committed, nothing is discarded. A restored idea is queued to
+  follow its parent (see
+  [Following HEAD's upstream](#following-heads-upstream)); one whose parent
+  was a pull request no longer viewed goes to HEAD.
 - **Delete permanently** is in a discarded or merged node's right-click
   menu in the history view. It removes the branch, remaining worktree and sessions, and
   idea metadata. Delete any child ideas first. Git protects uncommitted
@@ -288,8 +296,9 @@ level at a time. There are no checks on a timer: events put ideas in a
 
 - **Queued by:** HEAD moving after a fetch; a merge grove made or saw (an
   idea merged into its top, a pull request that went); a rebase that
-  succeeded, which queues that idea's children; and a finished `grove
-  rebase --continue` (or **Rebase onto <parent>**), likewise. The queue
+  succeeded, which queues that idea's children; a finished `grove
+  rebase --continue` (or **Rebase onto <parent>**), likewise; and an idea
+  being restored. The queue
   lives in memory, so when grove starts, its first run queues every active
   idea once to rebuild it.
 - **Idle:** an idea is rebased only when it's idle: its agent isn't

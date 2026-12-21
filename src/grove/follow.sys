@@ -457,6 +457,16 @@ proc AfterRebase(s: { repo: Repo, id: string }): int {
 	Propagate -> id(Enqueue);
 }
 
+// After an idea was restored (grove restore, or Restore in the history):
+// it's queued and the queue run, so it comes onto its parent's head, as
+// grove would have rebased it while it was discarded. Gives how many ideas
+// the run looked at.
+proc Restored(s: { repo: Repo, id: string }): int {
+	Restored -> Follow.Set(id = this.s.id, s = Queued(n = 0));
+	Follow.Set -> Propagate(repo = Restored.s.repo);
+	Propagate -> id(this);
+}
+
 // After a rebase by hand failed: the node is queued (unless it's in
 // conflict already, which stays, or a pull request, which is tested on
 // every run) and the queue run, so it stands as it should, waiting (with
