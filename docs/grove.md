@@ -814,9 +814,8 @@ try an alternative in parallel."
 
 ## Not yet
 
-Compare, merging into an idea rather than its top, and ship (#26); a
-`PreToolUse` hook that holds agents' edits while grove rebases their idea
-(#53); restoring terminals after a restart, resume
+Compare, merging into an idea rather than its top, and ship (#26);
+restoring terminals after a restart, resume
 rules for agent CLIs, and idle stops (#27); terminals that keep running
 across a restart (#31); and the inbox (#29). Terminals die with grove for
 now, and so do agents' processes, though their chats load again. There's no MCP server: agents work the tree with the commands above.
