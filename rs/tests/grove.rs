@@ -1885,3 +1885,66 @@ fn following_head_rebases_outwards() {
     let _ = std::fs::remove_dir_all(&origin);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+#[test]
+fn older_git_rebases_in_the_worktree_and_stale_agents_dont_hold() {
+    let dir = repo_named("grove-oldgit-test");
+    let common = dir.join(".git");
+    let wt = |id: &str| common.join("grove/worktrees").join(id);
+    // A git without replay or merge-tree --write-tree, as before 2.44; every
+    // call logged.
+    let bin = std::env::temp_dir().join(format!("grove-oldgit-bin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = bin.join("log");
+    std::fs::write(bin.join("git"), format!(r#"#!/bin/sh
+echo "$1" >> {}
+case "$1" in replay|merge-tree) echo "git: '$1' is not a git command. See 'git --help'." >&2; exit 1;; esac
+exec /usr/bin/git "$@"
+"#, log.display())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let make = |name: &str, file: &str, text: &str| -> String {
+        let (ok, out) = grove(&dir, &[], &["branch", name, "--no-terminal"]);
+        assert!(ok, "{out}");
+        let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+        std::fs::write(wt(&id).join(file), text).unwrap();
+        git(&wt(&id), &["add", "."]);
+        git(&wt(&id), &["commit", "-qm", name]);
+        id
+    };
+    // M, merged into HEAD; A, clean on top of it; C, which conflicts with it;
+    // G, whose agent says it's working, but whose terminal is at its prompt.
+    let m = make("M", "a.txt", "m\n");
+    let a = make("A", "idea-a.txt", "a\n");
+    let c = make("C", "a.txt", "c\n");
+    let g = make("G", "idea-g.txt", "g\n");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path))]);
+    let envs = dir.join(".git/env.txt");
+    type_in_terminal(port, &token, &g, &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
+    let text = read_soon(&envs);
+    let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap().to_string();
+    let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
+    assert!(grove(&wt(&g), &[("GROVE_URL", &url), ("GROVE_TOKEN", &agent)], &["status", "working"]).0);
+    // Its shell is back at its prompt once env has run.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{m}"}}"#));
+    assert_eq!(status, 200, "{merged}");
+    assert!(merged.contains("merged M into main; not rebased onto it, so flagged: C (rebasing onto its parent conflicts)"), "{merged}");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("merge-tree\n") && calls.contains("rebase\n"), "{calls}");
+    assert_eq!(follow_in(port, "A"), (String::new(), String::new(), false));
+    assert_eq!(std::fs::read_to_string(wt(&a).join("a.txt")).unwrap(), "m\n");
+    assert_eq!(follow_in(port, "C"), ("conflict".into(), "rebasing onto its parent conflicts".into(), false));
+    assert_eq!(git(&wt(&c), &["status", "--porcelain"]), "");
+    assert_eq!(std::fs::read_to_string(wt(&c).join("a.txt")).unwrap(), "c\n");
+    // G's working is stale: the program that said it has exited.
+    assert_eq!(follow_in(port, "G"), (String::new(), String::new(), false));
+    assert_eq!(std::fs::read_to_string(wt(&g).join("a.txt")).unwrap(), "m\n");
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bin);
+}
