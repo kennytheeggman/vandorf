@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent</title>
+<link rel="stylesheet" href="/ui.css">
+<style>
+/* grove's agent interior: a chat with an agent that speaks ACP, in one of
+   an idea's sections. /agent?idea=<id>&agent=<name>&session=<id> opens the
+   section's session (a new one without), then reads only the bridge's
+   stream (/api/acp/read), from an offset, as the terminal reads its
+   output: the agent's session/updates, its permission requests, and what
+   was sent to it. */
+body{ display:flex; flex-direction:column; font-size:12.5px }
+#bar{ display:flex; align-items:center; gap:6px; padding:4px 8px; border-bottom:1px solid var(--line); background:var(--bar); flex:none }
+#bar .sp{ flex:1 }
+#who{ color:var(--mut); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#usage{ color:var(--mut); font-size:11px }
+#plan{ flex:none; border-bottom:1px solid var(--line); padding:6px 10px; max-height:30%; overflow:auto; display:none }
+#plan h4, .think summary, .tool summary{ margin:0; font-weight:600; font-size:11.5px; color:var(--mut); cursor:default }
+#plan ol{ margin:4px 0 0 18px; padding:0 }
+#plan li.completed{ color:var(--mut); text-decoration:line-through }
+#plan li.in_progress{ font-weight:600 }
+#log{ flex:1; overflow:auto; padding:8px 12px 16px; min-height:0 }
+.msg{ margin:8px 0; white-space:pre-wrap; word-wrap:break-word; line-height:1.45 }
+.user{ background:var(--hover); padding:6px 10px; border-left:3px solid var(--accent) }
+.agent{ padding:2px 0 }
+.think{ color:var(--mut); margin:6px 0 }
+.think div{ white-space:pre-wrap; font-style:italic; padding:4px 0 0 12px }
+.tool{ border:1px solid var(--line); margin:6px 0; background:var(--code-bg) }
+.tool > summary{ padding:4px 8px; display:flex; gap:6px; align-items:center; cursor:pointer; color:var(--ink); font-weight:normal }
+.tool .st{ font-size:10.5px; padding:0 5px; border:1px solid var(--line); color:var(--mut) }
+.tool .st.completed{ color:var(--ok); border-color:var(--ok) }
+.tool .st.failed{ color:var(--err); border-color:var(--err) }
+.tool .st.in_progress, .tool .st.pending{ color:var(--dirty); border-color:var(--dirty) }
+.tool .kind{ color:var(--mut); font-size:11px }
+.tool .body{ padding:4px 8px 8px; border-top:1px solid var(--line) }
+pre{ margin:4px 0; font:11.5px/1.4 var(--mono); white-space:pre-wrap; word-wrap:break-word; max-height:320px; overflow:auto }
+.diff .path{ font:600 11.5px var(--mono); margin-top:4px }
+.diff .add{ background:rgba(27,127,59,.13) } .diff .del{ background:rgba(198,40,40,.12) } .diff .ctx{ color:var(--mut) }
+.diff pre div{ white-space:pre-wrap }
+.ask{ border:1px solid var(--dirty); padding:8px 10px; margin:8px 0 }
+.ask .q{ font-weight:600; margin-bottom:6px }
+.ask .opts{ display:flex; gap:6px; flex-wrap:wrap }
+.ask.done{ border-color:var(--line); color:var(--mut) }
+.note{ color:var(--mut); font-size:11.5px; margin:6px 0 }
+.bad{ color:var(--err) }
+#foot{ flex:none; border-top:1px solid var(--line); padding:6px 8px; display:flex; gap:6px; align-items:flex-end }
+#input{ flex:1; resize:none; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); padding:5px 8px; min-height:30px; max-height:160px; outline:none }
+#input:focus{ border-color:var(--accent) }
+.spin{ display:inline-block; width:10px; height:10px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:sp 0.8s linear infinite }
+@keyframes sp{ to{ transform:rotate(360deg) } }
+#state{ color:var(--mut); display:flex; gap:6px; align-items:center }
+.blank{ padding:18px; color:var(--mut) }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span id="who">Agent</span>
+  <span class="sp"></span>
+  <span id="usage"></span>
+  <select id="mode" title="The session's mode" style="display:none"></select>
+</div>
+<div id="plan"></div>
+<div id="log"></div>
+<div id="foot">
+  <textarea id="input" rows="1" placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"></textarea>
+  <span id="state"></span>
+  <button id="stop" class="outline" style="display:none" title="Cancel the turn">Stop</button>
+  <button id="send" class="primary">Send</button>
+</div>
+<script>
+(function(){
+'use strict';
+var TOKEN = '__VANDORF_TOKEN__';
+var q = new URLSearchParams(location.search);
+var idea = q.get('idea') || '', agent = q.get('agent') || '', session = q.get('session') || '';
+var $ = function(id){ return document.getElementById(id); };
+var log = $('log'), input = $('input');
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+/* To grove, versioned: { grove: 1, type, .. }. */
+function tell(m){ if (window.parent !== window){ m.grove = 1; window.parent.postMessage(m, location.origin); } }
+function api(path, body){
+  var opts = { headers: { 'X-Vandorf-Token': TOKEN } };
+  if (body !== undefined){ opts.method = 'POST'; opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+  return fetch(path, opts).then(function(r){ return r.json(); }).then(function(j){
+    if (!j.ok) throw new Error(j.error || 'failed');
+    return j;
+  });
+}
+function ask(path, extra){ return api(path, Object.assign({ idea: idea, agent: agent, session: session }, extra || {})); }
+
+/* ---- What the stream says, drawn ---- */
+var st;                              // this run of the stream's state
+function reset(){
+  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, asks: {}, modes: null, gen: (st ? st.gen + 1 : 1) };
+  log.innerHTML = ''; $('plan').style.display = 'none'; $('usage').textContent = '';
+  busy();
+}
+function atBottom(){ return log.scrollHeight - log.scrollTop - log.clientHeight < 40; }
+function add(node){ var b = atBottom(); log.appendChild(node); if (b) log.scrollTop = log.scrollHeight; return node; }
+function note(text, bad){ st.last = null; return add(el('div', 'note' + (bad ? ' bad' : ''), text)); }
+function textOf(c){
+  if (!c) return '';
+  if (c.type === 'text') return c.text || '';
+  if (c.type === 'resource_link') return '[' + (c.name || c.uri) + ']';
+  if (c.type === 'resource') return (c.resource && c.resource.text) || '[' + ((c.resource && c.resource.uri) || 'resource') + ']';
+  if (c.type === 'image') return '[image]';
+  return '';
+}
+/* Appends a chunk to the last message of its kind, or starts one. */
+function chunk(kind, c, id){
+  var t = textOf(c);
+  var last = st.last;
+  if (!last || last.kind !== kind || (id && last.id && last.id !== id)){
+    var node;
+    if (kind === 'think'){
+      node = el('details', 'think'); node.open = false;
+      node.appendChild(el('summary', '', 'Thinking'));
+      node.body = node.appendChild(el('div'));
+    } else {
+      node = el('div', 'msg ' + kind); node.body = node;
+    }
+    add(node);
+    last = st.last = { kind: kind, id: id || '', node: node };
+  }
+  var b = atBottom();
+  last.node.body.textContent += t;
+  if (b) log.scrollTop = log.scrollHeight;
+}
+/* A line diff of a file's old and new text, as the agent's tool call
+   gives it: removed lines, then added ones, around the lines both keep. */
+function diff(oldText, newText){
+  var a = (oldText || '').split('\n'), b = (newText || '').split('\n');
+  var out = [];
+  if (a.length * b.length > 250000){
+    a.forEach(function(l){ out.push(['del', l]); }); b.forEach(function(l){ out.push(['add', l]); });
+    return out;
+  }
+  var n = a.length, m = b.length, L = [];
+  for (var i = 0; i <= n; i++){ L.push(new Uint32Array(m + 1)); }
+  for (i = n - 1; i >= 0; i--) for (var j = m - 1; j >= 0; j--)
+    L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  i = 0; j = 0;
+  while (i < n && j < m){
+    if (a[i] === b[j]){ out.push(['ctx', a[i]]); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) out.push(['del', a[i++]]);
+    else out.push(['add', b[j++]]);
+  }
+  while (i < n) out.push(['del', a[i++]]);
+  while (j < m) out.push(['add', b[j++]]);
+  return out;
+}
+function drawContent(box, content){
+  (content || []).forEach(function(c){
+    if (c.type === 'diff'){
+      var d = box.appendChild(el('div', 'diff'));
+      d.appendChild(el('div', 'path', c.path || ''));
+      var pre = d.appendChild(el('pre'));
+      var lines = diff(c.oldText, c.newText), kept = 0;
+      lines.forEach(function(x, k){
+        // Only the changed lines, with three of context around them.
+        var near = lines.slice(Math.max(0, k - 3), k + 4).some(function(y){ return y[0] !== 'ctx'; });
+        if (x[0] === 'ctx' && !near) return;
+        kept++;
+        pre.appendChild(el('div', x[0], (x[0] === 'add' ? '+ ' : x[0] === 'del' ? '- ' : '  ') + x[1]));
+      });
+      if (!kept) pre.appendChild(el('div', 'ctx', '(no change)'));
+    } else if (c.type === 'content'){
+      box.appendChild(el('pre', '', textOf(c.content)));
+    } else if (c.type === 'terminal'){
+      box.appendChild(el('div', 'note', 'terminal ' + c.terminalId));
+    }
+  });
+}
+function shown(v){ return typeof v === 'string' ? v : JSON.stringify(v, null, 2); }
+function drawTool(t){
+  var x = t.data;
+  t.title.textContent = x.title || x.name || x.kind || 'tool';
+  t.kind.textContent = x.kind && x.kind !== 'other' ? x.kind : '';
+  t.st.textContent = (x.status || 'pending').replace('_', ' ');
+  t.st.className = 'st ' + (x.status || 'pending');
+  t.body.innerHTML = '';
+  (x.locations || []).forEach(function(l){ t.body.appendChild(el('div', 'note', l.path + (l.line ? ':' + l.line : ''))); });
+  drawContent(t.body, x.content);
+  if ((!x.content || !x.content.length) && x.rawOutput != null) t.body.appendChild(el('pre', '', shown(x.rawOutput)));
+  if (x.rawInput != null && x.rawInput !== ''){
+    var d = el('details'); d.appendChild(el('summary', 'note', 'input'));
+    d.appendChild(el('pre', '', shown(x.rawInput))); t.body.appendChild(d);
+  }
+  t.body.style.display = t.body.childNodes.length ? '' : 'none';
+  if (x.kind === 'edit' || x.status === 'failed') t.node.open = true;
+}
+function tool(u, update){
+  var t = st.tools[u.toolCallId];
+  if (!t){
+    var node = el('details', 'tool');
+    var sum = node.appendChild(el('summary'));
+    t = { node: node, data: {} };
+    t.st = sum.appendChild(el('span', 'st'));
+    t.title = sum.appendChild(el('span'));
+    t.kind = sum.appendChild(el('span', 'kind'));
+    t.body = node.appendChild(el('div', 'body'));
+    st.tools[u.toolCallId] = t;
+    add(node);
+    st.last = null;
+  }
+  Object.keys(u).forEach(function(k){ if (k !== 'sessionUpdate' && (u[k] !== undefined)) t.data[k] = u[k]; });
+  drawTool(t);
+}
+function plan(entries){
+  var p = $('plan'); p.innerHTML = '';
+  if (!entries || !entries.length){ p.style.display = 'none'; return; }
+  p.appendChild(el('h4', '', 'Plan'));
+  var ol = p.appendChild(el('ol'));
+  entries.forEach(function(e){ ol.appendChild(el('li', e.status || '', e.content)); });
+  p.style.display = 'block';
+}
+function setModes(m){
+  st.modes = m;
+  var s = $('mode');
+  if (!m || !m.availableModes || !m.availableModes.length){ s.style.display = 'none'; return; }
+  s.innerHTML = '';
+  m.availableModes.forEach(function(x){
+    var o = el('option', '', x.name || x.id); o.value = x.id; if (x.description) o.title = x.description; s.appendChild(o);
+  });
+  s.value = m.currentModeId; s.style.display = '';
+}
+function update(u){
+  switch (u.sessionUpdate){
+  case 'user_message_chunk': chunk('user', u.content, u.messageId); break;
+  case 'agent_message_chunk': chunk('agent', u.content, u.messageId); break;
+  case 'agent_thought_chunk': chunk('think', u.content, u.messageId); break;
+  case 'tool_call': case 'tool_call_update': tool(u); break;
+  case 'plan': plan(u.entries); break;
+  case 'current_mode_update': if (st.modes){ st.modes.currentModeId = u.currentModeId; setModes(st.modes); } break;
+  case 'session_info_update': if (u.title) tell({ type: 'title', title: u.title }); break;
+  case 'usage_update':
+    $('usage').textContent = (u.size ? Math.round(100 * u.used / u.size) + '% of context' : '') +
+      (u.cost && typeof u.cost.amount === 'number' ? ' · ' + u.cost.amount.toFixed(2) + ' ' + (u.cost.currency || '') : '');
+    break;
+  }
+}
+/* A permission request: the agent's options as buttons; answered once an
+   answer to its id goes out, here or from another window. */
+function permission(m){
+  var key = JSON.stringify(m.id), p = m.params || {}, call = p.toolCall || {};
+  var box = el('div', 'ask');
+  box.appendChild(el('div', 'q', 'The agent wants to: ' + (call.title || call.kind || 'do something')));
+  if (call.toolCallId && st.tools[call.toolCallId]) st.tools[call.toolCallId].node.open = true;
+  var opts = box.appendChild(el('div', 'opts'));
+  (p.options || []).forEach(function(o){
+    var b = el('button', /^allow/.test(o.kind) ? 'primary' : 'outline', o.name || o.optionId);
+    b.title = (o.kind || '').replace('_', ' ');
+    b.onclick = function(){ answer(key, o.optionId, box); };
+    opts.appendChild(b);
+  });
+  st.asks[key] = { box: box, options: p.options || [] };
+  add(box); st.last = null;
+  tell({ type: 'attention', message: 'The agent wants to: ' + (call.title || 'do something') });
+}
+function answer(key, option, box){
+  box.querySelectorAll('button').forEach(function(b){ b.disabled = true; });
+  ask('/api/acp/permission', { id: key, option: option }).catch(function(e){
+    box.querySelectorAll('button').forEach(function(b){ b.disabled = false; });
+    box.appendChild(el('div', 'note bad', e.message));
+  });
+}
+function answered(key, result){
+  var a = st.asks[key]; if (!a) return;
+  delete st.asks[key];
+  var o = result && result.outcome || {};
+  var chosen = a.options.filter(function(x){ return x.optionId === o.optionId; })[0];
+  a.box.classList.add('done');
+  a.box.querySelector('.opts').replaceWith(el('div', 'note', o.outcome === 'selected' ? 'Answered: ' + (chosen ? chosen.name : o.optionId) : 'Cancelled'));
+}
+function event(e){
+  var m = e.msg || {};
+  if (e.dir === 'out'){
+    if (m.method === 'session/prompt'){
+      st.turns[m.id] = true; busy();
+      var t = (m.params.prompt || []).map(textOf).join('');
+      st.last = null; chunk('user', { type: 'text', text: t }); st.last = null;
+    } else if (!m.method && m.id != null) answered(JSON.stringify(m.id), m.result);
+    return;
+  }
+  if (m.method === 'session/update') update(m.params.update || {});
+  else if (m.method === 'session/request_permission') permission(m);
+  else if (m.method === '_grove/exited'){
+    var p = m.params || {};
+    note('The agent exited' + (p.code != null ? ' (' + p.code + ')' : '') + '.', true);
+    if (p.stderr) add(el('pre', 'bad', p.stderr));
+  } else if (!m.method && m.id != null && st.turns[m.id]){
+    delete st.turns[m.id]; busy();
+    if (m.error) note('Error: ' + (m.error.message || JSON.stringify(m.error)), true);
+    else if (m.result && m.result.stopReason && m.result.stopReason !== 'end_turn')
+      note(m.result.stopReason === 'refusal' ? 'The agent refused.' : 'Stopped: ' + m.result.stopReason.replace(/_/g, ' '));
+    st.last = null;
+  }
+}
+function busy(){
+  var n = Object.keys(st.turns).length;
+  $('stop').style.display = n ? '' : 'none';
+  $('state').innerHTML = '';
+  if (n) $('state').appendChild(el('span', 'spin'));
+}
+
+/* ---- Long polling the stream ---- */
+function pump(gen){
+  if (gen !== st.gen || st.closed) return;
+  fetch('/api/acp/read?' + new URLSearchParams({ idea: idea, agent: agent, session: session, from: st.from, epoch: st.epoch }),
+        { headers: { 'X-Vandorf-Token': TOKEN } }).then(function(r){ return r.json(); }).then(function(j){
+    if (gen !== st.gen) return;
+    if (!j.ok) throw new Error(j.error);
+    if (st.epoch && j.epoch !== st.epoch){ open(); return; }   // a new process: open the session on it
+    st.epoch = j.epoch; st.from = j.next;
+    j.events.forEach(event);
+    if (j.closed){ st.closed = true; gone(); return; }
+    pump(gen);
+  }).catch(function(){ setTimeout(function(){ pump(gen); }, 2000); });
+}
+function gone(){
+  st.turns = {}; busy();
+  var b = el('button', 'outline', 'Start the agent again');
+  b.onclick = function(){ open(); };
+  add(b);
+}
+
+/* ---- Opening the section's session ---- */
+function open(){
+  reset();
+  var at = note('Starting ' + agent + '…');
+  return ask('/api/acp/open').then(function(j){
+    at.remove();
+    if (j.session !== session){ session = j.session; tell({ type: 'session', session: session }); }
+    var who = j.agent && (j.agent.title || j.agent.name);
+    $('who').textContent = who ? who + (j.agent.version ? ' ' + j.agent.version : '') : agent;
+    tell({ type: 'title', title: who || '' });
+    setModes(j.modes);
+    pump(st.gen);
+  }).catch(function(e){
+    at.remove();
+    var box = add(el('div', 'blank'));
+    box.appendChild(el('div', 'bad', e.message));
+    var again = el('button', 'outline', 'Retry'); again.onclick = function(){ open(); };
+    box.appendChild(again);
+    if (session){
+      var fresh = el('button', 'outline', 'Start a new chat');
+      fresh.onclick = function(){ session = ''; open(); };
+      box.appendChild(fresh);
+    }
+  });
+}
+
+/* ---- Sending ---- */
+function send(){
+  var text = input.value;
+  if (!text.trim() || !session) return;
+  input.value = ''; grow();
+  ask('/api/acp/prompt', { text: text }).catch(function(e){ input.value = text; grow(); note('Not sent: ' + e.message, true); });
+}
+function grow(){ input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight + 2, 160) + 'px'; }
+input.addEventListener('input', grow);
+input.addEventListener('keydown', function(e){
+  if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey){
+    tell({ type: 'keys', key: e.key, code: e.code, alt: true, shift: true, ctrl: false, meta: false });
+    e.preventDefault(); return;
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
+});
+$('send').onclick = send;
+$('stop').onclick = function(){ ask('/api/acp/cancel').catch(function(e){ note('Not cancelled: ' + e.message, true); }); };
+$('mode').onchange = function(){
+  var s = $('mode'), was = st.modes && st.modes.currentModeId;
+  ask('/api/acp/mode', { mode: s.value }).catch(function(e){ s.value = was; note('Mode not changed: ' + e.message, true); });
+};
+document.addEventListener('keydown', function(e){
+  if (e.target !== input && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey)
+    tell({ type: 'keys', key: e.key, code: e.code, alt: true, shift: true, ctrl: false, meta: false });
+});
+window.addEventListener('message', function(e){
+  if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.grove !== 1) return;
+  var m = e.data;
+  if (m.type === 'context' && m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+  if (m.type === 'focus') input.focus();
+});
+
+tell({ type: 'ready' });
+open();
+})();
+</script>
+</body>
+</html>
