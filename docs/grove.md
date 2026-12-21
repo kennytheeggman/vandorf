@@ -339,7 +339,11 @@ An interior renders one worktree in an iframe. Two are built in:
 
 - **terminal**: a shell on a pty in the idea's worktree, served by grove
   itself, with grove's directory first on the `PATH` (see
-  [Finding grove](#finding-grove)).
+  [Finding grove](#finding-grove)). A section keeps its terminal's id, so
+  reloading the page reattaches to it, but only to a terminal grove opened
+  in that node's worktree since it started. Ids start again when grove
+  does, so an id kept from before a restart may be another node's terminal
+  by now; the section starts a new terminal instead.
 - **ide**: vandorf's IDE on the idea's worktree, one process per idea
   (`ide --addr 127.0.0.1:{port}`). Interiors are started with grove's own
   directory first on the `PATH`, so this finds the `ide` built next to
@@ -553,6 +557,9 @@ The routes behind it:
   `cmd` into a terminal of the idea as above, answering `{idea, opened}`.
 - `GET /api/ideas/wait?v=`: the count of changes, as soon as it isn't `v`
   (up to 25 s). The page long-polls it.
+- `GET /api/term/mine?idea=`, with the session's token: the ids of the
+  terminals grove opened in the node's worktree since it started, which
+  terminal sections check before reattaching.
 
 The page's pull request routes, with the session's token: `POST
 /api/prs/refresh`, `/api/prs/list {author, status, updated}`, `/api/prs/view

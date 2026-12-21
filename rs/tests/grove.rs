@@ -1096,3 +1096,35 @@ fn map_layout() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A terminal is its worktree's: /api/term/mine lists the terminals grove
+/// opened in a node's worktree, and no other node's, so a section's id kept
+/// from before grove restarted (ids start again) never reattaches it to
+/// another idea's terminal.
+#[test]
+fn terminals_are_their_own_worktrees() {
+    let dir = repo_named("grove-mine-test");
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--no-terminal", "--json"]);
+    assert!(ok, "{a}");
+    let (ok, b) = grove(&dir, &[], &["branch", "b", "--no-terminal", "--json"]);
+    assert!(ok, "{b}");
+    let (a, b) = (id_of(&a), id_of(&b));
+    let (server, port, token) = serve(&dir, &[]);
+    let open = |idea: &str| {
+        let (_, t) = call(port, "POST", &format!("/api/term?idea={idea}"), &token, "");
+        t.split("\"id\":").nth(1).unwrap_or_else(|| panic!("no terminal: {t}")).chars().take_while(|c| c.is_ascii_digit()).collect::<String>()
+    };
+    let mine = |idea: &str| call(port, "GET", &format!("/api/term/mine?idea={idea}"), &token, "").1;
+    let (ta, tb, th) = (open(&a), open(&b), open(""));
+    assert_eq!(mine(&a), format!(r#"{{"ids":[{ta}],"ok":true}}"#));
+    assert_eq!(mine(&b), format!(r#"{{"ids":[{tb}],"ok":true}}"#));
+    assert_eq!(mine(""), format!(r#"{{"ids":[{th}],"ok":true}}"#));
+    // The session's token is needed, as for the other terminal routes.
+    let (_, denied) = call(port, "GET", &format!("/api/term/mine?idea={a}"), "wrong", "");
+    assert!(!denied.contains(r#""ok":true"#), "{denied}");
+    for t in [&ta, &tb, &th] {
+        call(port, "POST", &format!("/api/term/kill?id={t}"), &token, "");
+    }
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
