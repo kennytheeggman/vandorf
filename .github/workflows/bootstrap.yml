@@ -2,10 +2,10 @@
 # and checks the fixed point. No cache: it checks that the chain still works.
 name: bootstrap
 
+# Only on merge to main (a release): the full chain is too slow for every pull request.
 on:
   push:
     branches: [main]
-  pull_request:
 
 jobs:
   bootstrap:
