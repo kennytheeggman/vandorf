@@ -84,7 +84,7 @@ fn ideas_are_branches_with_worktrees() {
     let tree = req("GET", "/api/ideas", "", "", "").body;
     let top = dir.to_str().unwrap();
     assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
-    assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"}]"#), "{tree}");
+    assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"},{"mode":"agent","name":"claude"}]"#), "{tree}");
     assert!(tree.contains(r#""prs":{"on":false,"why":""}"#), "{tree}");
 
     // Branching from HEAD: a branch idea/<id>, a worktree with its base,
@@ -162,13 +162,14 @@ fn ideas_are_branches_with_worktrees() {
     let manifest = common.join("grove/interiors.toml");
     std::fs::write(&manifest, "[interior.ide]\nmode = \"shared\"\nstart = \"ide --addr 127.0.0.1:{port}\"\n[interior.terminal]\nstart = \"no\"\n[interior.docs]\nstart = \"serve\"\n").unwrap();
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"shared","name":"ide"},{"mode":"per-worktree","name":"docs"}]"#), "{tree}");
+    assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"shared","name":"ide"},{"mode":"agent","name":"claude"},{"mode":"per-worktree","name":"docs"}]"#), "{tree}");
     std::fs::write(&manifest, "[interior.ide]\nmode = \"sometimes\"\nstart = \"ide\"\n").unwrap();
     let bad = req("GET", "/api/ideas", "", "", "").body;
     assert!(bad.ends_with(r#"grove/interiors.toml: interior.ide.mode must be \"shared\" or \"per-worktree\", found \"sometimes\"","ok":false}"#), "{bad}");
     // Agents, [agent.<name>] with the command that runs them speaking ACP,
-    // are interiors of mode agent, shown by grove's agent page.
-    std::fs::write(&manifest, "[agent.claude]\nacp = \"npx -y @agentclientprotocol/claude-agent-acp\"\n[interior.docs]\nstart = \"serve\"\n").unwrap();
+    // are interiors of mode agent, shown by grove's agent page. Claude is
+    // built in, and a manifest's entry replaces it in place.
+    std::fs::write(&manifest, "[agent.claude]\nacp = \"claude-agent-acp\"\n[interior.docs]\nstart = \"serve\"\n").unwrap();
     let tree = req("GET", "/api/ideas", "", "", "").body;
     assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"},{"mode":"agent","name":"claude"},{"mode":"per-worktree","name":"docs"}]"#), "{tree}");
     assert_eq!(req("POST", "/api/interior/open", "", &token, &format!(r#"{{"idea": "{a}", "interior": "claude"}}"#)).status, 400, "not on a loopback address");

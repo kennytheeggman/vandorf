@@ -49,8 +49,9 @@ interface Interiors {
 	func Stop(worktree: string): int = "grove_io.rs:stop";
 }
 
-// The interiors grove has itself: the terminal, served by grove, and
-// vandorf's IDE (`ide`), one per idea.
+// The interiors grove has itself: the terminal, served by grove,
+// vandorf's IDE (`ide`), one per idea, and Claude (`claude`), an agent over
+// ACP on grove's agent page. A manifest can replace the last two.
 func BuiltIns(n: int): []Interior = "grove_leaf.rs:built_ins";
 // Reads a manifest's [interior.<name>] and [agent.<name>] tables; an error
 // names the file. An agent is an interior of mode agent, its start the

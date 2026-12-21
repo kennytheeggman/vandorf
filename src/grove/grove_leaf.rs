@@ -597,8 +597,9 @@ pub fn unwrap_sections(r: ResSectionList) -> Result<List<Section>, String> {
 
 // ---- Interiors ----
 
-/// The interiors grove has itself: the terminal, served by grove, and
-/// vandorf's IDE (`ide`), one per idea.
+/// The interiors grove has itself: the terminal, served by grove,
+/// vandorf's IDE (`ide`), one per idea, and Claude (`claude`), an agent over
+/// ACP on grove's agent page. A manifest can replace the last two.
 pub fn built_ins(_n: i64) -> Result<List<Interior>, String> {
     Ok(vec![
         Interior {
@@ -612,6 +613,12 @@ pub fn built_ins(_n: i64) -> Result<List<Interior>, String> {
             mode: s("per-worktree"),
             start: s("ide --addr 127.0.0.1:{port}"),
             open: s("{url}"),
+        },
+        Interior {
+            name: s("claude"),
+            mode: s("agent"),
+            start: s("npx -y @agentclientprotocol/claude-agent-acp"),
+            open: s("/agent?idea={idea}&agent=claude"),
         },
     ]
     .into())

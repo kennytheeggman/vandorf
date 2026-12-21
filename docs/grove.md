@@ -357,19 +357,18 @@ An interior renders one worktree in an iframe. Three are built in:
   (`ide --addr 127.0.0.1:{port}`). Interiors are started with grove's own
   directory first on the `PATH`, so this finds the `ide` built next to
   `grove`.
-- **agent**: grove's page for a chat with an agent that speaks ACP, one
-  section a session, offered for each agent a manifest declares (see
-  [Agents over ACP](#agents-over-acp)).
+- **claude**: a chat with Claude on grove's agent page, over ACP
+  (`npx -y @agentclientprotocol/claude-agent-acp`, so it needs Node), one
+  section a session. Other agents come from manifests, each offered beside
+  it (see [Agents over ACP](#agents-over-acp)).
 
 The others come from manifests, the user's (`$XDG_CONFIG_HOME/grove/interiors.toml`,
 else `~/.config/grove/interiors.toml`) and then the repository's
 (`grove/interiors.toml` in the common git directory), which wins for a name
-both have. A manifest can replace the `ide` entry, not the terminal's:
+both have. A manifest can replace the `ide` and `claude` entries, not the
+terminal's:
 
 ```toml
-[agent.claude]
-acp = "npx -y @agentclientprotocol/claude-agent-acp"
-
 [agent.codex]
 acp = "npx -y @agentclientprotocol/codex-acp"
 
