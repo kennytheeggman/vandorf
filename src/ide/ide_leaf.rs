@@ -49,6 +49,7 @@ pub fn page_name(path: Str) -> Result<Str, String> {
         "/workbench" => "workbench",
         "/viz" | "/viz/" => "viz",
         "/project" => "project",
+        "/diff-gallery" => "diff-gallery",
         _ => "",
     }))
 }
@@ -1024,4 +1025,78 @@ pub fn project_json(
             ]),
         ),
     ]))
+}
+
+// ---- Diffs (diff.sys) ----
+
+/// The value of a query parameter; "" if it isn't there.
+pub fn param(q: Map<Str, Str>, key: Str) -> Result<Str, String> {
+    Ok(q.get(&key).cloned().unwrap_or_default())
+}
+
+/// Lists the .sys files among files (paths relative to a project's root)
+/// that are under one of its manifest's sources, sorted.
+pub fn sys_under(files: List<Str>, sources: List<Str>) -> Result<List<Str>, String> {
+    let dirs: Vec<String> = sources
+        .iter()
+        .map(|d| d.trim_start_matches("./").trim_end_matches('/').to_string())
+        .collect();
+    let mut out: Vec<Str> = files
+        .iter()
+        .filter(|f| f.ends_with(".sys"))
+        .filter(|f| {
+            // As the walk on disk does: no hidden directories, target or
+            // node_modules.
+            !f.split('/')
+                .rev()
+                .skip(1)
+                .any(|seg| seg.starts_with('.') || seg == "target" || seg == "node_modules")
+        })
+        .filter(|f| {
+            dirs.iter()
+                .any(|d| d.is_empty() || d == "." || f.starts_with(&format!("{d}/")))
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out.into())
+}
+
+/// Joins each of paths onto dir.
+pub fn join_all(dir: Str, paths: List<Str>) -> Result<List<Str>, String> {
+    paths
+        .iter()
+        .map(|p| super::cli_leaf::join(dir.clone(), p.clone()))
+        .collect()
+}
+
+/// Makes a map of keys to the values at the same places.
+pub fn zip(keys: List<Str>, values: List<Str>) -> Result<Map<Str, Str>, String> {
+    Ok(keys.iter().cloned().zip(values.iter().cloned()).collect())
+}
+
+/// The last segment of a path.
+pub fn base_name(p: Str) -> Result<Str, String> {
+    Ok(p.rsplit('/').next().unwrap_or("").into())
+}
+
+/// Names the cases among a directory's files: those with a
+/// `.old.sys.txt`, sorted.
+pub fn gallery_cases(names: List<Str>) -> Result<List<Str>, String> {
+    let mut out: Vec<Str> = names
+        .iter()
+        .filter_map(|n| n.strip_suffix(".old.sys.txt").map(Str::from))
+        .collect();
+    out.sort();
+    Ok(out.into())
+}
+
+/// The leaves of a case's side: leaf.rs, if it has one.
+pub fn leaf_map(text: Str) -> Result<Map<Str, Str>, String> {
+    Ok(if text.is_empty() {
+        Map::default()
+    } else {
+        Map::from_iter([(Str::from("leaf.rs"), text)])
+    })
 }

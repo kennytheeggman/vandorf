@@ -53,8 +53,8 @@
       "mark": "changed",
       "text": [
         "@@ -1,1 +1,1 @@",
-        "+type Box<T> = { v: T, n: int };",
-        "-type Box<T> = { v: T };"
+        "-type Box<T> = { v: T };",
+        "+type Box<T> = { v: T, n: int };"
       ]
     },
     {
@@ -81,8 +81,8 @@
       "mark": "changed",
       "text": [
         "@@ -1,1 +1,1 @@",
-        "+type Ids = []string;",
-        "-type Ids = []int;"
+        "-type Ids = []int;",
+        "+type Ids = []string;"
       ]
     },
     {
@@ -91,10 +91,10 @@
       "mark": "changed",
       "text": [
         "@@ -1,2 +1,2 @@",
-        "+// A point in the plane.",
-        "+type Point = { x: int, z: int, y: string };",
         "-// A point.",
-        "-type Point = { x: int, y: int };"
+        "-type Point = { x: int, y: int };",
+        "+// A point in the plane.",
+        "+type Point = { x: int, z: int, y: string };"
       ]
     },
     {
@@ -103,8 +103,8 @@
       "mark": "changed",
       "text": [
         "@@ -1,1 +1,1 @@",
-        "+type Shape = enum { Dot, Circle(int), Square(int) };",
-        "-type Shape = enum { Dot, Circle(int) };"
+        "-type Shape = enum { Dot, Circle(int) };",
+        "+type Shape = enum { Dot, Circle(int), Square(int) };"
       ]
     }
   ],

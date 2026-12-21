@@ -104,8 +104,8 @@
         "@@ -1,5 +1,6 @@",
         " interface Store {",
         " \t// Reads a key.",
-        "+\tfunc Get(key: string, fallback: string): string = \"store.go:Get\", \"store.rs:get\";",
         "-\tfunc Get(key: string): string = \"store.go:Get\", \"store.rs:get\";",
+        "+\tfunc Get(key: string, fallback: string): string = \"store.go:Get\", \"store.rs:get\";",
         " \tfunc Put(key: string, value: string) = \"store.go:Put\", \"store.rs:put\";",
         "+\tfunc Delete(key: string) = \"store.go:Delete\", \"store.rs:delete\";",
         " }"
@@ -126,10 +126,10 @@
       "mark": "changed",
       "text": [
         "@@ -1,2 +1,2 @@",
-        "+// Trims spaces.",
-        "+func Trim(s: string): string = \"util.rs:trim_spaces\";",
         "-// Trims.",
-        "-func Trim(s: string): string = \"util.rs:trim\";"
+        "-func Trim(s: string): string = \"util.rs:trim\";",
+        "+// Trims spaces.",
+        "+func Trim(s: string): string = \"util.rs:trim_spaces\";"
       ]
     }
   ],

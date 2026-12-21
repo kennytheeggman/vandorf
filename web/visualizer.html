@@ -239,11 +239,48 @@ html.embed #fg{top:0}
 #etip .row + .row{margin-top:3px}
 /* A node's: its signature, and its doc's paragraphs and lists. */
 #etip .doc{margin-top:7px}
+#etip .dxt{margin-top:7px;font:600 12px/1.45 var(--mono, monospace);color:#d97706;white-space:normal}
 #etip .doc p, #etip .doc ul{margin:0}
 #etip .doc p + p, #etip .doc p + ul, #etip .doc ul + p{margin-top:6px}
 #etip .doc ul{padding-left:16px}
 .eg.hot .e{stroke-width:3.8; filter:drop-shadow(0 0 3px rgba(31,111,235,.75))}
 .eg.hot .elabel rect{stroke:var(--accent); stroke-width:1.8}
+/* The diff: three levels of focus, and a small color vocabulary kept off the
+   fills (green added, red removed, amber modified), each with its glyph. */
+:root{ --dx-add:#16a34a; --dx-del:#dc2626; --dx-mod:#d97706; }
+html.dark{ --dx-add:#4ade80; --dx-del:#f87171; --dx-mod:#fbbf24; }
+svg.dx .node, svg.dx .eg{transition:opacity .12s}
+.node.dx-dim, .eg.dx-dim{opacity:.22}
+.node.dx-near{opacity:.62}
+.node.dx-dim:hover, .node.dx-near:hover, .eg.dx-dim:hover{opacity:1}
+.node.dx-add > rect:not(.pad), .node.dx-add > circle.ring{stroke:var(--dx-add); stroke-width:2.8}
+.node.dx-mod > rect:not(.pad), .node.dx-mod > circle.ring, .node.dx-touch > rect:not(.pad){stroke:var(--dx-mod); stroke-width:2.8}
+.node.dx-inside > rect{stroke-width:2.2}
+.node.dx-add > rect.wpanel, .node.dx-mod > rect.wpanel{stroke-width:2.8}
+.eg.dx-add .e{stroke:var(--dx-add); stroke-width:2.6}
+.eg.dx-chg .e{stroke:var(--dx-mod); stroke-width:2.6}
+.eg.dx-add .elabel rect{stroke:var(--dx-add); stroke-width:1.6}
+.eg.dx-chg .elabel rect{stroke:var(--dx-mod); stroke-width:1.6}
+.eg.dx-reg-added .e{stroke:var(--dx-add); stroke-width:2.4}
+.eg.dx-reg-changed .e{stroke:var(--dx-mod); stroke-width:2.4}
+.dx-glyph circle{stroke:var(--node-bg); stroke-width:2}
+.dx-glyph text{font:800 11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; fill:#fff; text-anchor:middle; pointer-events:none}
+.dx-g-add circle{fill:var(--dx-add)} .dx-g-mod circle{fill:var(--dx-mod)}
+html.dark .dx-glyph text{fill:#0e1420}
+.dx-gone{fill:none; stroke:var(--dx-del); stroke-width:1.8; stroke-dasharray:6 4; opacity:.85}
+.dx-gone-g{cursor:pointer}
+.dx-gone-g:hover .dx-gone, .dx-gone-g.sel .dx-gone{stroke-width:3; opacity:1}
+.dx-tomb{cursor:pointer}
+.dx-tomb rect{fill:var(--node-bg); stroke:var(--dx-del); stroke-width:1.4}
+.dx-tomb text{font-size:10.5px; font-weight:700; fill:var(--dx-del); text-anchor:middle; pointer-events:none}
+.dx-tomb:hover rect, .dx-tomb.sel rect{stroke-width:2.4; filter:drop-shadow(0 0 3px rgba(220,38,38,.45))}
+.dx-reg-pill rect{fill:var(--node-bg); stroke-width:1.2; stroke-dasharray:3 2}
+.dx-reg-pill text{font-size:10.5px; font-weight:700; text-anchor:middle; pointer-events:none}
+.dx-rp-added rect{stroke:var(--dx-add)} .dx-rp-added text{fill:var(--dx-add)}
+.dx-rp-changed rect{stroke:var(--dx-mod)} .dx-rp-changed text{fill:var(--dx-mod)}
+.dx-rp-removed rect{stroke:var(--dx-del)} .dx-rp-removed text{fill:var(--dx-del)}
+@keyframes dxflash{ 0%,100%{filter:none} 30%,70%{filter:drop-shadow(0 0 7px rgba(31,111,235,.95))} }
+.dx-flash{animation:dxflash 1.3s ease-in-out; opacity:1!important}
 </style>
 </head>
 <body>
@@ -1075,6 +1112,200 @@ function stripSVG(L){
   return s;
 }
 
+
+/* ---------- diff: a node's changes against its parent, as marks ----------
+   The diff (from the IDE's /api/diff) is keyed to the ids the document
+   gives nodes and edges. With it on, nothing moves: the same layout is
+   drawn with three levels of focus (changed at full strength, next to a
+   change at about 60%, the rest at about 20%), green outlines for added,
+   amber for modified, red tombstones on the surviving node nearest what was
+   removed, and dashed red lines for edges removed between nodes that are
+   still there. */
+var DIFF = null;            // the diff: { procs, outside, changes, .. }
+var diffOn = false;
+var DX_DIM = false;         // the root proc has changes: dim what isn't one
+function dxMarks(name){ return diffOn && DIFF && DIFF.procs && hasOwn(DIFF.procs, name) ? DIFF.procs[name] : null; }
+function dxDims(name){
+  var m = dxMarks(name);
+  return !!m && m.status !== 'removed';
+}
+// A proc that doesn't check on a side: its header says so, and its text
+// diff is beside the diagram.
+function dxUnchecked(m){
+  var e = (m && m.errors) || {};
+  return 'doesn\'t check on the ' + (e.old && e.new ? 'old or the new side' : e.old ? 'old side' : 'new side') + ': compare its text';
+}
+function dxIn(list, id){ return !!list && list.indexOf(id) >= 0; }
+function dxBadge(m, id){
+  var out = null;
+  ((m && m.badges) || []).forEach(function(b){ if (b.id === id) out = b; });
+  return out;
+}
+// A node's level and mark: add, mod, touch (a badge), near, inside (a proc
+// whose own diagram changed), dim, or '' with the diff off.
+function dxLevel(L, n){
+  if (!diffOn || !DIFF || !n || !n.id) return '';
+  var m = dxMarks(L.name);
+  if (m && m.status === 'added') return 'add';
+  if (m && m.status === 'unchecked') return n.type === 3 ? 'touch' : DX_DIM ? 'dim' : '';
+  if (m && m.nodes && hasOwn(m.nodes, n.id)) return m.nodes[n.id].mark === 'added' ? 'add' : 'mod';
+  if (dxBadge(m, n.id)) return 'touch';
+  if (m && dxIn(m.near, n.id)) return 'near';
+  if (n.type === 1){
+    var g = resolveProc(n, L.name);
+    if (g && g !== L.name && dxMarks(g)) return 'inside';
+  }
+  return DX_DIM ? 'dim' : '';
+}
+function dxNode(L, n){
+  var v = dxLevel(L, n);
+  return v ? ' dx-' + v : '';
+}
+// An expanded proc: its frame is marked like a node, but never dimmed when
+// the grid inside it has marks of its own.
+function dxPanel(L, n, grid){
+  var v = dxLevel(L, n);
+  if ((v === 'dim' || v === 'inside') && dxMarks(grid)) v = 'near';
+  return v ? ' dx-' + v : '';
+}
+function dxAttr(n){ return n && n.id ? ' data-nid="' + esc(n.id) + '"' : ''; }
+function dxEdge(L, e){
+  if (!diffOn || !DIFF || !e) return '';
+  var m = dxMarks(L.name);
+  if (m && m.status === 'added') return ' dx-add';
+  if (m && m.edges && e.id && hasOwn(m.edges, e.id)) return m.edges[e.id].mark === 'added' ? ' dx-add' : ' dx-chg';
+  if (m && m.regions && e.type === ETYPE.EXPAND){
+    var src = nodeAt(L, e.source);
+    if (src && hasOwn(m.regions, src.id)) return ' dx-reg dx-reg-' + m.regions[src.id].mark;
+  }
+  return DX_DIM ? ' dx-dim' : '';
+}
+function dxShow(v){
+  if (v == null) return '(none)';
+  if (Array.isArray(v)) return v.map(function(x){ return typeof x === 'object' && x ? (x.from ? 'from ' + x.from + ': ' : '') + (x.args || '') : String(x); }).join('; ');
+  return String(v);
+}
+var DX_FIELD = { type: 'kind', label: 'name', sublabel: 'kind', sig: 'signature', interface: 'interface', branch: 'branch', args: 'called with', arms: 'arm' };
+var DX_TYPE = { 0: 'func', 1: 'proc', 2: 'ellipsis', 3: 'signature' };
+// What a node's tooltip adds with the diff on: what it was.
+function dxTitle(L, n){
+  var v = dxLevel(L, n);
+  if (!v || v === 'dim') return '';
+  var m = dxMarks(L.name), t = '';
+  if (v === 'add') t = '\n+ added';
+  else if (v === 'mod'){
+    t = '\n~ modified';
+    var was = (m.nodes[n.id] || {}).was || {};
+    Object.keys(was).forEach(function(k){
+      var now = k === 'args' || k === 'arms' ? null : n[k];
+      t += '\n  ' + (DX_FIELD[k] || k) + ': ' + (k === 'type' ? DX_TYPE[was[k]] : dxShow(was[k])) + (now != null || k === 'sig' ? ' → ' + (k === 'type' ? DX_TYPE[now] : dxShow(now)) : '');
+    });
+  } else if (v === 'touch' && m.status === 'unchecked') t = '\n~ ' + dxUnchecked(m);
+  else if (v === 'touch') t = '\n~ ' + dxBadge(m, n.id).text + ': ' + (dxBadge(m, n.id).impls || []).join(', ');
+  else if (v === 'inside') t = '\n~ its diagram changed';
+  return t;
+}
+function dxNodeInfo(L, n){
+  var v = dxLevel(L, n);
+  if (!v || v === 'dim' || v === 'near') return null;
+  var m = dxMarks(L.name);
+  return { mark: v === 'add' ? 'added' : v === 'mod' ? 'modified' : v === 'touch' ? 'implementation' : 'inside',
+           was: v === 'mod' ? (m.nodes[n.id] || {}).was || null : null,
+           badge: v === 'touch' ? (m.status === 'unchecked' ? { kind: 'unchecked', text: dxUnchecked(m) } : dxBadge(m, n.id)) : null };
+}
+function dxEdgeInfo(L, e){
+  var m = dxMarks(L.name);
+  if (!m || !m.edges || !e.id || !hasOwn(m.edges, e.id)) return null;
+  return { mark: m.edges[e.id].mark, was: m.edges[e.id].was || null };
+}
+// The corner glyph of a marked node: + added, ~ modified or an
+// implementation that changed, ◆ a proc whose diagram changed.
+function dxGlyph(L, n, p){
+  var v = dxLevel(L, n);
+  var g = { add: ['dx-g-add', '+'], mod: ['dx-g-mod', '~'], touch: ['dx-g-mod', '~'], inside: ['dx-g-mod', '◆'] }[v];
+  if (!g || p.hidden) return '';
+  var x = p.id ? p.cx + ID_D / 2 - 4 : p.x + p.w - 2, y = p.id ? p.y + p.pad + 4 : p.y + 2;
+  return '<g class="dx-glyph ' + g[0] + '"><circle cx="' + x + '" cy="' + y + '" r="7"></circle><text x="' + x + '" y="' + (y + 4) + '">' + g[1] + '</text></g>';
+}
+// The placed node with id `id` in a layout, if any.
+function dxPos(L, id){
+  var out = null;
+  (L.grid.rows || []).forEach(function(row, r){
+    (row.nodes || []).forEach(function(n, c){ if (!out && n.id === id) out = L.pos[rc(r, c)]; });
+  });
+  return out && !out.hidden ? out : null;
+}
+// Under the edges: each removed edge between nodes that are still there, a
+// dashed red line, since its ends haven't moved.
+function dxUnder(L){
+  var m = dxMarks(L.name);
+  if (!m || !m.removed) return '';
+  var s = '';
+  m.removed.forEach(function(e, i){
+    var a = dxPos(L, e.from), b = dxPos(L, e.to);
+    if (!a || !b) return;
+    // Out of the source's side and into the target's, bulging clear of the
+    // edges between them: left going down, right going up (as back edges).
+    var down = b.y > a.y + a.h / 2, sx = down ? -1 : 1;
+    var ax = down ? a.x : a.x + a.w, bx = down ? b.x : b.x + b.w, ay = a.y + a.h / 2, by = b.y + b.h / 2;
+    var out = (down ? Math.min(a.x, b.x) : Math.max(a.x + a.w, b.x + b.w)) + sx * (34 + 12 * i);
+    var d = 'M' + ax + ' ' + ay + ' C' + out + ' ' + ay + ' ' + out + ' ' + by + ' ' + bx + ' ' + by;
+    var id = 'x:' + L.prefix + 'r' + i;
+    INFO[id] = { kind: 'removed-edge', owner: L.name, edge: e };
+    s += '<g class="dx-gone-g" data-sel="' + esc(id) + '"><title>' + esc('− removed edge ' + e.fromLabel + ' → ' + e.toLabel + (e.label ? ' when ' + e.label : '') + (e.args ? '\n  ' + e.toLabel + '(' + e.args + ')' : '')) + '</title>' +
+         '<path class="dx-gone" d="' + d + '" marker-end="url(#' + MK + '-dx-del)"></path><path class="ehit" d="' + d + '"></path></g>';
+  });
+  return s;
+}
+// Over the nodes: tombstones, each a red marker on its anchor saying what
+// was removed there, and for each regions that changed, on their opener.
+function dxOver(L){
+  var m = dxMarks(L.name);
+  if (!m) return '';
+  var s = '';
+  (m.tombstones || []).forEach(function(t, i){
+    var p = dxPos(L, t.anchor);
+    if (!p) return;
+    var id = 'x:' + L.prefix + 't' + i, w = measure(t.text, 10.5, 700) + 14;
+    var x = (p.id ? p.cx + ID_D / 2 : p.x + p.w) - w + 6, y = (p.id ? p.y + p.pad : p.y) - 18;
+    var lines = (t.nodes || []).map(function(n){ return '  − ' + (DX_TYPE[n.type] || 'node') + ' ' + n.label + (n.sig || n.sublabel ? ' ' + (n.sig || n.sublabel) : ''); })
+      .concat((t.edges || []).map(function(e){ return '  − edge to ' + e.toLabel + (e.label ? ' when ' + e.label : '') + (e.args ? ': ' + e.toLabel + '(' + e.args + ')' : ''); }));
+    INFO[id] = { kind: 'tombstone', owner: L.name, tombstone: t };
+    s += '<g class="dx-tomb" data-sel="' + esc(id) + '" data-tomb="' + esc(t.anchor) + '"><title>' + esc('removed here:\n' + lines.join('\n')) + '</title>' +
+         '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="17"></rect><text x="' + (x + w / 2) + '" y="' + (y + 12) + '">' + esc(t.text) + '</text></g>';
+  });
+  Object.keys(m.regions || {}).forEach(function(k){
+    var p = dxPos(L, k), r = m.regions[k];
+    if (!p) return;
+    var txt = { added: '+ for each', removed: '− for each', changed: '~ for each' }[r.mark], w = measure(txt, 10.5, 700) + 14;
+    var was = r.was ? '\nwas: ' + (r.was.nodes || []).join(', ') + (r.was.sink ? ', collected at ' + r.was.sink : '') : '';
+    s += '<g class="dx-reg-pill dx-rp-' + esc(r.mark) + '"><title>' + esc(txt + ' opened here' + was) + '</title>' +
+         '<rect x="' + (p.x - 6) + '" y="' + (p.y + p.h + 3) + '" width="' + w + '" height="17"></rect><text x="' + (p.x - 6 + w / 2) + '" y="' + (p.y + p.h + 15) + '">' + esc(txt) + '</text></g>';
+  });
+  return s;
+}
+// Centres the node or edge with id `id` (a tombstone's anchor too) and
+// flashes it.
+function dxFocus(id, kind){
+  var q = selQ(id);
+  var el = (kind === 'tombstone' && stageEl.querySelector('[data-tomb=' + q + ']')) ||
+    stageEl.querySelector('[data-nid=' + q + ']') || stageEl.querySelector('.eg[data-eid=' + q + '] path.e') || stageEl.querySelector('[data-tomb=' + q + ']');
+  if (!el) return false;
+  var r = el.getBoundingClientRect(), vr = viewport.getBoundingClientRect();
+  view.x += vr.left + vr.width / 2 - (r.left + r.width / 2);
+  view.y += vr.top + vr.height / 2 - (r.top + r.height / 2);
+  applyView();
+  Array.prototype.forEach.call(stageEl.querySelectorAll('.dx-flash'), function(x){ x.classList.remove('dx-flash'); });
+  var g = el.closest('.dx-tomb, .node, .eg') || el;
+  g.classList.remove('dx-flash'); void g.getBoundingClientRect(); g.classList.add('dx-flash');
+  setTimeout(function(){ g.classList.remove('dx-flash'); }, 1400);
+  return true;
+}
+function setDiff(diff, on){
+  DIFF = diff || null; diffOn = !!on && !!DIFF;
+  if (DOC && rendered) rerenderProc();
+}
+
 /* ---------- edge types (document.EdgeType) ---------- */
 var EDGE_META = {
   0: { cls: 'e-call',    color: '#64748b' },
@@ -1192,6 +1423,10 @@ function defs(){
     s += '<marker id="' + MK + '-' + EDGE_NAME[t] + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
          '<path d="M0 0L10 5L0 10z" fill="' + EDGE_META[t].color + '" stroke="' + EDGE_META[t].color + '" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></marker>';
   }
+  ['add', 'chg', 'del'].forEach(function(k){
+    s += '<marker id="' + MK + '-dx-' + k + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+         '<path d="M0 0L10 5L0 10z" style="fill:var(--dx-' + (k === 'chg' ? 'mod' : k) + '); stroke:var(--dx-' + (k === 'chg' ? 'mod' : k) + ')" stroke-width="1.5" stroke-linejoin="round"/></marker>';
+  });
   s += '<marker id="' + MK + '-iface" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
        '<path d="M0 0L10 5L0 10z" style="fill:var(--iface-bd); stroke:var(--iface-bd)" stroke-width="1.5" stroke-linejoin="round"/></marker>';
   return s + '</defs>';
@@ -1210,12 +1445,13 @@ function nodeInfo(L, k, n){
   // A signature node reports its proc, which it is the header of.
   if (isSig(n)){
     return { kind: 'proc', sig: true, label: n.label || '', sublabel: null, grid: L.name, owner: L.name, iface: null, iq: null,
-             valueType: null, call: null, edgeLabel: null, doc: n.doc || null };
+             valueType: null, call: null, edgeLabel: null, doc: n.doc || null, diff: dxNodeInfo(L, n) };
   }
   return {
     kind: n.type === 1 ? 'proc' : 'func', label: n.label || '', sublabel: n.sublabel || null,
     grid: n.type === 1 ? resolveProc(n, L.name) : null, owner: L.name, iface: n.interface || null, iq: ifaceName(n),
-    valueType: inE ? (inE.valueType || null) : null, call: inE ? (inE.call || null) : null, edgeLabel: null, doc: n.doc || null
+    valueType: inE ? (inE.valueType || null) : null, call: inE ? (inE.call || null) : null, edgeLabel: null, doc: n.doc || null,
+    diff: dxNodeInfo(L, n)
   };
 }
 
@@ -1268,17 +1504,17 @@ function nodeSVG(L, k, n){
   }
   if (isId(n)){
     var r0 = ID_D / 2;
-    return '<g class="node node-id"' + attr + '><title>' + (n.label === 'id' ? 'id: ends the proc with the value it receives' : esc(n.label) + ': id(..) as ' + esc(n.label) + ', passes on the value it receives') + '</title>' +
+    return '<g class="node node-id' + dxNode(L, n) + '"' + attr + dxAttr(n) + '><title>' + (n.label === 'id' ? 'id: ends the proc with the value it receives' : esc(n.label) + ': id(..) as ' + esc(n.label) + ', passes on the value it receives') + esc(dxTitle(L, n)) + '</title>' +
       // The padding around the circle is clickable too.
       '<rect class="pad" x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>' +
       '<circle class="ring" cx="' + p.cx + '" cy="' + (p.y + p.h / 2) + '" r="' + (r0 - 1) + '"></circle>' +
       '<circle class="dot" cx="' + p.cx + '" cy="' + (p.y + p.h / 2) + '" r="' + (r0 - 7) + '"></circle>' +
-      diamondSVG(L, k, n, p) + '</g>';
+      diamondSVG(L, k, n, p) + dxGlyph(L, n, p) + '</g>';
   }
-  var s = '<g class="node ' + cls + '"' + attr + '>';
+  var s = '<g class="node ' + cls + dxNode(L, n) + '"' + attr + dxAttr(n) + '>';
   s += '<rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>';
-  if (n.type === 2) s += '<title>' + esc('ellipsis' + (n.sublabel ? ' — ' + n.sublabel : '')) + '</title>';
-  else INFO[id].tip = { kind: n.type === 1 ? 'procedure' : iq ? 'interface func' : 'function', head: (n.label || '') + (n.sig || ''), doc: docText(n) };
+  if (n.type === 2) s += '<title>' + esc('ellipsis' + (n.sublabel ? ' — ' + n.sublabel : '') + dxTitle(L, n)) + '</title>';
+  else INFO[id].tip = { kind: n.type === 1 ? 'procedure' : iq ? 'interface func' : 'function', head: (n.label || '') + (n.sig || ''), doc: docText(n), dx: dxTitle(L, n) };
   // Badge at the left; the name is centered in the room right of it.
   if (n.type === 2){
     s += '<text class="sub ell" x="' + p.cx + '" y="' + (p.y + p.h / 2 + 6) + '" text-anchor="middle">………</text>';
@@ -1287,7 +1523,7 @@ function nodeSVG(L, k, n){
     s += '<text class="lab" x="' + (p.cx + 10) + '" y="' + (p.y + p.h / 2 + 4.5) + '" text-anchor="middle">' + esc(truncate(n.label, 12.5, p.w - 44, 1000)) + '</text>';
   }
   s += diamondSVG(L, k, n, p);
-  return s + '</g>';
+  return s + dxGlyph(L, n, p) + '</g>';
 }
 
 // A proc's signature node: a white box with the proc's name. Clicking it
@@ -1297,12 +1533,12 @@ function sigSVG(L, k, n){
   INFO[id] = nodeInfo(L, k, n);
   INFO[id].path = p.path;
   INFO[id].canExpand = false;
-  var s = '<g class="node node-sig" data-sel="' + esc(id) + '">';
-  INFO[id].tip = { kind: 'signature', head: (n.label || '') + (n.sublabel || ''), doc: docText(n) };
+  var s = '<g class="node node-sig' + dxNode(L, n) + '" data-sel="' + esc(id) + '"' + dxAttr(n) + '>';
+  INFO[id].tip = { kind: 'signature', head: (n.label || '') + (n.sublabel || ''), doc: docText(n), dx: dxTitle(L, n) };
   s += '<rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>';
   s += '<text class="lab" x="' + p.cx + '" y="' + (p.y + p.h / 2 + 4.5) + '" text-anchor="middle">' + esc(truncate(n.label, 12.5, p.w - 28, 1000)) + '</text>';
   s += diamondSVG(L, k, n, p);
-  return s + '</g>';
+  return s + dxGlyph(L, n, p) + '</g>';
 }
 
 // Drill-in panel: replaces a compact proc node with the proc's own grid
@@ -1314,8 +1550,8 @@ function panelSVG(L, k, n){
   INFO[id] = nodeInfo(L, k, n);
   INFO[id].path = p.path;
   INFO[id].expanded = true;
-  INFO[id].tip = { kind: 'procedure', head: (n.label || '') + (n.sig || ''), doc: docText(n) };
-  var s = '<g class="node node-proc" data-selbox="' + esc(id) + '">';
+  INFO[id].tip = { kind: 'procedure', head: (n.label || '') + (n.sig || ''), doc: docText(n), dx: dxTitle(L, n) };
+  var s = '<g class="node node-proc' + dxPanel(L, n, name) + '" data-selbox="' + esc(id) + '"' + dxAttr(n) + '>';
   s += '<rect class="wpanel" x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>';
   var b = 2, hw = p.w - 2 * b, ht = PANEL_HD - b, r = 4;
   var title = n.label === name ? name : (n.label + ' — ' + name);
@@ -1356,7 +1592,9 @@ function edgeSVG(L, e, i){
   if (!R) return ['', ''];
   var type = e.type !== undefined ? e.type : ETYPE.CALL;
   var cls = edgeType(type).cls;
-  var ah = MK + '-' + (EDGE_NAME[type] || 'call');
+  var ah = MK + '-' + (EDGE_NAME[type] || 'call'), dxc = dxEdge(L, e);
+  if (/dx-add|dx-reg-added/.test(dxc)) ah = MK + '-dx-add';
+  else if (/dx-chg|dx-reg-changed/.test(dxc)) ah = MK + '-dx-chg';
   var d = roundPath(R.pts, EDGE_R);
   var id = 'e:' + L.prefix + i;
   var s = nodeAt(L, e.source), t = nodeAt(L, e.target) || {};
@@ -1372,7 +1610,8 @@ function edgeSVG(L, e, i){
     ? ' data-sw="' + esc('s:' + L.prefix + rc(e.source[0], e.source[1])) + '"' : '';
   // The group carries what the edge passes (valueType and call) for the
   // hover tooltip.
-  var gopen = '<g class="eg" data-sel="' + esc(id) + '"' + sw + ' data-when="' + esc(e.label || '') + '" data-call="' + esc(callText(e, t)) + '">';
+  var gopen = '<g class="eg' + dxc + '" data-sel="' + esc(id) + '"' + sw + (e.id ? ' data-eid="' + esc(e.id) + '"' : '') + ' data-when="' + esc(e.label || '') + '" data-call="' + esc(callText(e, t)) + '">';
+  INFO[id].diff = dxEdgeInfo(L, e);
   var out = gopen +
     '<path class="e ' + cls + '" d="' + d + '" marker-end="url(#' + ah + ')" data-type="' + type + '"></path>';
   if (!R.back){
@@ -1426,21 +1665,22 @@ function fanHead(pts, off, cls, pairs){
 }
 
 function renderLayout(L){
-  var s = stripSVG(L), labs = '';
+  var s = stripSVG(L) + dxUnder(L), labs = '';
   (L.grid.edges || []).forEach(function(e, i){ var x = edgeSVG(L, e, i); s += x[0]; labs += x[1]; });
   (L.grid.rows || []).forEach(function(row, r){
     (row.nodes || []).forEach(function(n, c){ s += nodeSVG(L, rc(r, c), n); });
   });
-  return s + labs;
+  return s + labs + dxOver(L);
 }
 
 function renderSvg(name){
+  DX_DIM = dxDims(name);
   var L = layoutGrid(name, '', 0), w = L.w, h = L.h, under = '', over = '';
   if (showIfaces){
     var G = ifaceSVG(L, name);
     w = G.w; h = Math.max(h, G.h); under = G.edges; over = G.nodes;
   }
-  return '<svg data-gname="' + esc(name) + '" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' + defs() +
+  return '<svg data-gname="' + esc(name) + '"' + (diffOn && DIFF ? ' class="dx"' : '') + ' width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' + defs() +
          under + renderLayout(L) + over + '</svg>';
 }
 
@@ -1623,14 +1863,17 @@ function selectMsg(i){
   if (i.kind === 'edge'){
     return { type: 'vandorf-select', kind: 'edge', id: i.id, edgeType: i.edgeType, edgeLabel: i.edgeLabel, args: i.args, callText: i.callText,
              valueType: i.valueType, call: i.call, owner: i.owner, from: i.from, to: i.to,
-             label: i.label, sublabel: i.sublabel, grid: i.grid };
+             label: i.label, sublabel: i.sublabel, grid: i.grid, diff: i.diff || null };
+  }
+  if (i.kind === 'tombstone' || i.kind === 'removed-edge'){
+    return { type: 'vandorf-select', kind: i.kind, owner: i.owner, tombstone: i.tombstone || null, edge: i.edge || null };
   }
   if (i.kind === 'switch'){
     return { type: 'vandorf-select', kind: 'switch', id: i.id, owner: i.owner, from: i.from,
              valueType: i.valueType, arms: i.arms };
   }
   return { type: 'vandorf-select', kind: i.kind, label: i.label, sublabel: i.sublabel, grid: i.grid,
-           owner: i.owner, valueType: i.valueType, call: i.call, edgeLabel: i.edgeLabel, iface: i.iface || null, doc: i.doc || null };
+           owner: i.owner, valueType: i.valueType, call: i.call, edgeLabel: i.edgeLabel, iface: i.iface || null, doc: i.doc || null, diff: i.diff || null };
 }
 function select(id){
   selected = id && INFO[id] ? id : null;
@@ -1705,6 +1948,11 @@ document.addEventListener('click', function(ev){
 });
 document.addEventListener('keydown', function(ev){
   if (ev.key === 'Escape' && !settingsEl.classList.contains('hidden')) toggleSettings(false);
+  // The diff's change list: ] next, [ previous; the page holding it moves.
+  if (diffOn && (ev.key === ']' || ev.key === '[') && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !/^(INPUT|TEXTAREA)$/.test((ev.target && ev.target.tagName) || '')){
+    ev.preventDefault();
+    post({ type: 'vandorf-diff-step', dir: ev.key === ']' ? 1 : -1 });
+  }
 });
 
 /* ---------- pan & zoom ---------- */
@@ -1776,7 +2024,9 @@ function tipNodeOf(el){
 }
 function tipHTML(t){
   return '<div class="row"><span class="k">' + esc(t.kind) + '</span><code>' + hlHTML(t.head) + '</code></div>' +
-    (t.doc ? '<div class="doc">' + docHTML(t.doc) + '</div>' : '');
+    (t.doc ? '<div class="doc">' + docHTML(t.doc) + '</div>' : '') +
+    // With the diff on: how it changed (dxTitle).
+    (t.dx ? '<div class="dxt">' + esc(t.dx.replace(/^\n/, '')).replace(/\n/g, '<br>') + '</div>' : '');
 }
 function showNodeTip(id){
   if (tipNode === id) return;
@@ -1929,7 +2179,9 @@ window.addEventListener('message', function(e){
   if (m.type === 'vandorf-document'){
     setErr(null);
     setStatus('compiled ' + (m.name || 'editor') + ' \u2014 from workbench');
+    if (hasOwn(m, 'diff')){ DIFF = m.diff || null; diffOn = !!m.diffOn && !!DIFF; }
     renderDoc(m.document, m.proc);
+    if (m.focus) dxFocus(m.focus, m.focusKind);
   } else if (m.type === 'vandorf-show-proc'){
     if (getGrid(m.proc)) selectProc(m.proc);
     else pendingProc = m.proc || null;
@@ -1941,6 +2193,11 @@ window.addEventListener('message', function(e){
     fitView();
   } else if (m.type === 'vandorf-highlight'){
     highlightEdge(m.id || null);
+  } else if (m.type === 'vandorf-diff'){
+    setDiff(m.diff, m.on);
+  } else if (m.type === 'vandorf-diff-focus'){
+    if (m.proc && m.proc !== currentProc && getGrid(m.proc)) selectProc(m.proc);
+    if (m.id) dxFocus(m.id, m.kind);
   } else if (m.type === 'vandorf-clear-selection'){
     selected = null;
     applySelection();

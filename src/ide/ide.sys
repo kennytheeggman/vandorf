@@ -43,6 +43,29 @@ interface Files {
 	// leaves out hidden directories, target and node_modules; it doesn't follow
 	// a symlink to a directory.
 	func WalkOther(base: string): []string = "ide_io.rs:walk_other";
+	// Lists the names of the files in dir, sorted; none if it isn't a
+	// directory.
+	func List(dir: string): []string = "ide_io.rs:list_dir";
+	// Reads each of the files at paths; "" for one that can't be read.
+	func ReadAll(paths: []string): []string = "ide_io.rs:read_all";
+}
+
+// The git repository the IDE's files are in, for diffs (#55): a worktree's
+// base, and files at a commit. Each runs git in dir.
+interface Git {
+	// Finds the commit refs/worktree/base names in dir's worktree: what grove
+	// sets an idea's, or a viewed pull request's, parent to; "" if it isn't
+	// set, or dir isn't in a git worktree.
+	func Base(dir: string): string = "ide_io.rs:git_base";
+	// Finds the commit rev names, as its full id; "" if it names none.
+	func Resolve(dir: string, rev: string): string = "ide_io.rs:git_resolve";
+	// Describes a commit in a line: its short id and subject.
+	func Describe(dir: string, rev: string): string = "ide_io.rs:git_describe";
+	// Lists the files under dir at commit rev, relative to dir, sorted.
+	func Files(dir: string, rev: string): []string = "ide_io.rs:git_files";
+	// Reads each of the files at paths, relative to dir, at commit rev; ""
+	// for one that isn't there.
+	func ShowAll(dir: string, rev: string, paths: []string): []string = "ide_io.rs:git_show_all";
 }
 
 interface Term {

@@ -63,6 +63,7 @@ pub fn page(name: Str) -> Result<Str, String> {
         "workbench" => include_str!("../../web/workbench.html"),
         "viz" => include_str!("../../web/visualizer.html"),
         "project" => include_str!("../../web/project.html"),
+        "diff-gallery" => include_str!("../../web/diff_gallery.html"),
         "ui.css" => include_str!("../../web/ui.css"),
         "grove" => include_str!("../../web/grove.html"),
         "grove-term" => include_str!("../../web/grove_terminal.html"),
@@ -700,4 +701,129 @@ pub fn loopback(_n: i64) -> Result<bool, String> {
     let addr = super::http::addr();
     let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
     Ok(super::ide_leaf::is_loopback(host))
+}
+
+// ---- Files, in lists ----
+
+/// Lists the names of the files in dir, sorted; none if it isn't a
+/// directory.
+pub fn list_dir(dir: Str) -> Result<List<Str>, String> {
+    let mut out: Vec<String> = std::fs::read_dir(&*dir)
+        .map(|es| {
+            es.flatten()
+                .filter(|e| e.path().is_file())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    Ok(out.iter().map(|p| s(p)).collect())
+}
+
+/// Reads each of the files at paths; "" for one that can't be read.
+pub fn read_all(paths: List<Str>) -> Result<List<Str>, String> {
+    Ok(paths
+        .iter()
+        .map(|p| std::fs::read_to_string(&**p).unwrap_or_default().into())
+        .collect())
+}
+
+// ---- Git ----
+
+/// Runs git in dir: its output, if it succeeded.
+fn git(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn git_line(dir: &str, args: &[&str]) -> String {
+    git(dir, args)
+        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Finds the commit refs/worktree/base names in dir's worktree: what grove
+/// sets an idea's, or a viewed pull request's, parent to; "" if it isn't
+/// set, or dir isn't in a git worktree.
+pub fn git_base(dir: Str) -> Result<Str, String> {
+    Ok(s(&git_line(
+        &dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/worktree/base^{commit}",
+        ],
+    )))
+}
+
+/// Finds the commit rev names, as its full id; "" if it names none.
+pub fn git_resolve(dir: Str, rev: Str) -> Result<Str, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Ok(s(""));
+    }
+    Ok(s(&git_line(
+        &dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )))
+}
+
+/// Describes a commit in a line: its short id and subject.
+pub fn git_describe(dir: Str, rev: Str) -> Result<Str, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Ok(s(""));
+    }
+    Ok(s(&git_line(
+        &dir,
+        &["log", "-1", "--format=%h %s", &rev, "--"],
+    )))
+}
+
+/// Lists the files under dir at commit rev, relative to dir, sorted.
+pub fn git_files(dir: Str, rev: Str) -> Result<List<Str>, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Ok(List::default());
+    }
+    let out = git(
+        &dir,
+        &["ls-tree", "-r", "-z", "--name-only", &rev, "--", "."],
+    )
+    .unwrap_or_default();
+    let mut names: Vec<String> = out
+        .split(|&b| b == 0)
+        .filter(|x| !x.is_empty())
+        .map(|x| String::from_utf8_lossy(x).into_owned())
+        .collect();
+    names.sort();
+    Ok(names.iter().map(|p| s(p)).collect())
+}
+
+/// Reads each of the files at paths, relative to dir, at commit rev; ""
+/// for one that isn't there.
+pub fn git_show_all(dir: Str, rev: Str, paths: List<Str>) -> Result<List<Str>, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Ok(paths.iter().map(|_| s("")).collect());
+    }
+    Ok(paths
+        .iter()
+        .map(|p| {
+            let spec = format!("{rev}:./{p}");
+            git(&dir, &["show", &spec])
+                .map(|o| String::from_utf8_lossy(&o).into_owned())
+                .unwrap_or_default()
+                .into()
+        })
+        .collect())
 }

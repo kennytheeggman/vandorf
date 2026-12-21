@@ -29,8 +29,8 @@
         "@@ -1,4 +1,4 @@",
         " proc P(n: int): int {",
         " \tfunc A(n: int): int;",
-        "+\tP -> A(n = );",
         "-\tP -> A(n = this.n);",
+        "+\tP -> A(n = );",
         " }"
       ]
     }

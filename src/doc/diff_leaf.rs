@@ -498,7 +498,7 @@ fn line_ops(a: &[&str], b: &[&str]) -> Vec<(char, usize, usize)> {
                 ops.push((' ', pre + i, pre + j));
                 i += 1;
                 j += 1;
-            } else if j < m && (i == n || lcs[i][j + 1] >= lcs[i + 1][j]) {
+            } else if j < m && (i == n || lcs[i][j + 1] > lcs[i + 1][j]) {
                 ops.push(('+', pre + i, pre + j));
                 j += 1;
             } else {

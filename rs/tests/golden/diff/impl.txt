@@ -50,11 +50,11 @@
       "mark": "changed",
       "text": [
         "@@ -1,4 +1,4 @@",
-        "+/// Doubles, saturating.",
         "-/// Doubles.",
+        "+/// Doubles, saturating.",
         " pub fn double(x: i64) -> Result<i64, String> {",
-        "+    Ok(x.saturating_mul(2))",
         "-    Ok(x * 2)",
+        "+    Ok(x.saturating_mul(2))",
         " }"
       ],
       "func": "Double"
