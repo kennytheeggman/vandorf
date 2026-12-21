@@ -410,7 +410,9 @@ markdown (tables, task lists and code blocks with a copy button; links open
 only for http, https and mailto, and nothing it writes becomes HTML), its
 thinking and tool calls as one-line labels that open to show the rest
 (diffs and output), shimmering while they're under way, a running tool
-call with a spinner and a clock, and a Thinking row whenever the agent is
+call with a spinner and a clock, a run of tool calls with nothing between
+them as one label saying what they did ("Read 3 files, ran 2 commands",
+from each call's kind, the one running beside it) that opens to show them, and a Thinking row whenever the agent is
 working on nothing it has shown yet (a model's thought often comes late,
 summarized, or not at all), how long each turn took, its plan and
 permission prompts.

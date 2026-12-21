@@ -64,7 +64,7 @@ details[open] > summary .chev{ transform:rotate(90deg) }
 .tool .st.failed{ color:var(--err) }
 /* A running tool call's spinner, where its check mark will be. */
 .tool .st .spin{ display:none; width:10px; height:10px; border:1.5px solid var(--line); border-top-color:var(--ink); border-radius:50%; animation:spin .8s linear infinite }
-.tool.running .st .spin{ display:inline-block }
+.tool.running > summary .st .spin{ display:inline-block }
 @keyframes spin{ to{ transform:rotate(360deg) } }
 /* The row that says the agent is thinking before it says anything: no
    thought to show (yet), so nothing to open. */
@@ -72,11 +72,11 @@ details[open] > summary .chev{ transform:rotate(90deg) }
 /* What's under way in a turn shimmers, a band of light through its text: a
    tool call that's running, and thinking until the next thing comes. It's
    how the page says it's working, so it runs under reduced motion too. */
-.tool.running .title, .tool.running .kind, .think.live > summary .label{
+.tool.running > summary .title, .tool.running > summary .kind, .tool.running > summary .now, .think.live > summary .label{
   background:linear-gradient(90deg, var(--mut) 0%, var(--mut) 38%, var(--ink) 50%, var(--mut) 62%, var(--mut) 100%);
   background-size:300% 100%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
   animation:shimmer 2s linear infinite }
-.tool.running .title code{ background:none; -webkit-text-fill-color:transparent }
+.tool.running > summary .title code, .tool.running > summary .now code{ background:none; -webkit-text-fill-color:transparent }
 @keyframes shimmer{ from{ background-position:100% 0 } to{ background-position:0 0 } }
 .turn-time{ color:var(--mut); font-size:11.5px; margin:6px 0 12px }
 .tool .title{ color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
@@ -84,7 +84,15 @@ details[open] > summary .chev{ transform:rotate(90deg) }
 .tool .kind{ flex:none; font-size:11px }
 /* A running tool call's clock: how long it's been running. */
 .tool .clock{ flex:none; display:none; font:11px var(--mono); color:var(--mut) }
-.tool.running .clock{ display:inline }
+.tool.running > summary .clock{ display:inline }
+/* A run of tool calls with nothing between them: one label that says what
+   they did ("Read 3 files, ran 2 commands"), with the call running now
+   beside it, that opens to show the calls, each a label of its own. */
+.group > summary .title{ flex:none; max-width:60% }
+.group > summary .now{ display:none; color:var(--mut); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.group.running:not([open]) > summary .now{ display:inline }
+.group > .items{ margin:2px 0 6px 5px; padding:0 0 0 12px; border-left:2px solid var(--line) }
+.group > .items > .tool{ margin:2px 0 }
 .tool .body{ color:var(--ink) }
 pre{ margin:4px 0; font:11.5px/1.4 var(--mono); white-space:pre-wrap; word-wrap:break-word; max-height:320px; overflow:auto }
 .diff .path{ font:600 11.5px var(--mono); margin-top:4px }
@@ -541,12 +549,81 @@ function tool(u, update){
     t.kind = sum.appendChild(el('span', 'kind'));
     node.clock = sum.appendChild(el('span', 'clock')); node.start = st.at;
     t.body = node.appendChild(el('div', 'body'));
+    node.t = t;
     st.tools[u.toolCallId] = t;
-    add(node);
+    join(t);
     st.last = null;
   }
   Object.keys(u).forEach(function(k){ if (k !== 'sessionUpdate' && (u[k] !== undefined)) t.data[k] = u[k]; });
   drawTool(t);
+  if (t.group) drawGroup(t.group);
+}
+/* The last thing in the chat, but the Thinking row that stands in for
+   what's to come. */
+function lastItem(){
+  var n = log.lastElementChild;
+  return n && n === st.wait ? n.previousElementSibling : n;
+}
+/* A new tool call: into the group just before it, or with the call just
+   before it into a new group, or on its own. */
+function join(t){
+  var prev = lastItem();
+  if (prev && prev.classList.contains('group')){ prev.items.appendChild(t.node); t.group = prev; prev.tools.push(t); }
+  else if (prev && prev.t && !prev.t.group){
+    var g = el('details', 'tool group'), sum = g.appendChild(el('summary'));
+    sum.appendChild(el('span', 'chev'));
+    g.st = sum.appendChild(el('span', 'st'));
+    g.what = sum.appendChild(el('span', 'title'));
+    g.now = sum.appendChild(el('span', 'now'));
+    g.clock = sum.appendChild(el('span', 'clock'));
+    g.items = g.appendChild(el('div', 'items'));
+    g.tools = [prev.t, t];
+    log.insertBefore(g, prev);
+    g.items.appendChild(prev); g.items.appendChild(t.node);
+    prev.t.group = t.group = g;
+  }
+  else add(t.node);
+}
+/* What a group's calls did, by kind, in the order they first came:
+   "Read 3 files, ran 2 commands". */
+var KINDS = {
+  read: ['Read', 'file'], edit: ['Edited', 'file'], delete: ['Deleted', 'file'], move: ['Moved', 'file'],
+  search: ['Searched', 'time'], execute: ['Ran', 'command'], fetch: ['Fetched', 'page'], think: ['Thought', 'time'],
+  switch_mode: ['Switched mode', 'time'], other: ['Used', 'tool']
+};
+function summary(tools){
+  var order = [], n = {};
+  tools.forEach(function(t){
+    var k = KINDS[t.data.kind] ? t.data.kind : 'other';
+    if (!n[k]){ n[k] = 0; order.push(k); }
+    n[k]++;
+  });
+  return order.map(function(k, i){
+    var v = KINDS[k], c = n[k];
+    var s = k === 'switch_mode' ? v[0] + (c > 1 ? ' ' + c + ' times' : '') :
+            k === 'search' || k === 'think' ? v[0] + (c > 1 ? ' ' + c + ' times' : '') :
+            v[0] + ' ' + c + ' ' + v[1] + (c === 1 ? '' : 's');
+    return i ? s[0].toLowerCase() + s.slice(1) : s;
+  }).join(', ');
+}
+/* A group's label: what its calls did; while one runs, that one (its
+   title and clock, shimmering) beside it; after, failed if any did. It
+   opens by itself, once, when one of its calls fails. */
+function drawGroup(g){
+  var live = g.tools.filter(function(t){ return t.node.classList.contains('running'); });
+  var failed = g.tools.some(function(t){ return t.data.status === 'failed'; });
+  g.what.textContent = summary(g.tools);
+  g.classList.toggle('running', live.length > 0);
+  g.st.className = 'st ' + (live.length ? 'in_progress' : failed ? 'failed' : 'completed');
+  var done = g.tools.every(function(t){ return t.data.status === 'completed' || t.data.status === 'failed'; });
+  g.st.replaceChildren(live.length ? el('span', 'spin') : failed ? '✕' : done ? '✓' : '');
+  g.now.replaceChildren();
+  if (live.length){
+    var cur = live[live.length - 1];
+    MD.inline((cur.data.title || cur.data.kind || 'tool').split('\n')[0], g.now);
+    g.start = cur.node.start; clock(g);
+  }
+  if (failed && !g.opened){ g.opened = true; g.open = true; }
 }
 function plan(entries){
   var p = $('plan'); p.innerHTML = '';
@@ -597,7 +674,10 @@ function permission(m){
   var key = JSON.stringify(m.id), p = m.params || {}, call = p.toolCall || {};
   var box = el('div', 'ask');
   box.appendChild(el('div', 'q', 'The agent wants to: ' + (call.title || call.kind || 'do something')));
-  if (call.toolCallId && st.tools[call.toolCallId]) st.tools[call.toolCallId].node.open = true;
+  if (call.toolCallId && st.tools[call.toolCallId]){
+    var asked = st.tools[call.toolCallId];
+    asked.node.open = true; if (asked.group) asked.group.open = true;
+  }
   var opts = box.appendChild(el('div', 'opts'));
   (p.options || []).forEach(function(o){
     var b = el('button', /^allow/.test(o.kind) ? 'primary' : 'outline', o.name || o.optionId);
@@ -661,7 +741,10 @@ function busy(){
   $('stop').style.display = n ? '' : 'none';
   clearInterval(ticking); ticking = null;
   if (n) ticking = setInterval(function(){ log.querySelectorAll('.tool.running').forEach(clock); }, 1000);
-  else log.querySelectorAll('.tool.running').forEach(function(t){ t.classList.remove('running'); });
+  else {
+    log.querySelectorAll('.tool.running').forEach(function(t){ t.classList.remove('running'); });
+    log.querySelectorAll('.group').forEach(drawGroup);
+  }
   waiting();
 }
 function clock(node){ if (node.classList.contains('running')) node.clock.textContent = took(Date.now() - node.start); }
