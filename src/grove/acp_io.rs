@@ -79,7 +79,7 @@ struct State {
     /// Requests seen, by ("in" | "out", id as JSON text).
     asked: HashMap<(&'static str, String), Asked>,
     log: Vec<Logged>,
-    /// Open sessions' modes.
+    /// Open sessions' state: {"modes", "configOptions"}.
     sessions: HashMap<String, Value>,
     /// Permission requests waiting for an answer, by session.
     asks: HashMap<String, Vec<String>>,
@@ -496,12 +496,22 @@ fn note(st: &mut State, dir: &'static str, m: &Value) -> Option<String> {
                     },
                 );
             }
-            if method == "session/update"
-                && m["params"]["update"]["sessionUpdate"] == "current_mode_update"
-            {
-                if let Some(modes) = st.sessions.get_mut(&session) {
-                    if modes.is_object() {
-                        modes["currentModeId"] = m["params"]["update"]["currentModeId"].clone();
+            // The session's state as grove keeps it, kept current: its mode,
+            // and its config options (model, effort, ...) as the agent last
+            // gave them.
+            if method == "session/update" {
+                let u = &m["params"]["update"];
+                if let Some(state) = st.sessions.get_mut(&session) {
+                    match u["sessionUpdate"].as_str() {
+                        Some("current_mode_update") if state["modes"].is_object() => {
+                            state["modes"]["currentModeId"] = u["currentModeId"].clone();
+                        }
+                        Some("config_option_update")
+                            if state.is_object() && u["configOptions"].is_array() =>
+                        {
+                            state["configOptions"] = u["configOptions"].clone();
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -629,18 +639,20 @@ pub fn await_init(key: Str) -> Result<ResString, String> {
     }
 }
 
-/// Keeps a session as open in key's process, with its modes (JSON text).
-pub fn opened(key: Str, session: Str, modes: Str) -> Result<bool, String> {
+/// Keeps a session as open in key's process, with its state (JSON text,
+/// StateOf).
+pub fn opened(key: Str, session: Str, state: Str) -> Result<bool, String> {
     let Some(b) = bridge(&key) else {
         return Ok(false);
     };
-    b.lock().sessions.insert(session.to_string(), parse(&modes));
+    b.lock().sessions.insert(session.to_string(), parse(&state));
     Ok(true)
 }
 
-/// The modes kept for a session open in key's process, as JSON text, with
-/// the current mode as the agent last said; "" if it isn't open there.
-pub fn modes(key: Str, session: Str) -> Result<Str, String> {
+/// The state kept for a session open in key's process, as JSON text
+/// ({"modes", "configOptions"}, current as the agent last said); "" if it
+/// isn't open there.
+pub fn state(key: Str, session: Str) -> Result<Str, String> {
     Ok(bridge(&key)
         .and_then(|b| b.lock().sessions.get(&*session).map(Value::to_string))
         .unwrap_or_default()

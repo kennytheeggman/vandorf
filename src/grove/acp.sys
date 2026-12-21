@@ -18,12 +18,13 @@
 // only, and turns down terminal/* and the other requests it doesn't serve.
 // Permission requests wait on the stream for the page's answer.
 //
-//   POST /api/acp/open {idea, agent, session}        the session (new if ""), its modes
+//   POST /api/acp/open {idea, agent, session}        the session (new if ""), its modes and options
 //   GET  /api/acp/read?idea=&agent=&session=&from=&epoch=   the stream from an offset
-//   POST /api/acp/prompt {idea, agent, session, text}
+//   POST /api/acp/prompt {idea, agent, session, prompt | text}   prompt: ACP content blocks
 //   POST /api/acp/cancel {idea, agent, session}      cancels the turn and its permission requests
 //   POST /api/acp/permission {idea, agent, session, id, option}   answers one ("" cancels it)
 //   POST /api/acp/mode {idea, agent, session, mode}
+//   POST /api/acp/config {idea, agent, session, config, value}   a config option: model, effort, ...
 
 // The next message for a process's pump: direction "in" (from the agent) or
 // "out" (queued for it), or "" once the process is gone and its messages
@@ -68,11 +69,13 @@ interface Acp {
 	// Waits up to two minutes for key's process to be initialized: the
 	// result of initialize, as JSON text, or why there's none.
 	func Await(key: string): Res<string> = "acp_io.rs:await_init";
-	// Keeps a session as open in key's process, with its modes (JSON text).
-	func Opened(key: string, session: string, modes: string): bool = "acp_io.rs:opened";
-	// The modes kept for a session open in key's process, as JSON text, with
-	// the current mode as the agent last said; "" if it isn't open there.
-	func Modes(key: string, session: string): string = "acp_io.rs:modes";
+	// Keeps a session as open in key's process, with its state (JSON text,
+	// StateOf).
+	func Opened(key: string, session: string, state: string): bool = "acp_io.rs:opened";
+	// The state kept for a session open in key's process, as JSON text
+	// ({"modes", "configOptions"}, current as the agent last said); "" if it
+	// isn't open there.
+	func State(key: string, session: string): string = "acp_io.rs:state";
 	// A session's stream from offset from, waiting up to 20 s for some, as
 	// JSON text: {"ok", "events": [{"dir", "msg", "at"}], "next", "epoch",
 	// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
@@ -128,8 +131,10 @@ func TitleIn(list: string, session: string): string = "bridge_leaf.rs:title_in";
 func NewSessionParams(cwd: string): string = "bridge_leaf.rs:new_session_params";
 // session/load's params: the session, the worktree as cwd, no MCP servers.
 func LoadSessionParams(cwd: string, session: string): string = "bridge_leaf.rs:load_session_params";
-// session/prompt's params: the session and text, as one text block.
-func PromptParams(session: string, text: string): string = "bridge_leaf.rs:prompt_params";
+// session/prompt's params from the page's request (JSON text): its
+// "prompt", ACP content blocks (text, image, resource, resource_link; any
+// other kind is left out), or else its "text" as one text block.
+func PromptParams(session: string, body: string): string = "bridge_leaf.rs:prompt_params";
 // {"sessionId"}: session/cancel's params.
 func SessionParams(session: string): string = "bridge_leaf.rs:session_params";
 // session/set_mode's params.
@@ -141,13 +146,20 @@ func ModeUpdate(session: string, mode: string): string = "bridge_leaf.rs:mode_up
 func PermissionAnswer(id: string, option: string): string = "bridge_leaf.rs:permission_answer";
 // The sessionId of session/new's result, or "".
 func SessionOf(result: string): string = "bridge_leaf.rs:session_of";
-// The modes of a session/new or session/load result, as JSON text, null
-// without.
-func ModesOf(result: string): string = "bridge_leaf.rs:modes_of";
+// What grove keeps of a session from its session/new or session/load
+// result, as JSON text: {"modes", "configOptions"}, each null without.
+func StateOf(result: string): string = "bridge_leaf.rs:state_of";
+// session/set_config_option's params: a select's value.
+func ConfigParams(session: string, config: string, value: string): string = "bridge_leaf.rs:config_params";
+// A session/update for the stream with the session's config options as
+// set_config_option's result gives them.
+func ConfigUpdate(session: string, result: string): string = "bridge_leaf.rs:config_update";
 // What opening a session answers: {"ok": true, "session", "title" (the
-// session's, "" if it has none yet), "modes", "agent" (initialize's
-// agentInfo), "load" (whether it loads sessions)}.
-func OpenAnswer(session: string, title: string, modes: string, init: string): string = "bridge_leaf.rs:open_answer";
+// session's, "" if it has none yet), "modes", "configOptions" (from its
+// state), "prompt" (initialize's promptCapabilities: what a prompt can
+// carry besides text), "agent" (initialize's agentInfo), "load" (whether
+// it loads sessions)}.
+func OpenAnswer(session: string, title: string, state: string, init: string): string = "bridge_leaf.rs:open_answer";
 // Answers 200 with a JSON text as it is.
 func RawApi(body: string): HttpResponse = "bridge_leaf.rs:raw_api";
 
@@ -248,28 +260,28 @@ proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): R
 		Ok(init) -> switch {
 			(InitProblem(init = init) != "") -> id(Err(GroveErr(msg = It.name + ": " + InitProblem(init = init)))),
 			(AcpOpen.s.session == "") -> Acp.Call(key = At.key, method = "session/new", params = NewSessionParams(cwd = At.wt)) as New,
-			else -> Acp.Modes(key = At.key, session = AcpOpen.s.session)
+			else -> Acp.State(key = At.key, session = AcpOpen.s.session)
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot start " + It.name + ": " + e.msg)))
 	};
 	New switch {
 		Ok(res) -> switch {
 			(SessionOf(result = res) == "") -> id(Err(GroveErr(msg = It.name + " gave no sessionId for a new session"))),
-			else -> id({ session = SessionOf(result = res), modes = ModesOf(result = res) }) as Got
+			else -> id({ session = SessionOf(result = res), state = StateOf(result = res) }) as Got
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot start a session: " + e.msg)))
 	};
-	Acp.Modes switch {
-		(this != "") -> id({ session = AcpOpen.s.session, modes = this }) as Got,
+	Acp.State switch {
+		(this != "") -> id({ session = AcpOpen.s.session, state = this }) as Got,
 		(!CanLoad(init = UnwrapR2(r = Acp.Await))) -> id(Err(GroveErr(msg = It.name + " can't load sessions: this chat can't be reopened"))),
 		else -> Acp.Call(key = At.key, method = "session/load", params = LoadSessionParams(cwd = At.wt, session = AcpOpen.s.session)) as Load
 	};
 	Load switch {
-		Ok(res) -> id({ session = AcpOpen.s.session, modes = ModesOf(result = res) }) as Got,
+		Ok(res) -> id({ session = AcpOpen.s.session, state = StateOf(result = res) }) as Got,
 		Err(e) -> id(Err(GroveErr(msg = "cannot load the session: " + e.msg)))
 	};
-	Got -> Acp.Opened(key = At.key, session = this.session, modes = this.modes);
-	Acp.Opened -> Acp.Modes(key = At.key, session = Got.session) as Now;
+	Got -> Acp.Opened(key = At.key, session = this.session, state = this.state);
+	Acp.Opened -> Acp.State(key = At.key, session = Got.session) as Now;
 	Now switch {
 		(AcpOpen.s.session == "" || !CanList(init = UnwrapR2(r = Acp.Await))) -> id("") as Title,
 		else -> Acp.Call(key = At.key, method = "session/list", params = ListParams(cwd = At.wt)) as Listed
@@ -278,7 +290,7 @@ proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): R
 		Ok(res) -> id(TitleIn(list = res, session = Got.session)) as Title,
 		Err(_) -> id("") as Title
 	};
-	Title -> id(Ok(OpenAnswer(session = Got.session, title = this, modes = Now, init = UnwrapR2(r = Acp.Await))));
+	Title -> id(Ok(OpenAnswer(session = Got.session, title = this, state = Now, init = UnwrapR2(r = Acp.Await))));
 }
 
 // The key of an agent's process in an idea's worktree, whether or not it
@@ -316,7 +328,8 @@ proc AcpGate(req: HttpRequest): AcpLetIn {
 }
 
 // Serves POST /api/acp/open {idea, agent, session}: opens the section's
-// session (AcpOpen), answering {ok, session, title, modes, agent, load}.
+// session (AcpOpen), answering {ok, session, title, modes, configOptions,
+// prompt, agent, load}.
 proc AcpOpenRoute(req: HttpRequest): HttpResponse {
 	AcpOpenRoute -> TermGate(req = this.req);
 	TermGate switch {
@@ -355,16 +368,17 @@ proc AcpReadRoute(req: HttpRequest): HttpResponse {
 // q[k], or "".
 func QueryOr(q: map[string]string, k: string): string = "bridge_leaf.rs:query_or";
 
-// Serves POST /api/acp/prompt {idea, agent, session, text}: sends the text
-// as a prompt turn (session/prompt), answering its request id; the turn's
-// end comes on the stream, as the answer to it.
+// Serves POST /api/acp/prompt {idea, agent, session, prompt | text}: sends
+// a prompt turn (session/prompt) of the ACP content blocks in prompt (text,
+// images, files embedded as resources), or of the text, answering its
+// request id; the turn's end comes on the stream, as the answer to it.
 proc AcpPromptRoute(req: HttpRequest): HttpResponse {
 	AcpPromptRoute -> AcpGate(req = this.req);
 	AcpGate switch {
 		Stop(r) -> id(r),
 		Go(w) -> switch {
 			(StrOr(j = w.j, key = "session", d = "") == "") -> id(ApiErr(msg = "no session")),
-			else -> Acp.Send(key = w.key, method = "session/prompt", params = PromptParams(session = StrOr(j = w.j, key = "session", d = ""), text = StrOr(j = w.j, key = "text", d = "")))
+			else -> Acp.Send(key = w.key, method = "session/prompt", params = PromptParams(session = StrOr(j = w.j, key = "session", d = ""), body = Compact(j = w.j)))
 		}
 	};
 	Acp.Send switch {
@@ -429,4 +443,22 @@ proc AcpModeRoute(req: HttpRequest): HttpResponse {
 		Err(e) -> id(ApiErr(msg = e.msg))
 	};
 	Acp.Queue -> id(Answer(r = this, key = "mode"));
+}
+
+// Serves POST /api/acp/config {idea, agent, session, config, value}: sets
+// one of the session's config options (session/set_config_option), such as
+// its model or effort, and once the agent has, says so on the stream with
+// the options as it gives them back.
+proc AcpConfigRoute(req: HttpRequest): HttpResponse {
+	AcpConfigRoute -> AcpGate(req = this.req);
+	AcpGate switch {
+		Stop(r) -> id(r),
+		Go(w) -> id(w) as W
+	};
+	W -> Acp.Call(key = this.key, method = "session/set_config_option", params = ConfigParams(session = StrOr(j = this.j, key = "session", d = ""), config = StrOr(j = this.j, key = "config", d = ""), value = StrOr(j = this.j, key = "value", d = "")));
+	Acp.Call switch {
+		Ok(res) -> Acp.Queue(key = W.key, direction = "in", msg = ConfigUpdate(session = StrOr(j = W.j, key = "session", d = ""), result = res)),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Acp.Queue -> id(Answer(r = this, key = "config"));
 }

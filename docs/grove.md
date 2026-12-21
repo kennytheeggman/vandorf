@@ -490,17 +490,25 @@ offered:
 
 - `POST /api/acp/open {idea, agent, session}`: the section's session (a new
   one for `""`), started or loaded as above; answers `{session, title,
-  modes, agent, load}`, the title, for a session that isn't new, from
+  modes, configOptions, prompt, agent, load}` (`prompt` the agent's
+  `promptCapabilities`; modes and options as the agent last gave them), the
+  title, for a session that isn't new, from
   `session/list` where the agent lists sessions: a loaded session's replay
   doesn't carry it.
 - `GET /api/acp/read?idea=&agent=&session=&from=&epoch=`: the stream from an
   offset, waiting up to 20 s for something: `{events: [{dir, msg, at}], next,
   epoch, closed}`, `at` when grove passed the message on (ms since the
   epoch), so a page can time a turn it didn't see start.
-- `POST /api/acp/prompt {idea, agent, session, text}`, `/api/acp/cancel
-  {idea, agent, session}`, `/api/acp/permission {idea, agent, session, id,
-  option}` (`""` cancels it) and `/api/acp/mode {idea, agent, session,
-  mode}`.
+- `POST /api/acp/prompt {idea, agent, session, prompt}`: a turn of ACP
+  content blocks (text, image, resource, resource_link; others are left
+  out), or `{.., text}` for text alone.
+- `POST /api/acp/config {idea, agent, session, config, value}`: sets a
+  session config option (`session/set_config_option`), such as the model;
+  the options the agent gives back go on the stream as a
+  `config_option_update`.
+- `/api/acp/cancel {idea, agent, session}`, `/api/acp/permission {idea,
+  agent, session, id, option}` (`""` cancels it) and `/api/acp/mode {idea,
+  agent, session, mode}`.
 
 Not yet: continuing a session started elsewhere (a `claude` in a
 terminal), since nothing in ACP says whether another program has it open;

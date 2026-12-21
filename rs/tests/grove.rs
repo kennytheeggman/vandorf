@@ -1207,6 +1207,7 @@ fn fake_acp_agent() {
     };
     let chunk = |sid: &str, kind: &str, text: &str| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}});
     let modes = json!({"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "auto", "name": "Auto"}]});
+    let options = |model: &str| json!([{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": model, "options": [{"value": "small", "name": "Small"}, {"value": "big", "name": "Big"}]}]);
     let mut next_id = 100;
     let mut sessions = 0;
     let mut cancelled_early = false;
@@ -1236,14 +1237,14 @@ fn fake_acp_agent() {
                 assert_eq!(params["protocolVersion"], 1);
                 assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], true);
                 assert_eq!(params["clientCapabilities"]["terminal"], false);
-                reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
+                reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}}, "promptCapabilities": {"image": true, "embeddedContext": true}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
             }
             "session/new" => {
                 sessions += 1;
                 let sid = format!("s{sessions}-{}", std::process::id());
                 std::fs::write(dir.join(format!("{sid}.jsonl")), "").unwrap();
                 std::fs::write(dir.join(format!("{sid}.cwd")), params["cwd"].as_str().unwrap()).unwrap();
-                reply(json!({"sessionId": sid, "modes": modes}))
+                reply(json!({"sessionId": sid, "modes": modes, "configOptions": options("small")}))
             }
             "session/load" => {
                 let sid = params["sessionId"].as_str().unwrap();
@@ -1271,6 +1272,10 @@ fn fake_acp_agent() {
                 reply(json!({"sessions": list}))
             }
             "session/set_mode" => reply(json!({})),
+            "session/set_config_option" => {
+                assert_eq!(params["configId"], "model");
+                reply(json!({"configOptions": options(params["value"].as_str().unwrap())}))
+            }
             "session/cancel" => cancelled_early = true,
             "session/prompt" => {
                 let sid = params["sessionId"].as_str().unwrap().to_string();
@@ -1281,6 +1286,8 @@ fn fake_acp_agent() {
                 let mut stop = "end_turn";
                 let said = match verb {
                     "hello" => format!("hi: {text}"),
+                    // The kinds of block the prompt came as.
+                    "blocks" => format!("blocks: {}", params["prompt"].as_array().unwrap().iter().map(|b| b["type"].as_str().unwrap_or("?")).collect::<Vec<_>>().join(",")),
                     "read" => {
                         let r = ask(&mut lines, "fs/read_text_file", json!({"sessionId": sid, "path": a}), &mut cancelled);
                         r["result"]["content"].as_str().map_or_else(|| format!("error: {}", r["error"]["message"]), |c| format!("content: {c}"))
@@ -1444,6 +1451,8 @@ fn agents_chat_over_acp() {
     assert_eq!(open["agent"]["name"], "fake");
     assert_eq!(open["load"], true);
     assert_eq!(open["title"], "", "a new session has no title yet");
+    assert_eq!(open["prompt"]["image"], true, "what a prompt can carry: {open}");
+    assert_eq!(open["configOptions"][0]["currentValue"], "small", "{open}");
     assert_eq!(std::fs::read_to_string(fake.join(format!("{sid}.cwd"))).unwrap(), wt.display().to_string());
     let mut from = 0;
 
@@ -1454,6 +1463,7 @@ fn agents_chat_over_acp() {
     let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
     assert_eq!(ev[0]["dir"], "out");
     assert_eq!(ev[0]["msg"]["method"], "session/prompt");
+    assert_eq!(ev[0]["msg"]["params"]["prompt"], json!([{"type": "text", "text": "hello there"}]), "text alone is one text block");
     assert!(ev.windows(2).all(|w| w[0]["at"].as_u64().unwrap() <= w[1]["at"].as_u64().unwrap()), "each event says when it passed, in order: {ev:?}");
     assert_eq!(said(&ev), "hi: hello there");
     assert_eq!(status_soon(port, &a, "done"), ("done".into(), "".into()));
@@ -1531,12 +1541,30 @@ fn agents_chat_over_acp() {
     acp_until(port, &token, &a, &sid, &mut from, turn_end);
     assert_eq!(status_soon(port, &a, "attention"), ("attention".into(), "the agent refused".into()));
 
+    // A prompt of content blocks: text, an image, a file embedded as a
+    // resource; a kind grove doesn't pass is left out.
+    let blocks = json!([
+        {"type": "text", "text": "blocks"},
+        {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
+        {"type": "resource", "resource": {"uri": "attachment:notes.txt", "mimeType": "text/plain", "text": "hello"}},
+        {"type": "audio", "mimeType": "audio/wav", "data": "AAAA"}
+    ]);
+    post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": sid, "prompt": blocks}));
+    let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
+    assert_eq!(said(&ev), "blocks: text,image,resource");
+    assert_eq!(ev[0]["msg"]["params"]["prompt"][1]["data"], "iVBORw0KGgo=", "the image as it was sent");
+
     // Modes: set, said on the stream, and kept for a reopened section,
     // which doesn't load the session again while it's open.
     assert_eq!(post("/api/acp/mode", json!({"idea": a, "agent": "fake", "session": sid, "mode": "auto"}))["ok"], true);
     acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["params"]["update"]["currentModeId"] == "auto");
+    // Config options, such as the model, likewise.
+    let set = post("/api/acp/config", json!({"idea": a, "agent": "fake", "session": sid, "config": "model", "value": "big"}));
+    assert_eq!(set["ok"], true, "{set}");
+    acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["params"]["update"]["sessionUpdate"] == "config_option_update" && e["msg"]["params"]["update"]["configOptions"][0]["currentValue"] == "big");
     let reopen = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": sid}));
     assert_eq!(reopen["modes"]["currentModeId"], "auto", "{reopen}");
+    assert_eq!(reopen["configOptions"][0]["currentValue"], "big", "{reopen}");
     assert_eq!(reopen["title"], format!("chat {sid}"), "its title, from session/list: {reopen}");
     let all = acp_read(port, &token, &a, &sid, 0, 0);
     assert!(!all["events"].as_array().unwrap().iter().any(|e| e["msg"]["params"]["update"]["sessionUpdate"] == "user_message_chunk"), "not replayed");

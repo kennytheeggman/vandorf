@@ -152,9 +152,46 @@ pub fn load_session_params(cwd: Str, session: Str) -> Result<Str, String> {
     to_text(json!({ "sessionId": &*session, "cwd": &*cwd, "mcpServers": [] }))
 }
 
-/// session/prompt's params: the session and text, as one text block.
-pub fn prompt_params(session: Str, text: Str) -> Result<Str, String> {
-    to_text(json!({ "sessionId": &*session, "prompt": [{ "type": "text", "text": &*text }] }))
+/// session/prompt's params from the page's request (JSON text): its
+/// "prompt", ACP content blocks (text, image, resource, resource_link; any
+/// other kind is left out), or else its "text" as one text block.
+pub fn prompt_params(session: Str, body: Str) -> Result<Str, String> {
+    let b = parse(&body);
+    let blocks: Vec<Value> = b["prompt"]
+        .as_array()
+        .map(|xs| {
+            xs.iter()
+                .filter(|x| {
+                    matches!(
+                        x["type"].as_str(),
+                        Some("text" | "image" | "resource" | "resource_link")
+                    )
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let blocks = if blocks.is_empty() {
+        vec![json!({ "type": "text", "text": b["text"].as_str().unwrap_or("") })]
+    } else {
+        blocks
+    };
+    to_text(json!({ "sessionId": &*session, "prompt": blocks }))
+}
+
+/// session/set_config_option's params: a select's value.
+pub fn config_params(session: Str, config: Str, value: Str) -> Result<Str, String> {
+    to_text(json!({ "sessionId": &*session, "configId": &*config, "value": &*value }))
+}
+
+/// A session/update for the stream with the session's config options as
+/// set_config_option's result gives them.
+pub fn config_update(session: Str, result: Str) -> Result<Str, String> {
+    to_text(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": { "sessionId": &*session, "update": { "sessionUpdate": "config_option_update", "configOptions": parse(&result)["configOptions"].clone() } }
+    }))
 }
 
 /// {"sessionId"}: session/cancel's params.
@@ -192,22 +229,32 @@ pub fn session_of(result: Str) -> Result<Str, String> {
     Ok(parse(&result)["sessionId"].as_str().unwrap_or("").into())
 }
 
-/// The modes of a session/new or session/load result, as JSON text, null
-/// without.
-pub fn modes_of(result: Str) -> Result<Str, String> {
-    to_text(parse(&result)["modes"].clone())
+/// What grove keeps of a session from its session/new or session/load
+/// result, as JSON text: {"modes", "configOptions"}, each null without.
+pub fn state_of(result: Str) -> Result<Str, String> {
+    let r = parse(&result);
+    to_text(json!({ "modes": r["modes"].clone(), "configOptions": r["configOptions"].clone() }))
 }
 
 /// What opening a session answers: {"ok": true, "session", "title" (the
-/// session's, "" if it has none yet), "modes", "agent" (initialize's
-/// agentInfo), "load" (whether it loads sessions)}.
-pub fn open_answer(session: Str, title: Str, modes: Str, init: Str) -> Result<Str, String> {
+/// session's, "" if it has none yet), "modes", "configOptions" (from its
+/// state), "prompt" (initialize's promptCapabilities: what a prompt can
+/// carry besides text), "agent" (initialize's agentInfo), "load" (whether
+/// it loads sessions)}.
+pub fn open_answer(session: Str, title: Str, state: Str, init: Str) -> Result<Str, String> {
     let i = parse(&init);
+    let st = parse(&state);
+    let prompt = match &i["agentCapabilities"]["promptCapabilities"] {
+        Value::Object(_) => i["agentCapabilities"]["promptCapabilities"].clone(),
+        _ => json!({}),
+    };
     to_text(json!({
         "ok": true,
         "session": &*session,
         "title": &*title,
-        "modes": parse(&modes),
+        "modes": st["modes"].clone(),
+        "configOptions": st["configOptions"].clone(),
+        "prompt": prompt,
         "agent": i["agentInfo"].clone(),
         "load": i["agentCapabilities"]["loadSession"].as_bool().unwrap_or(false)
     }))
