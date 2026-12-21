@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "()"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.A",
               "type": 0,
               "label": "A",
               "sig": "(): int"
@@ -23,12 +25,14 @@
         {
           "nodes": [
             {
+              "id": "P.B",
               "type": 0,
               "label": "B",
               "sig": "(n: int): int",
               "branch": "joined"
             },
             {
+              "id": "P.B2",
               "type": 0,
               "label": "B2",
               "sublabel": "instance of B",
@@ -36,18 +40,21 @@
               "branch": "joined"
             },
             {
+              "id": "P.C",
               "type": 0,
               "label": "C",
               "sig": "(n: int): string",
               "branch": "joined"
             },
             {
+              "id": "P.S",
               "type": 0,
               "label": "S",
               "sig": "(n: int): void",
               "branch": "joined"
             },
             {
+              "id": "P.L",
               "type": 0,
               "label": "L",
               "sig": "(s: string): void",
@@ -58,6 +65,7 @@
         {
           "nodes": [
             {
+              "id": "P.D",
               "type": 0,
               "label": "D",
               "sig": "(b: int, b2: int, c: string): int"
@@ -67,6 +75,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.A",
           "type": 0,
           "source": [
             0,
@@ -80,6 +89,7 @@
           "call": "A()"
         },
         {
+          "id": "P.A|5|P.B",
           "type": 5,
           "source": [
             1,
@@ -94,6 +104,7 @@
           "args": "n = this"
         },
         {
+          "id": "P.A|5|P.B2",
           "type": 5,
           "source": [
             1,
@@ -108,6 +119,7 @@
           "args": "n = this + 1"
         },
         {
+          "id": "P.A|5|P.C",
           "type": 5,
           "source": [
             1,
@@ -122,6 +134,7 @@
           "args": "n = this"
         },
         {
+          "id": "P.A|5|P.S",
           "type": 5,
           "source": [
             1,
@@ -136,6 +149,7 @@
           "args": "n = 1"
         },
         {
+          "id": "P.A|5|P.L",
           "type": 5,
           "source": [
             1,
@@ -150,6 +164,7 @@
           "args": "s = \"x\""
         },
         {
+          "id": "P.B|6|P.D",
           "type": 6,
           "source": [
             2,
@@ -164,6 +179,7 @@
           "args": "b = this.B, b2 = this.B2, c = this.C"
         },
         {
+          "id": "P.B2|6|P.D",
           "type": 6,
           "source": [
             2,
@@ -178,6 +194,7 @@
           "args": "b = this.B, b2 = this.B2, c = this.C"
         },
         {
+          "id": "P.C|6|P.D",
           "type": 6,
           "source": [
             2,
@@ -192,6 +209,7 @@
           "args": "b = this.B, b2 = this.B2, c = this.C"
         },
         {
+          "id": "P.S|6|P.D",
           "type": 6,
           "source": [
             2,

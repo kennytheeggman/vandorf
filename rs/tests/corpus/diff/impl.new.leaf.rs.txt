@@ -1,0 +1,10 @@
+use crate::types::*;
+
+/// Doubles, saturating.
+pub fn double(x: i64) -> Result<i64, String> {
+    Ok(x.saturating_mul(2))
+}
+
+pub fn half(x: i64) -> Result<i64, String> {
+    Ok(x / 2)
+}

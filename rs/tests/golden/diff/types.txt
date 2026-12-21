@@ -1,0 +1,156 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1
+    },
+    "nodes": {
+      "added": 0,
+      "modified": 1,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 6
+  },
+  "procs": {
+    "P": {
+      "status": "changed",
+      "nodes": {
+        "P.P": {
+          "mark": "modified",
+          "was": {
+            "sublabel": "(p: Point, s: Shape, i: Ids, g: Gone, b: Box<int>)"
+          }
+        }
+      },
+      "edges": {},
+      "near": [],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "P.P",
+          "text": "~ P"
+        }
+      ]
+    }
+  },
+  "outside": [
+    {
+      "kind": "type",
+      "name": "Box",
+      "mark": "changed",
+      "text": [
+        "@@ -1,1 +1,1 @@",
+        "+type Box<T> = { v: T, n: int };",
+        "-type Box<T> = { v: T };"
+      ]
+    },
+    {
+      "kind": "type",
+      "name": "Fresh",
+      "mark": "added",
+      "text": [
+        "@@ -1,0 +1,1 @@",
+        "+type Fresh = { b: int };"
+      ]
+    },
+    {
+      "kind": "type",
+      "name": "Gone",
+      "mark": "removed",
+      "text": [
+        "@@ -1,1 +1,0 @@",
+        "-type Gone = { a: int };"
+      ]
+    },
+    {
+      "kind": "type",
+      "name": "Ids",
+      "mark": "changed",
+      "text": [
+        "@@ -1,1 +1,1 @@",
+        "+type Ids = []string;",
+        "-type Ids = []int;"
+      ]
+    },
+    {
+      "kind": "type",
+      "name": "Point",
+      "mark": "changed",
+      "text": [
+        "@@ -1,2 +1,2 @@",
+        "+// A point in the plane.",
+        "+type Point = { x: int, z: int, y: string };",
+        "-// A point.",
+        "-type Point = { x: int, y: int };"
+      ]
+    },
+    {
+      "kind": "type",
+      "name": "Shape",
+      "mark": "changed",
+      "text": [
+        "@@ -1,1 +1,1 @@",
+        "+type Shape = enum { Dot, Circle(int), Square(int) };",
+        "-type Shape = enum { Dot, Circle(int) };"
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "P.P",
+      "text": "~ P",
+      "proc": "P"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 0,
+      "text": "~ type Box"
+    },
+    {
+      "kind": "outside",
+      "mark": "added",
+      "outside": 1,
+      "text": "+ type Fresh"
+    },
+    {
+      "kind": "outside",
+      "mark": "removed",
+      "outside": 2,
+      "text": "− type Gone"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 3,
+      "text": "~ type Ids"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 4,
+      "text": "~ type Point"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 5,
+      "text": "~ type Shape"
+    }
+  ]
+}

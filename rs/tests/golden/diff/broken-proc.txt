@@ -1,0 +1,178 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1,
+      "unchecked": 3
+    },
+    "nodes": {
+      "added": 1,
+      "modified": 0,
+      "removed": 0
+    },
+    "edges": {
+      "added": 1,
+      "removed": 0
+    },
+    "outside": 3
+  },
+  "procs": {
+    "BadDecl": {
+      "status": "unchecked",
+      "errors": {
+        "new": "error: unknown type Missing\n  --> broken-proc.sys:13:17\n   |\n13 | proc BadDecl(n: Missing): int {\n   |                 ^^^^^^^"
+      },
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        "+proc BadDecl(n: Missing): int {",
+        "-proc BadDecl(n: int): int {",
+        " \tfunc A(n: int): int;",
+        " \tBadDecl -> A(n = this.n);",
+        " }"
+      ]
+    },
+    "Breaks": {
+      "status": "unchecked",
+      "errors": {
+        "new": "error: argument n of Breaks.A: expected int, found a string literal\n  --> broken-proc.sys:10:18\n   |\n10 |     Breaks -> A(n = \"oops\");\n   |                     ^^^^^^"
+      },
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        " proc Breaks(n: int): int {",
+        " \tfunc A(n: int): int;",
+        "+\tBreaks -> A(n = \"oops\");",
+        "-\tBreaks -> A(n = this.n);",
+        " }"
+      ]
+    },
+    "Fixed": {
+      "status": "unchecked",
+      "errors": {
+        "old": "error: argument n of Fixed.A: expected int, found a string literal\n  --> broken-proc.sys:23:17\n   |\n23 |     Fixed -> A(n = \"x\");\n   |                    ^^^"
+      },
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        " proc Fixed(n: int): int {",
+        " \tfunc A(n: int): int;",
+        "+\tFixed -> A(n = this.n);",
+        "-\tFixed -> A(n = \"x\");",
+        " }"
+      ]
+    },
+    "Good": {
+      "status": "changed",
+      "nodes": {
+        "Good.B": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Good.A|0|Good.B": {
+          "mark": "added"
+        }
+      },
+      "near": [
+        "Good.A"
+      ],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "added",
+          "id": "Good.B",
+          "text": "+ B"
+        }
+      ]
+    }
+  },
+  "outside": [
+    {
+      "kind": "proc",
+      "name": "BadDecl",
+      "mark": "unchecked",
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        "+proc BadDecl(n: Missing): int {",
+        "-proc BadDecl(n: int): int {",
+        " \tfunc A(n: int): int;",
+        " \tBadDecl -> A(n = this.n);",
+        " }"
+      ],
+      "proc": "BadDecl",
+      "errors": {
+        "new": "error: unknown type Missing\n  --> broken-proc.sys:13:17\n   |\n13 | proc BadDecl(n: Missing): int {\n   |                 ^^^^^^^"
+      }
+    },
+    {
+      "kind": "proc",
+      "name": "Breaks",
+      "mark": "unchecked",
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        " proc Breaks(n: int): int {",
+        " \tfunc A(n: int): int;",
+        "+\tBreaks -> A(n = \"oops\");",
+        "-\tBreaks -> A(n = this.n);",
+        " }"
+      ],
+      "proc": "Breaks",
+      "errors": {
+        "new": "error: argument n of Breaks.A: expected int, found a string literal\n  --> broken-proc.sys:10:18\n   |\n10 |     Breaks -> A(n = \"oops\");\n   |                     ^^^^^^"
+      }
+    },
+    {
+      "kind": "proc",
+      "name": "Fixed",
+      "mark": "unchecked",
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        " proc Fixed(n: int): int {",
+        " \tfunc A(n: int): int;",
+        "+\tFixed -> A(n = this.n);",
+        "-\tFixed -> A(n = \"x\");",
+        " }"
+      ],
+      "proc": "Fixed",
+      "errors": {
+        "old": "error: argument n of Fixed.A: expected int, found a string literal\n  --> broken-proc.sys:23:17\n   |\n23 |     Fixed -> A(n = \"x\");\n   |                    ^^^"
+      }
+    }
+  ],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "added",
+      "id": "Good.B",
+      "text": "+ B",
+      "proc": "Good"
+    },
+    {
+      "kind": "outside",
+      "mark": "unchecked",
+      "outside": 0,
+      "text": "~ proc BadDecl",
+      "proc": "BadDecl"
+    },
+    {
+      "kind": "outside",
+      "mark": "unchecked",
+      "outside": 1,
+      "text": "~ proc Breaks",
+      "proc": "Breaks"
+    },
+    {
+      "kind": "outside",
+      "mark": "unchecked",
+      "outside": 2,
+      "text": "~ proc Fixed",
+      "proc": "Fixed"
+    }
+  ]
+}

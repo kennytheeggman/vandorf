@@ -1,6 +1,7 @@
 //! Leaves for vcc's document layout (document.sys): grid updates and JSON.
 
 use crate::vcc::types::*;
+use std::collections::HashMap;
 
 fn err<T>(what: &str) -> Result<T, String> {
     Err(format!("doc leaf: {what}"))
@@ -83,7 +84,7 @@ pub fn fields(m: Map<Str, Json>) -> Result<List<JsonField>, String> {
         .collect())
 }
 
-fn field(key: &str, value: Json) -> JsonField {
+pub fn field(key: &str, value: Json) -> JsonField {
     JsonField {
         key: key.into(),
         value,
@@ -281,7 +282,7 @@ pub fn graph_of(n: NodeDecl) -> Result<Graph, String> {
     }
 }
 
-fn qual(n: &NodeDecl) -> String {
+pub fn qual(n: &NodeDecl) -> String {
     n.qual.iter().map(|s| &**s).collect::<Vec<_>>().join(".")
 }
 
@@ -315,13 +316,13 @@ fn interface_of(prog: &Program, n: i64) -> Option<String> {
 }
 
 /// `id1`, `id2`, ...: an id(..) without `as`.
-fn is_unnamed_id(name: &str) -> bool {
+pub fn is_unnamed_id(name: &str) -> bool {
     name.strip_prefix("id")
         .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A type as written.
-fn show_ty(t: &Type) -> String {
+pub fn show_ty(t: &Type) -> String {
     let members = |ms: &List<Member>, variants: bool| {
         ms.iter()
             .map(|m| match (variants, &m.ty) {
@@ -372,7 +373,7 @@ pub(super) fn signature(nodes: &List<NodeDecl>, n: i64) -> Option<String> {
     }
 }
 
-fn node_json(prog: &Program, pid: i64, n: i64) -> Json {
+pub fn node_json(prog: &Program, pid: i64, n: i64) -> Json {
     let decl = &prog.nodes[n as usize];
     let mut iface = None;
     let (ty, label, sub) = match &decl.kind {
@@ -454,6 +455,7 @@ fn node_json(prog: &Program, pid: i64, n: i64) -> Json {
 }
 
 pub fn rows_json(prog: Program, pid: i64, l: Layout) -> Result<Json, String> {
+    let keys = node_keys(&prog, &l);
     Ok(Json::Arr(
         l.rows
             .iter()
@@ -461,7 +463,18 @@ pub fn rows_json(prog: Program, pid: i64, l: Layout) -> Result<Json, String> {
                 Json::Obj(
                     vec![field(
                         "nodes",
-                        Json::Arr(r.iter().map(|&n| node_json(&prog, pid, n)).collect()),
+                        Json::Arr(
+                            r.iter()
+                                .map(|&n| {
+                                    let Json::Obj(fs) = node_json(&prog, pid, n) else {
+                                        unreachable!()
+                                    };
+                                    let mut fs = fs.to_vec();
+                                    fs.insert(0, field("id", Json::Str(keys[&n].as_str().into())));
+                                    Json::Obj(fs.into())
+                                })
+                                .collect(),
+                        ),
                     )]
                     .into(),
                 )
@@ -470,36 +483,115 @@ pub fn rows_json(prog: Program, pid: i64, l: Layout) -> Result<Json, String> {
     ))
 }
 
-pub fn edges_json(l: Layout) -> Result<Json, String> {
-    let mut out = vec![];
-    for (ri, r) in l.rows.iter().enumerate() {
-        for (ci, n) in r.iter().enumerate() {
-            for e in l.out.get(n).map(|es| es.to_vec()).unwrap_or_default() {
-                let Some(t) = l.pos.get(&e.target) else {
+// ---- Ids: what a node or an edge is called in every revision ----
+
+/// An `id(..)` without `as`.
+fn unnamed(prog: &Program, n: i64) -> bool {
+    let d = &prog.nodes[n as usize];
+    matches!(d.kind, NodeKind::Id(_)) && d.qual.last().is_some_and(|l| is_unnamed_id(l))
+}
+
+/// Each placed node's id: its qualified name; for an `id(..)` without
+/// `as`, whose number changes whenever one is added above it, the id of the
+/// node with the edge into it and `→id` (`→id#2`, `#3`, .. for the next ones
+/// from the same node).
+pub fn node_keys(prog: &Program, l: &Layout) -> HashMap<i64, String> {
+    let mut key: HashMap<i64, String> = HashMap::new();
+    for &n in l.pos.keys() {
+        if !unnamed(prog, n) {
+            key.insert(n, qual(&prog.nodes[n as usize]));
+        }
+    }
+    let mut taken: HashMap<String, usize> = HashMap::new();
+    for r in l.rows.iter() {
+        for src in r.iter() {
+            for e in l.out.get(src).map(|es| es.to_vec()).unwrap_or_default() {
+                if !l.pos.contains_key(&e.target)
+                    || !unnamed(prog, e.target)
+                    || key.contains_key(&e.target)
+                {
                     continue;
-                };
-                let mut fs = vec![
-                    field("type", Json::Num(e.ty)),
-                    field(
-                        "source",
-                        Json::Arr(vec![Json::Num(ri as i64), Json::Num(ci as i64)].into()),
-                    ),
-                    field(
-                        "target",
-                        Json::Arr(vec![Json::Num(t.r), Json::Num(t.c)].into()),
-                    ),
-                ];
-                if let MaybeStr::Some(label) = &e.label {
-                    fs.push(field("label", Json::Str(label.clone())));
                 }
-                fs.push(field("valueType", Json::Str(e.value.clone())));
-                fs.push(field("call", Json::Str(e.call.clone())));
-                if !e.args.is_empty() {
-                    fs.push(field("args", Json::Str(e.args.clone())));
-                }
-                out.push(Json::Obj(fs.into()));
+                let from = key
+                    .get(src)
+                    .cloned()
+                    .unwrap_or_else(|| qual(&prog.nodes[*src as usize]));
+                let base = format!("{from}→id");
+                let k = taken.entry(base.clone()).or_insert(0);
+                *k += 1;
+                key.insert(e.target, if *k == 1 { base } else { format!("{base}#{k}") });
             }
         }
+    }
+    for &n in l.pos.keys() {
+        key.entry(n)
+            .or_insert_with(|| qual(&prog.nodes[n as usize]));
+    }
+    key
+}
+
+/// A placed edge: its source, the edge as recorded, and its id.
+pub struct PlacedEdge {
+    pub src: i64,
+    pub e: Pending,
+    pub id: String,
+}
+
+/// Every edge of a layout whose target is placed, in the order the grid
+/// lists them (by its source's row and column), each with its id: its
+/// source's id, its kind and its target's id, `|2`, `|3`, .. for the next
+/// ones alike.
+pub fn placed_edges(prog: &Program, l: &Layout) -> Vec<PlacedEdge> {
+    let keys = node_keys(prog, l);
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out = vec![];
+    for r in l.rows.iter() {
+        for n in r.iter() {
+            for e in l.out.get(n).map(|es| es.to_vec()).unwrap_or_default() {
+                if !l.pos.contains_key(&e.target) {
+                    continue;
+                }
+                let base = format!("{}|{}|{}", keys[n], e.ty, keys[&e.target]);
+                let k = seen.entry(base.clone()).or_insert(0);
+                *k += 1;
+                let id = if *k == 1 { base } else { format!("{base}|{k}") };
+                out.push(PlacedEdge { src: *n, e, id });
+            }
+        }
+    }
+    out
+}
+
+pub fn edge_fields(e: &Pending) -> Vec<JsonField> {
+    let mut fs = vec![field("type", Json::Num(e.ty))];
+    if let MaybeStr::Some(label) = &e.label {
+        fs.push(field("label", Json::Str(label.clone())));
+    }
+    fs.push(field("valueType", Json::Str(e.value.clone())));
+    fs.push(field("call", Json::Str(e.call.clone())));
+    if !e.args.is_empty() {
+        fs.push(field("args", Json::Str(e.args.clone())));
+    }
+    fs
+}
+
+pub fn edges_json(prog: Program, l: Layout) -> Result<Json, String> {
+    let mut out = vec![];
+    for pe in placed_edges(&prog, &l) {
+        let (s, t) = (&l.pos[&pe.src], &l.pos[&pe.e.target]);
+        let mut fs = vec![field("id", Json::Str(pe.id.as_str().into()))];
+        let ef = edge_fields(&pe.e);
+        fs.push(ef[0].clone());
+        fs.push(field(
+            "source",
+            Json::Arr(vec![Json::Num(s.r), Json::Num(s.c)].into()),
+        ));
+        fs.push(field(
+            "target",
+            Json::Arr(vec![Json::Num(t.r), Json::Num(t.c)].into()),
+        ));
+        fs.extend(ef.into_iter().skip(1));
+        out.push(Json::Obj(fs.into()));
     }
     Ok(Json::Arr(out.into()))
 }

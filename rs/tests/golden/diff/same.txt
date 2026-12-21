@@ -1,0 +1,24 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {},
+    "nodes": {
+      "added": 0,
+      "modified": 0,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 0
+  },
+  "procs": {},
+  "outside": [],
+  "changes": []
+}

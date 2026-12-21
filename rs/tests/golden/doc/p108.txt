@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "(acc: []int, i: int)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.S",
               "type": 0,
               "label": "S",
               "sig": "(acc: []int, i: int): St"
@@ -23,6 +25,7 @@
         {
           "nodes": [
             {
+              "id": "P.T",
               "type": 0,
               "label": "T",
               "sig": "(x: int): int"
@@ -32,6 +35,7 @@
         {
           "nodes": [
             {
+              "id": "P.K",
               "type": 0,
               "label": "K",
               "sig": "(): int"
@@ -41,6 +45,7 @@
         {
           "nodes": [
             {
+              "id": "P.L",
               "type": 0,
               "label": "L",
               "sig": "(x: int): int"
@@ -50,6 +55,7 @@
         {
           "nodes": [
             {
+              "id": "P.L→id",
               "type": 0,
               "label": "id"
             }
@@ -58,6 +64,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.S",
           "type": 0,
           "source": [
             0,
@@ -72,6 +79,7 @@
           "args": "acc = this.acc, i = this.i"
         },
         {
+          "id": "P.S|0|P.T",
           "type": 0,
           "source": [
             1,
@@ -86,6 +94,7 @@
           "args": "x = this.i"
         },
         {
+          "id": "P.T|1|P.K",
           "type": 1,
           "source": [
             2,
@@ -100,6 +109,7 @@
           "call": "K()"
         },
         {
+          "id": "P.T|1|P.S",
           "type": 1,
           "source": [
             2,
@@ -115,6 +125,7 @@
           "args": "acc = S.acc + [this], i = S.i + 1"
         },
         {
+          "id": "P.K|0|P.L",
           "type": 0,
           "source": [
             3,
@@ -129,6 +140,7 @@
           "args": "x = S.i"
         },
         {
+          "id": "P.L|0|P.L→id",
           "type": 0,
           "source": [
             4,

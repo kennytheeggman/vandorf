@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Main.Main",
               "type": 3,
               "label": "Main",
               "sublabel": "(n: int, verbose: bool, name: string)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "Main.A",
               "type": 0,
               "label": "A",
               "sig": "(n: int, verbose: bool, name: string): string"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "Main.Main|0|Main.A",
           "type": 0,
           "source": [
             0,

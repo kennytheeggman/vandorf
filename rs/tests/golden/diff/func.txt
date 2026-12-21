@@ -1,0 +1,75 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1
+    },
+    "nodes": {
+      "added": 0,
+      "modified": 1,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 0
+  },
+  "procs": {
+    "Calc": {
+      "status": "changed",
+      "nodes": {
+        "Calc.Start": {
+          "mark": "modified",
+          "was": {
+            "sublabel": "impl.go:Start · impl.rs:start",
+            "sig": "(n: int): int",
+            "args": [
+              {
+                "from": "Calc",
+                "args": "n = this.n"
+              }
+            ]
+          }
+        }
+      },
+      "edges": {
+        "Calc.Calc|0|Calc.Start": {
+          "mark": "changed",
+          "was": {
+            "args": "n = this.n"
+          }
+        }
+      },
+      "near": [
+        "Calc.Calc"
+      ],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Calc.Start",
+          "text": "~ Start"
+        }
+      ]
+    }
+  },
+  "outside": [],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Calc.Start",
+      "text": "~ Start",
+      "proc": "Calc"
+    }
+  ]
+}

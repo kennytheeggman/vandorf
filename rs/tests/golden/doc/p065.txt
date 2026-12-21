@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "()"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.S",
               "type": 0,
               "label": "S",
               "sig": "(): { a: bool, b: enum { X, Y(int) } }"
@@ -23,6 +25,7 @@
         {
           "nodes": [
             {
+              "id": "P.T",
               "type": 0,
               "label": "T",
               "sig": "(i: int): int"
@@ -32,6 +35,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.S",
           "type": 0,
           "source": [
             0,
@@ -45,6 +49,7 @@
           "call": "S()"
         },
         {
+          "id": "P.S|1|P.T",
           "type": 1,
           "source": [
             1,
@@ -60,6 +65,7 @@
           "args": "i = n"
         },
         {
+          "id": "P.S|1|P.T|2",
           "type": 1,
           "source": [
             1,

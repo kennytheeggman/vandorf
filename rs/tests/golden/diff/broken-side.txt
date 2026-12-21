@@ -1,0 +1,46 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": false,
+    "error": "error: expected an expression, found ')'\n --> broken-side.sys:3:13\n  |\n3 |     P -> A(n = );\n  |                ^"
+  },
+  "counts": {
+    "procs": {},
+    "nodes": {
+      "added": 0,
+      "modified": 0,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 1
+  },
+  "procs": {},
+  "outside": [
+    {
+      "kind": "file",
+      "name": "broken-side.sys",
+      "mark": "changed",
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        " proc P(n: int): int {",
+        " \tfunc A(n: int): int;",
+        "+\tP -> A(n = );",
+        "-\tP -> A(n = this.n);",
+        " }"
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 0,
+      "text": "~ file broken-side.sys"
+    }
+  ]
+}

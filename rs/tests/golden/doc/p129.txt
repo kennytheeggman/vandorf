@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Calc.Calc",
               "type": 3,
               "label": "Calc",
               "sublabel": "(l: []int)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "Calc.A",
               "type": 0,
               "label": "A",
               "sig": "(l: []int): int"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "Calc.Calc|0|Calc.A",
           "type": 0,
           "source": [
             0,

@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "B.B",
               "type": 3,
               "label": "B",
               "sublabel": "(i: int)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "B.Q",
               "type": 0,
               "label": "Q",
               "sig": "(i: int): int"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "B.B|0|B.Q",
           "type": 0,
           "source": [
             0,

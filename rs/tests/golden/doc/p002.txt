@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "()"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.A",
               "type": 0,
               "label": "A",
               "sig": "(): enum { L, R }"
@@ -23,11 +25,13 @@
         {
           "nodes": [
             {
+              "id": "P.B",
               "type": 0,
               "label": "B",
               "sig": "(): int"
             },
             {
+              "id": "P.C",
               "type": 0,
               "label": "C",
               "sig": "(): int"
@@ -37,6 +41,7 @@
         {
           "nodes": [
             {
+              "id": "P.X",
               "type": 0,
               "label": "X",
               "sig": "(): int"
@@ -46,6 +51,7 @@
         {
           "nodes": [
             {
+              "id": "P.D",
               "type": 0,
               "label": "D",
               "sig": "(): int"
@@ -55,6 +61,7 @@
         {
           "nodes": [
             {
+              "id": "P.E",
               "type": 0,
               "label": "E",
               "sig": "(): int"
@@ -64,6 +71,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.A",
           "type": 0,
           "source": [
             0,
@@ -77,6 +85,7 @@
           "call": "A()"
         },
         {
+          "id": "P.A|1|P.B",
           "type": 1,
           "source": [
             1,
@@ -91,6 +100,7 @@
           "call": "B()"
         },
         {
+          "id": "P.A|1|P.C",
           "type": 1,
           "source": [
             1,
@@ -105,6 +115,7 @@
           "call": "C()"
         },
         {
+          "id": "P.B|0|P.D",
           "type": 0,
           "source": [
             2,
@@ -118,6 +129,7 @@
           "call": "D()"
         },
         {
+          "id": "P.C|0|P.X",
           "type": 0,
           "source": [
             2,
@@ -131,6 +143,7 @@
           "call": "X()"
         },
         {
+          "id": "P.X|0|P.D",
           "type": 0,
           "source": [
             3,
@@ -144,6 +157,7 @@
           "call": "D()"
         },
         {
+          "id": "P.D|0|P.E",
           "type": 0,
           "source": [
             4,

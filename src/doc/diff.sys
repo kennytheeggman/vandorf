@@ -1,0 +1,202 @@
+// A diff as marks on the diagram (#55): what a project's new revision
+// changed against its old one, keyed to the ids its document already uses,
+// so the diagram is drawn exactly as it is and the marks restyle it.
+//
+// Each revision is checked on its own (CheckSide). One that doesn't parse,
+// or has an error outside every proc, doesn't check as a whole, and then
+// only its files are compared, as text. A proc that doesn't check is set
+// aside with its error and its text, and compared as text; the rest are
+// compared as graphs.
+//
+// A proc is compared by laying out each revision of it as the document does.
+// Nodes match by id: their qualified name, or an id(..) without `as` by the
+// edge into it. Edges match by source, kind and target, and for each regions
+// by the node that opens them. A rename is a removal and an addition. A node
+// is modified when its own content changes: its kind, its signature, the
+// arguments it's called with or its switch's arms. What was removed is a
+// tombstone on the surviving node nearest where it was. Typedefs,
+// interfaces, top-level funcs and implementation files are compared as text.
+
+// A proc that doesn't check, with its error rendered and its declaration's
+// text.
+type FailedProc = { error: string, text: string };
+
+// A revision of a project, checked for a diff. checks: false if it doesn't
+// check as a whole, error saying why. failed: the procs that don't check, by
+// qualified name; a top-level one whose declaration has an error is left out
+// of prog, the others keep their nodes. paths and srcs: its .sys files,
+// relative to the project, and their text. leaves: the implementation files
+// its funcs name, by path relative to the project, and their text ("" for
+// one that isn't there).
+type DiffSide = { checks: bool, error: string, prog: Program, failed: map[string]FailedProc, paths: []string, srcs: []string, leaves: map[string]string };
+
+// Finds the text of the declaration whose name is at `at` in src: from the
+// comment lines directly above it to its closing brace (a proc) or semicolon
+// (a func).
+func DeclText(src: string, at: int): string = "diff_leaf.rs:decl_text";
+
+// Lists the implementation files a side's funcs name, by path relative to
+// the project, sorted, each once.
+func LeafPaths(side: DiffSide): []string = "diff_leaf.rs:leaf_paths";
+
+// Checks a revision's files for a diff: parses them, declares what they
+// declare, leaving out each top-level proc whose declaration has an error,
+// then builds every proc's graph, setting aside the procs whose graphs don't
+// build. It doesn't check as a whole if a file doesn't parse or an error is
+// outside every top-level proc. Its leaves are empty: read them for
+// LeafPaths and set them.
+proc CheckSide(s: { paths: []string, srcs: []string }): DiffSide {
+	CheckSide -> ParseSide(s = { srcs = this.s.srcs, i = 0, file = { types = [], interfaces = [], nodes = [] }, errors = [] });
+	ParseSide switch {
+		(this.errors.len > 0) -> NoSide(s = { error = RenderErrors(errors = this.errors, paths = CheckSide.s.paths, srcs = CheckSide.s.srcs), paths = CheckSide.s.paths, srcs = CheckSide.s.srcs }) as Unparsed,
+		else -> DeclareSide(s = { file = this.file, paths = CheckSide.s.paths, srcs = CheckSide.s.srcs, failed = [:] })
+	};
+	DeclareSide switch {
+		(this.error != "") -> NoSide(s = { error = this.error, paths = CheckSide.s.paths, srcs = CheckSide.s.srcs }) as Undeclared,
+		else -> GraphSide(s = { cx = this.cx, paths = CheckSide.s.paths, srcs = CheckSide.s.srcs, i = 0, failed = this.failed })
+	};
+	GraphSide -> id({ checks = true, error = "", prog = this.prog, failed = this.failed, paths = CheckSide.s.paths, srcs = CheckSide.s.srcs, leaves = [:] });
+}
+
+// Parses each of a side's files in turn, merging what they declare and
+// keeping the parse errors.
+proc ParseSide(s: { srcs: []string, i: int, file: File, errors: []Diag }): { file: File, errors: []Diag } {
+	ParseSide switch {
+		(this.s.i == this.s.srcs.len) -> id({ file = this.s.file, errors = this.s.errors }),
+		else -> TryParse(src = this.s.srcs[this.s.i], file = this.s.i)
+	};
+	TryParse switch {
+		Ok(f) -> ParseSide(s = { ..ParseSide.s, i = ParseSide.s.i + 1, file = { types = ParseSide.s.file.types + f.types, interfaces = ParseSide.s.file.interfaces + f.interfaces, nodes = ParseSide.s.file.nodes + f.nodes } }),
+		Err(e) -> ParseSide(s = { ..ParseSide.s, i = ParseSide.s.i + 1, errors = ParseSide.s.errors + [e] })
+	};
+}
+
+// Makes a revision that doesn't check as a whole, with why.
+proc NoSide(s: { error: string, paths: []string, srcs: []string }): DiffSide {
+	NoSide -> id({ checks = false, error = this.s.error, prog = NoProgram(n = 0), failed = [:], paths = this.s.paths, srcs = this.s.srcs, leaves = [:] });
+}
+
+// Declares a revision's file, leaving out each top-level proc whose
+// declaration has an error, and declaring again without them, until none
+// has. error: every error, rendered, if one is outside every top-level proc.
+proc DeclareSide(s: { file: File, paths: []string, srcs: []string, failed: map[string]FailedProc }): { cx: Cx, failed: map[string]FailedProc, error: string } {
+	// Sorts errors by the top-level proc they're in, by name, each proc's
+	// rendered with its text; every error under "" if one is outside every
+	// top-level proc.
+	func Blame(file: File, srcs: []string, paths: []string, errors: []Diag): map[string]FailedProc = "diff_leaf.rs:blame";
+	// Leaves the top-level procs named in `names` out of file.
+	func Without(file: File, names: map[string]FailedProc): File = "diff_leaf.rs:without_procs";
+	DeclareSide -> Declare(file = this.s.file);
+	Declare switch {
+		(this.ty.errors.len == 0) -> id({ cx = this, failed = DeclareSide.s.failed, error = "" }),
+		else -> id(Blame(file = DeclareSide.s.file, srcs = DeclareSide.s.srcs, paths = DeclareSide.s.paths, errors = this.ty.errors)) as Blamed
+	};
+	Blamed switch {
+		("" in this) -> id({ cx = Declare, failed = DeclareSide.s.failed, error = this[""].error }),
+		else -> DeclareSide(s = { file = Without(file = DeclareSide.s.file, names = this), paths = DeclareSide.s.paths, srcs = DeclareSide.s.srcs, failed = DeclareSide.s.failed + this })
+	};
+}
+
+// Builds each proc's graph in turn, as Analyze does, keeping the ones that
+// build and setting the others aside, by qualified name, with their errors.
+proc GraphSide(s: { cx: Cx, paths: []string, srcs: []string, i: int, failed: map[string]FailedProc }): { prog: Program, failed: map[string]FailedProc } {
+	func SetGraph(cx: Cx, pid: int, g: Graph): Cx = "../sema/sema_leaf.rs:set_graph";
+	GraphSide switch {
+		(this.s.i == this.s.cx.procs.len) -> id({ prog = { types = this.s.cx.ty.types, nodes = this.s.cx.nodes, globals = this.s.cx.globals, top = this.s.cx.top }, failed = this.s.failed }),
+		else -> BuildGraph(s = { env = { types = this.s.cx.ty.types, nodes = this.s.cx.nodes, globals = this.s.cx.globals, ids = this.s.cx.ids, pid = this.s.cx.procs[this.s.i].id, srcs = this.s.srcs }, p = this.s.cx.procs[this.s.i].p })
+	};
+	BuildGraph switch {
+		Ok(b) -> GraphSide(s = { ..GraphSide.s, cx = SetGraph(cx = { ..GraphSide.s.cx, nodes = b.nodes }, pid = GraphSide.s.cx.procs[GraphSide.s.i].id, g = b.g), i = GraphSide.s.i + 1 }),
+		Err(e) -> GraphSide(s = { ..GraphSide.s, i = GraphSide.s.i + 1, failed = GraphSide.s.failed + [QualName(n = GraphSide.s.cx.nodes[GraphSide.s.cx.procs[GraphSide.s.i].id]): { error = RenderErrors(errors = [e], paths = GraphSide.s.paths, srcs = GraphSide.s.srcs), text = DeclText(src = GraphSide.s.srcs[GraphSide.s.cx.nodes[GraphSide.s.cx.procs[GraphSide.s.i].id].span.file], at = GraphSide.s.cx.nodes[GraphSide.s.cx.procs[GraphSide.s.i].id].span.at) }] })
+	};
+}
+
+// One proc's comparison, before the marks are put together: status added,
+// removed, changed, unchecked or unchanged, or compare (from Unchecked: lay
+// it out and compare its graphs) or skip (nothing to show). marks: what
+// changed, for the diff's procs.
+type ProcMarks = { status: string, marks: Json };
+
+// Diffs two revisions of a project, each checked (CheckSide, with its
+// leaves), into marks on the new revision's document: for each proc that
+// changed, its nodes, edges and regions marked, the nodes next to them, and
+// tombstones for what was removed; the changes outside the graphs (typedefs,
+// interfaces, funcs, implementation files, procs that don't check), as text
+// diffs, with badges on the procs they touch; and the list of every change,
+// in order. If a side doesn't check as a whole, only the files are compared.
+proc Diff(s: { old: DiffSide, new: DiffSide }): Json {
+	// Names every proc of either side, nested ones and ones that don't check
+	// included, sorted.
+	func ProcNames(old: DiffSide, new: DiffSide): []string = "diff_leaf.rs:proc_names";
+	// Puts a diff together from its procs' marks: the changes outside the
+	// graphs, the badges they put on procs, counts and the change list.
+	func Assemble(old: DiffSide, new: DiffSide, procs: []JsonField): Json = "diff_leaf.rs:assemble";
+	Diff switch {
+		(!this.s.old.checks || !this.s.new.checks) -> DiffProcs(s = { old = this.s.old, new = this.s.new, names = [], i = 0, acc = [] }),
+		else -> DiffProcs(s = { old = this.s.old, new = this.s.new, names = ProcNames(old = this.s.old, new = this.s.new), i = 0, acc = [] })
+	};
+	DiffProcs -> id(Assemble(old = Diff.s.old, new = Diff.s.new, procs = this));
+}
+
+// Compares each proc in turn, by name, keeping the marks of each one that
+// changed.
+proc DiffProcs(s: { old: DiffSide, new: DiffSide, names: []string, i: int, acc: []JsonField }): []JsonField {
+	DiffProcs switch {
+		(this.s.i == this.s.names.len) -> id(this.s.acc),
+		else -> DiffProc(s = { old = this.s.old, new = this.s.new, name = this.s.names[this.s.i] })
+	};
+	DiffProc switch {
+		(this.status == "skip" || this.status == "unchanged") -> DiffProcs(s = { ..DiffProcs.s, i = DiffProcs.s.i + 1 }),
+		else -> DiffProcs(s = { ..DiffProcs.s, i = DiffProcs.s.i + 1, acc = DiffProcs.s.acc + [{ key = DiffProcs.s.names[DiffProcs.s.i], value = this.marks }] })
+	};
+}
+
+// Compares one proc by its qualified name: lays out each side it's in and
+// marks what changed between the two layouts. One that doesn't check on a
+// side is compared as text instead.
+proc DiffProc(s: { old: DiffSide, new: DiffSide, name: string }): ProcMarks {
+	// Finds the node of the proc named `name` in a side's program; -1 if it
+	// has none.
+	func ProcOf(side: DiffSide, name: string): int = "diff_leaf.rs:proc_of";
+	// Compares a proc that doesn't check on a side as text: its errors and
+	// its text on each side. Status compare if it checks on each side it's
+	// on; skip if there's nothing to show (it doesn't check on either side
+	// and its text didn't change, or it's inside a top-level proc whose
+	// declaration doesn't check).
+	func Unchecked(old: DiffSide, new: DiffSide, name: string): ProcMarks = "diff_leaf.rs:unchecked";
+	// Marks what changed between a proc's two layouts, keyed to the new
+	// one's ids. A pid of -1: that side doesn't have the proc.
+	func Marks(old: DiffSide, opid: int, ol: Layout, new: DiffSide, npid: int, nl: Layout): ProcMarks = "diff_leaf.rs:marks";
+	DiffProc -> id(Unchecked(old = this.s.old, new = this.s.new, name = this.s.name)) as U;
+	U switch {
+		(this.status == "compare") -> LayOutIn(s = { prog = DiffProc.s.old.prog, pid = ProcOf(side = DiffProc.s.old, name = DiffProc.s.name) }) as Old,
+		else -> id(this)
+	};
+	Old -> LayOutIn(s = { prog = DiffProc.s.new.prog, pid = ProcOf(side = DiffProc.s.new, name = DiffProc.s.name) }) as New;
+	New -> id(Marks(old = DiffProc.s.old, opid = ProcOf(side = DiffProc.s.old, name = DiffProc.s.name), ol = Old, new = DiffProc.s.new, npid = ProcOf(side = DiffProc.s.new, name = DiffProc.s.name), nl = this));
+}
+
+// Lays out proc pid of a program; an empty layout for -1, a side without
+// the proc.
+proc LayOutIn(s: { prog: Program, pid: int }): Layout {
+	LayOutIn switch {
+		(this.s.pid < 0) -> id({ rows = [], pos = [:], out = [:] }),
+		else -> LayOut(prog = this.s.prog, pid = this.s.pid)
+	};
+}
+
+// Diffs two revisions given as their files, `paths` relative to the project
+// with their texts, and their implementation files' texts: each side checked
+// and compared, and the new side's document, which the marks are keyed to
+// (null if it doesn't check).
+proc DiffSources(s: { old: { paths: []string, srcs: []string, leaves: map[string]string }, new: { paths: []string, srcs: []string, leaves: map[string]string } }): Json {
+	DiffSources -> CheckSide(s = { paths = this.s.old.paths, srcs = this.s.old.srcs }) as Old;
+	Old -> CheckSide(s = { paths = DiffSources.s.new.paths, srcs = DiffSources.s.new.srcs }) as New;
+	New switch {
+		(this.checks) -> DocumentJson(prog = this.prog),
+		else -> Diff(s = { old = { ..Old, leaves = DiffSources.s.old.leaves }, new = { ..New, leaves = DiffSources.s.new.leaves } }) as Broken
+	};
+	DocumentJson -> Diff(s = { old = { ..Old, leaves = DiffSources.s.old.leaves }, new = { ..New, leaves = DiffSources.s.new.leaves } }) as Checked;
+	Checked -> id(Obj([{ key = "document", value = DocumentJson }, { key = "diff", value = this }]));
+	Broken -> id(Obj([{ key = "document", value = Null() }, { key = "diff", value = this }]));
+}

@@ -1,0 +1,13 @@
+// An edge rewired between nodes that stay: B's edge to D goes to C instead,
+// and A's arguments change.
+proc Route(n: int): int {
+	func A(n: int): int;
+	func B(n: int): int;
+	func C(n: int): int;
+	func D(n: int): int;
+	Route -> A(n = this.n);
+	A -> B(n = this);
+	B -> D(n = this);
+	D -> C(n = this);
+	C -> id(this);
+}
