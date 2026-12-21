@@ -1236,7 +1236,7 @@ fn fake_acp_agent() {
                 assert_eq!(params["protocolVersion"], 1);
                 assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], true);
                 assert_eq!(params["clientCapabilities"]["terminal"], false);
-                reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
+                reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
             }
             "session/new" => {
                 sessions += 1;
@@ -1256,6 +1256,19 @@ fn fake_acp_agent() {
                     send(chunk(sid, x["kind"].as_str().unwrap(), x["text"].as_str().unwrap()));
                 }
                 reply(json!({"modes": modes}))
+            }
+            // Its sessions in cwd, each titled once it has a chat.
+            "session/list" => {
+                let cwd = params["cwd"].as_str().unwrap();
+                let mut list = vec![];
+                for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let Some(sid) = name.strip_suffix(".cwd") else { continue };
+                    if std::fs::read_to_string(e.path()).unwrap() != cwd { continue }
+                    let chat = std::fs::read_to_string(dir.join(format!("{sid}.jsonl"))).unwrap_or_default();
+                    list.push(if chat.is_empty() { json!({"sessionId": sid, "cwd": cwd}) } else { json!({"sessionId": sid, "cwd": cwd, "title": format!("chat {sid}")}) });
+                }
+                reply(json!({"sessions": list}))
             }
             "session/set_mode" => reply(json!({})),
             "session/cancel" => cancelled_early = true,
@@ -1430,6 +1443,7 @@ fn agents_chat_over_acp() {
     assert_eq!(open["modes"]["currentModeId"], "ask");
     assert_eq!(open["agent"]["name"], "fake");
     assert_eq!(open["load"], true);
+    assert_eq!(open["title"], "", "a new session has no title yet");
     assert_eq!(std::fs::read_to_string(fake.join(format!("{sid}.cwd"))).unwrap(), wt.display().to_string());
     let mut from = 0;
 
@@ -1440,6 +1454,7 @@ fn agents_chat_over_acp() {
     let ev = acp_until(port, &token, &a, &sid, &mut from, turn_end);
     assert_eq!(ev[0]["dir"], "out");
     assert_eq!(ev[0]["msg"]["method"], "session/prompt");
+    assert!(ev.windows(2).all(|w| w[0]["at"].as_u64().unwrap() <= w[1]["at"].as_u64().unwrap()), "each event says when it passed, in order: {ev:?}");
     assert_eq!(said(&ev), "hi: hello there");
     assert_eq!(status_soon(port, &a, "done"), ("done".into(), "".into()));
 
@@ -1522,6 +1537,7 @@ fn agents_chat_over_acp() {
     acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["params"]["update"]["currentModeId"] == "auto");
     let reopen = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": sid}));
     assert_eq!(reopen["modes"]["currentModeId"], "auto", "{reopen}");
+    assert_eq!(reopen["title"], format!("chat {sid}"), "its title, from session/list: {reopen}");
     let all = acp_read(port, &token, &a, &sid, 0, 0);
     assert!(!all["events"].as_array().unwrap().iter().any(|e| e["msg"]["params"]["update"]["sessionUpdate"] == "user_message_chunk"), "not replayed");
 
@@ -1558,6 +1574,7 @@ fn agents_chat_over_acp() {
     };
     let back = post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": sid}));
     assert_eq!(back["session"], sid.as_str(), "{back}");
+    assert_eq!(back["title"], format!("chat {sid}"), "the replay doesn't carry the title, session/list does: {back}");
     assert_eq!(pids().len(), 2);
     let mut from = 0;
     let ev = acp_until(port, &token, &a, &sid, &mut from, |e| e["msg"]["params"]["update"]["content"]["text"] == "hi: hello there");

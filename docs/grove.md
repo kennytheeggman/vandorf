@@ -476,11 +476,14 @@ The page's routes, with the session's token, only where terminals are
 offered:
 
 - `POST /api/acp/open {idea, agent, session}`: the section's session (a new
-  one for `""`), started or loaded as above; answers `{session, modes,
-  agent, load}`.
+  one for `""`), started or loaded as above; answers `{session, title,
+  modes, agent, load}`, the title, for a session that isn't new, from
+  `session/list` where the agent lists sessions: a loaded session's replay
+  doesn't carry it.
 - `GET /api/acp/read?idea=&agent=&session=&from=&epoch=`: the stream from an
-  offset, waiting up to 20 s for something: `{events: [{dir, msg}], next,
-  epoch, closed}`.
+  offset, waiting up to 20 s for something: `{events: [{dir, msg, at}], next,
+  epoch, closed}`, `at` when grove passed the message on (ms since the
+  epoch), so a page can time a turn it didn't see start.
 - `POST /api/acp/prompt {idea, agent, session, text}`, `/api/acp/cancel
   {idea, agent, session}`, `/api/acp/permission {idea, agent, session, id,
   option}` (`""` cancels it) and `/api/acp/mode {idea, agent, session,

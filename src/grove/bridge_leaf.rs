@@ -117,6 +117,31 @@ pub fn can_load(init: Str) -> Result<bool, String> {
         .unwrap_or(false))
 }
 
+/// Whether initialize's result says the agent lists sessions
+/// (sessionCapabilities.list), with their titles.
+pub fn can_list(init: Str) -> Result<bool, String> {
+    Ok(parse(&init)["agentCapabilities"]["sessionCapabilities"]["list"].is_object())
+}
+
+/// session/list's params: the sessions of the worktree.
+pub fn list_params(cwd: Str) -> Result<Str, String> {
+    to_text(json!({ "cwd": &*cwd }))
+}
+
+/// The title session/list's result gives a session, or "".
+pub fn title_in(list: Str, session: Str) -> Result<Str, String> {
+    let v = parse(&list);
+    let title = v["sessions"]
+        .as_array()
+        .and_then(|xs| {
+            xs.iter()
+                .find(|x| x["sessionId"].as_str() == Some(&*session))
+        })
+        .and_then(|x| x["title"].as_str())
+        .unwrap_or("");
+    Ok(title.into())
+}
+
 /// session/new's params: the worktree as cwd, no MCP servers.
 pub fn new_session_params(cwd: Str) -> Result<Str, String> {
     to_text(json!({ "cwd": &*cwd, "mcpServers": [] }))
@@ -173,13 +198,15 @@ pub fn modes_of(result: Str) -> Result<Str, String> {
     to_text(parse(&result)["modes"].clone())
 }
 
-/// What opening a session answers: {"ok": true, "session", "modes",
-/// "agent" (initialize's agentInfo), "load" (whether it loads sessions)}.
-pub fn open_answer(session: Str, modes: Str, init: Str) -> Result<Str, String> {
+/// What opening a session answers: {"ok": true, "session", "title" (the
+/// session's, "" if it has none yet), "modes", "agent" (initialize's
+/// agentInfo), "load" (whether it loads sessions)}.
+pub fn open_answer(session: Str, title: Str, modes: Str, init: Str) -> Result<Str, String> {
     let i = parse(&init);
     to_text(json!({
         "ok": true,
         "session": &*session,
+        "title": &*title,
         "modes": parse(&modes),
         "agent": i["agentInfo"].clone(),
         "load": i["agentCapabilities"]["loadSession"].as_bool().unwrap_or(false)

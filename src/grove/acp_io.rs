@@ -45,11 +45,20 @@ struct Asked {
 }
 
 /// One entry of the stream: the session it's on ("" for every one), which
-/// way it went, and the message.
+/// way it went, the message, and when grove passed it on (ms since the
+/// Unix epoch), so a page can time a turn it didn't see start.
 struct Logged {
     session: String,
     dir: &'static str,
     msg: Value,
+    at: u64,
+}
+
+/// Now, in ms since the Unix epoch.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// An agent's process and everything kept about it.
@@ -530,6 +539,7 @@ pub fn write(key: Str, msg: Str) -> Result<ResString, String> {
             session,
             dir: "out",
             msg: m.clone(),
+            at: now_ms(),
         });
     }
     let line = format!("{m}\n");
@@ -572,6 +582,7 @@ pub fn post(key: Str, msg: Str) -> Result<ResString, String> {
             session,
             dir: "in",
             msg: m,
+            at: now_ms(),
         });
     }
     drop(st);
@@ -637,7 +648,7 @@ pub fn modes(key: Str, session: Str) -> Result<Str, String> {
 }
 
 /// A session's stream from offset from, waiting up to 20 s for some, as
-/// JSON text: {"ok", "events": [{"dir", "msg"}], "next", "epoch",
+/// JSON text: {"ok", "events": [{"dir", "msg", "at"}], "next", "epoch",
 /// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
 pub fn read(key: Str, session: Str, from: i64, epoch: i64) -> Result<Str, String> {
     let Some(b) = bridge(&key) else {
@@ -660,7 +671,7 @@ pub fn read(key: Str, session: Str, from: i64, epoch: i64) -> Result<Str, String
             .iter()
             .skip(from)
             .filter(|e| e.session.is_empty() || *e.session == *session)
-            .map(|e| json!({ "dir": e.dir, "msg": e.msg }))
+            .map(|e| json!({ "dir": e.dir, "msg": e.msg, "at": e.at }))
             .collect();
         let now = Instant::now();
         if !events.is_empty() || st.done || now >= deadline {

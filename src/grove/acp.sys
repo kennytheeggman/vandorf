@@ -74,7 +74,7 @@ interface Acp {
 	// the current mode as the agent last said; "" if it isn't open there.
 	func Modes(key: string, session: string): string = "acp_io.rs:modes";
 	// A session's stream from offset from, waiting up to 20 s for some, as
-	// JSON text: {"ok", "events": [{"dir", "msg"}], "next", "epoch",
+	// JSON text: {"ok", "events": [{"dir", "msg", "at"}], "next", "epoch",
 	// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
 	func Read(key: string, session: string, from: int, epoch: int): string = "acp_io.rs:read";
 	// The ids (as JSON text) of a session's permission requests still waiting
@@ -117,6 +117,13 @@ func InitializeParams(n: int): string = "bridge_leaf.rs:initialize_params";
 func InitProblem(init: string): string = "bridge_leaf.rs:init_problem";
 // Whether initialize's result says the agent loads sessions (loadSession).
 func CanLoad(init: string): bool = "bridge_leaf.rs:can_load";
+// Whether initialize's result says the agent lists sessions
+// (sessionCapabilities.list), with their titles.
+func CanList(init: string): bool = "bridge_leaf.rs:can_list";
+// session/list's params: the sessions of the worktree.
+func ListParams(cwd: string): string = "bridge_leaf.rs:list_params";
+// The title session/list's result gives a session, or "".
+func TitleIn(list: string, session: string): string = "bridge_leaf.rs:title_in";
 // session/new's params: the worktree as cwd, no MCP servers.
 func NewSessionParams(cwd: string): string = "bridge_leaf.rs:new_session_params";
 // session/load's params: the session, the worktree as cwd, no MCP servers.
@@ -137,9 +144,10 @@ func SessionOf(result: string): string = "bridge_leaf.rs:session_of";
 // The modes of a session/new or session/load result, as JSON text, null
 // without.
 func ModesOf(result: string): string = "bridge_leaf.rs:modes_of";
-// What opening a session answers: {"ok": true, "session", "modes",
-// "agent" (initialize's agentInfo), "load" (whether it loads sessions)}.
-func OpenAnswer(session: string, modes: string, init: string): string = "bridge_leaf.rs:open_answer";
+// What opening a session answers: {"ok": true, "session", "title" (the
+// session's, "" if it has none yet), "modes", "agent" (initialize's
+// agentInfo), "load" (whether it loads sessions)}.
+func OpenAnswer(session: string, title: string, modes: string, init: string): string = "bridge_leaf.rs:open_answer";
 // Answers 200 with a JSON text as it is.
 func RawApi(body: string): HttpResponse = "bridge_leaf.rs:raw_api";
 
@@ -203,7 +211,10 @@ proc AcpRoute(s: { key: string, root: string, idea: string, r: Routed }): Res<st
 // agent's process if none runs there (and initializes it, with its pump),
 // then a new session (session/new) for session "", or the one given,
 // loaded (session/load, which replays the chat onto the stream) unless
-// it's open already. Gives what the page needs (OpenAnswer).
+// it's open already. Gives what the page needs (OpenAnswer), with the
+// session's title from session/list where the agent lists sessions: a
+// loaded session's replay doesn't carry it, the agent sends it only when
+// it's made.
 proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): Res<string> {
 	AcpOpen -> LoadInteriors(repo = this.s.repo);
 	LoadInteriors switch {
@@ -259,7 +270,15 @@ proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): R
 	};
 	Got -> Acp.Opened(key = At.key, session = this.session, modes = this.modes);
 	Acp.Opened -> Acp.Modes(key = At.key, session = Got.session) as Now;
-	Now -> id(Ok(OpenAnswer(session = Got.session, modes = this, init = UnwrapR2(r = Acp.Await))));
+	Now switch {
+		(AcpOpen.s.session == "" || !CanList(init = UnwrapR2(r = Acp.Await))) -> id("") as Title,
+		else -> Acp.Call(key = At.key, method = "session/list", params = ListParams(cwd = At.wt)) as Listed
+	};
+	Listed switch {
+		Ok(res) -> id(TitleIn(list = res, session = Got.session)) as Title,
+		Err(_) -> id("") as Title
+	};
+	Title -> id(Ok(OpenAnswer(session = Got.session, title = this, modes = Now, init = UnwrapR2(r = Acp.Await))));
 }
 
 // The key of an agent's process in an idea's worktree, whether or not it
@@ -297,7 +316,7 @@ proc AcpGate(req: HttpRequest): AcpLetIn {
 }
 
 // Serves POST /api/acp/open {idea, agent, session}: opens the section's
-// session (AcpOpen), answering {ok, session, modes, agent, load}.
+// session (AcpOpen), answering {ok, session, title, modes, agent, load}.
 proc AcpOpenRoute(req: HttpRequest): HttpResponse {
 	AcpOpenRoute -> TermGate(req = this.req);
 	TermGate switch {
