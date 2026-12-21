@@ -405,10 +405,18 @@ An agent section is a chat with any agent that speaks
 [ACP](https://agentclientprotocol.com), the Agent Client Protocol:
 JSON-RPC, a message a line, over the stdio of a process grove starts. One
 bridge in grove serves every agent, and one page (`web/grove_agent.html`,
-at `/agent`) shows the chat: the agent's messages and thinking, its tool
-calls with their diffs and output, its plan, permission prompts, the
-session's mode, a **Stop** button that cancels the turn, and the box to
-type in, which stays open while a turn runs.
+at `/agent`) shows the chat: your messages as bubbles, the agent's as
+markdown (tables, task lists and code blocks with a copy button; links open
+only for http, https and mailto, and nothing it writes becomes HTML), its
+thinking and tool calls as one-line labels that open to show the rest
+(diffs and output), shimmering while they're under way, with a clock on a
+running tool call, how long each turn took, its plan and permission prompts.
+Below it is the box to type in, which stays open while a turn runs, and
+under the text, as in Claude's apps, the session's mode, a ring for the
+context used
+(tokens and cost on hover), and **Stop** and **Send**. The section's title
+is the session's as the agent names it (`session_info_update`), else the
+agent's name.
 
 - **One process per agent per idea**, in its worktree, with grove's
   environment as interiors have it (`$GROVE_BIN`, `$GROVE_URL`,
