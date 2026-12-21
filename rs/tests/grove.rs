@@ -83,7 +83,7 @@ fn ideas_are_branches_with_worktrees() {
     // worktree, named after it. Pull requests are off until grove checks.
     let tree = req("GET", "/api/ideas", "", "", "").body;
     let top = dir.to_str().unwrap();
-    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
+    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","follow":null,"fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
     assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"},{"mode":"agent","name":"claude"}]"#), "{tree}");
     assert!(tree.contains(r#""prs":{"on":false,"why":""}"#), "{tree}");
 
@@ -102,7 +102,7 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(lay.body, format!(r#"{{"id":"{a}","ok":true}}"#));
     let b = id_of(&req("POST", "/api/ideas/branch", "", &token, &format!(r#"{{"from": "{a}"}}"#)).body);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active","top":"""#)), "{tree}");
     for (body, err) in [
         (r#"{"id": "../x", "sections": []}"#, "invalid idea id: ../x"),
         (r#"{"id": "nobranch", "sections": []}"#, "no such idea: nobranch"),
@@ -122,9 +122,9 @@ fn ideas_are_branches_with_worktrees() {
     assert!(!wt.exists());
     assert_eq!(git(&dir, &["rev-parse", &format!("idea/{a}")]), head);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
     // Its child went with it, and still hangs from it.
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebaseFailure":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"""#)), "{tree}");
     let again = req("POST", "/api/ideas/discard", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.body.contains("has no worktree"), "{}", again.body);
     assert_eq!(req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#)).status, 200);
@@ -155,7 +155,7 @@ fn ideas_are_branches_with_worktrees() {
     // forks from: here HEAD.
     git(&dir, &["branch", "idea/byhand"]);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"","rebaseFailure":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
+    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
 
     // Interiors from the repository's manifest: they can replace the IDE's
     // entry, not the terminal's, and add their own after.
@@ -517,6 +517,20 @@ fn idea_in(port: u16, name: &str) -> (String, bool, bool, String, String) {
     (field("status"), field("behind") == "true", field("rebasing") == "true", state, field("parent"))
 }
 
+/// How the node named name follows its parent, from the tree: its state
+/// ("" when it's up to date), why, and whether it's been seen.
+fn follow_in(port: u16, name: &str) -> (String, String, bool) {
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    let at = tree.find(&format!(r#""name":"{name}""#)).unwrap_or_else(|| panic!("no {name} in {tree}"));
+    let start = tree[..at].rfind(r#"{"agent":"#).unwrap();
+    let f = tree[start..at].split(r#""follow":"#).nth(1).unwrap();
+    if f.starts_with("null") {
+        return (String::new(), String::new(), false);
+    }
+    let field = |k: &str| f.split(&format!(r#""{k}":""#)).nth(1).unwrap().split('"').next().unwrap().to_string();
+    (field("state"), field("why"), f.starts_with(r#"{"seen":true"#))
+}
+
 #[test]
 fn merging_rebases_the_tree_and_agents_report() {
     let dir = repo_named("grove-merge-test");
@@ -550,18 +564,18 @@ fn merging_rebases_the_tree_and_agents_report() {
 
     // Merging B, which is on the root's head: the root fast-forwards to it,
     // B is merged, and the others are rebased onto it; D conflicts, so it's
-    // left as it was and flagged.
+    // left as it was, in conflict, naming the file.
     let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{b}"}}"#));
     assert_eq!(status, 200, "{merged}");
-    assert!(merged.contains("merged B into main; not rebased onto it, so flagged: D (rebasing onto its parent conflicts)"), "{merged}");
+    assert!(merged.contains("merged B into main; not rebased onto it, so flagged: D (conflicts in: idea-a.txt)"), "{merged}");
     assert!(dir.join("idea-b.txt").exists() && dir.join("idea-a.txt").exists());
     assert!(!wt(&b).exists());
     assert_eq!(idea_in(port, "B").0, "merged");
     assert!(wt(&c).join("idea-b.txt").exists() && wt(&c).join("idea-c.txt").exists());
     assert_eq!(idea_in(port, "C"), ("active".into(), false, false, String::new(), "".into()));
     assert_eq!(idea_in(port, "D"), ("active".into(), true, false, String::new(), "".into()));
-    let failed_rebase = || call(port, "GET", "/api/ideas", "", "").1.contains("Not rebased onto its parent");
-    assert!(failed_rebase());
+    assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), false));
+    assert_eq!(follow_in(port, "C"), (String::new(), String::new(), false));
     assert_eq!(git(&wt(&d), &["status", "--porcelain"]), "");
     // A came in with B, so it's merged and left where it was.
     assert_eq!(idea_in(port, "A").0, "merged");
@@ -610,8 +624,9 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert!(!seen("C"));
     assert_eq!(ack(latest_report()), 200);
     assert!(seen("C"));
+    // Shown, a conflict is seen, and stays so while it's the same one.
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{d}"}}"#)).0, 200);
-    assert!(failed_rebase());
+    assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), true));
     // A working status stays unseen.
     assert_eq!(grove(&wt(&c), &env, &["status", "working"]).0, true);
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{c}"}}"#)).0, 200);
@@ -624,6 +639,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let (ok, out) = grove(&wt(&d), &env, &["rebase"]);
     assert!(!ok && out.contains("the rebase stopped on a conflict"), "{out}");
     assert!(idea_in(port, "D").2);
+    assert!(follow_in(port, "D").1.starts_with("a rebase stopped on a conflict"));
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{d}"}}"#)).0, 200);
     assert!(idea_in(port, "D").2);
     let retry = call(port, "POST", "/api/ideas/rebase", &token, &format!(r#"{{"id": "{d}"}}"#)).1;
@@ -631,7 +647,8 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert!(idea_in(port, "D").2);
     git(&wt(&d), &["rebase", "--abort"]);
     assert!(!idea_in(port, "D").2);
-    assert!(!failed_rebase());
+    // Given up, the conflict is still remembered: neither side has moved.
+    assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), true));
     assert!(!grove(&wt(&d), &env, &["rebase"]).0);
     assert!(idea_in(port, "D").2);
     std::fs::write(wt(&d).join("idea-a.txt"), "a and d\n").unwrap();
@@ -639,6 +656,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let (ok, out) = grove(&wt(&d), &env, &["rebase", "--continue"]);
     assert!(ok && out.starts_with(&format!("rebased: {d}")), "{out}");
     assert_eq!(idea_in(port, "D"), ("active".into(), false, false, String::new(), "".into()));
+    assert_eq!(follow_in(port, "D"), (String::new(), String::new(), false));
 
     // Discarding C takes the idea under it too.
     let (ok, out) = grove(&wt(&c), &env, &["branch", "E", "--no-terminal"]);

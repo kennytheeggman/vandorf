@@ -390,7 +390,11 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
 /// own (its head isn't its fork, or with no fork, its top's head) and
 /// they're all in its top (merged: by top, `git for-each-ref --merged
 /// <head>` lines). It's behind when it's active and its fork isn't its
-/// parent's head. agents: what agents said of each node.
+/// parent's head. agents: what agents said of each node. follow: how a node
+/// follows its parent (follows, from the queue: follow.sys), null when it's
+/// up to date: state queued, waiting, conflict (also while a rebase is
+/// stopped in its worktree) or behind (not in the queue), why in words, and
+/// whether a person has seen it; HEAD's says why it can't fast-forward.
 pub fn tree_json(
     repo: Repo,
     worktrees: Str,
@@ -399,9 +403,21 @@ pub fn tree_json(
     counts: Map<Str, Str>,
     interiors: List<Interior>,
     agents: Map<Str, AgentStatus>,
-    failures: Map<Str, Str>,
+    follows: Map<Str, Standing>,
     mode: PrMode,
 ) -> Result<Json, String> {
+    let follow = |state: &str, why: &str, seen: bool| {
+        if state.is_empty() {
+            Json::Null
+        } else {
+            obj(vec![
+                ("seen", Json::Bool(seen)),
+                ("state", jstr(state)),
+                ("why", jstr(why)),
+            ])
+        }
+    };
+    let standing = |id: &str| follows.get(&s(id));
     let agent = |id: &str| match agents.get(&s(id)) {
         Some(a) if !a.state.is_empty() => obj(vec![
             ("state", Json::Str(a.state.clone())),
@@ -428,6 +444,10 @@ pub fn tree_json(
         ("agent", agent("")),
         ("behind", Json::Bool(false)),
         ("branch", jstr(main)),
+        (
+            "follow",
+            standing("").map_or(Json::Null, |f| follow(&f.state, &f.why, f.seen)),
+        ),
         ("fork", jstr("")),
         ("head", jstr(node_head(""))),
         ("id", jstr("")),
@@ -511,6 +531,32 @@ pub fn tree_json(
             heads.get(parent).copied().unwrap_or("")
         };
         let behind = status == "active" && !parent_head.is_empty() && parent_head != &*i.fork;
+        let rebasing = wt.is_some_and(|w| w.branch.is_empty());
+        let f = standing(&i.id);
+        let seen = f.is_some_and(|f| f.seen);
+        let following = if status != "active" {
+            Json::Null
+        } else if rebasing {
+            follow(
+                "conflict",
+                "a rebase stopped on a conflict: resolve it, git add the files, and run grove rebase --continue",
+                seen,
+            )
+        } else if !behind {
+            Json::Null
+        } else {
+            match f {
+                Some(f) if matches!(&*f.state, "conflict" | "waiting") => {
+                    follow(&f.state, &f.why, f.seen)
+                }
+                Some(f) if &*f.state == "queued" => follow("queued", "in the queue", f.seen),
+                _ => follow(
+                    "behind",
+                    "not in the queue: rebase it onto its parent",
+                    false,
+                ),
+            }
+        };
         out.push(obj(vec![
             ("id", Json::Str(i.id.clone())),
             ("kind", jstr("idea")),
@@ -518,24 +564,14 @@ pub fn tree_json(
             ("parent", jstr(parent)),
             ("top", jstr(top)),
             ("fork", Json::Str(i.fork.clone())),
+            ("follow", following),
             ("status", jstr(status)),
             ("branch", jstr(&branch["refs/heads/".len()..])),
             ("head", jstr(head)),
             ("worktree", jstr(wt.map_or("", |w| &w.path))),
             ("sections", sections_json(&i.sections)),
             ("behind", Json::Bool(behind)),
-            (
-                "rebasing",
-                Json::Bool(wt.is_some_and(|w| w.branch.is_empty())),
-            ),
-            (
-                "rebaseFailure",
-                jstr(if behind {
-                    failures.get(&i.id).map_or("", |msg| &**msg)
-                } else {
-                    ""
-                }),
-            ),
+            ("rebasing", Json::Bool(rebasing)),
             ("agent", agent(&i.id)),
         ]));
     }
@@ -1330,7 +1366,8 @@ pub fn run_terminal(xs: List<Section>, mine: List<i64>, idle: List<i64>) -> Resu
         .unwrap_or(0))
 }
 
-/// Tells the server a failed rebase has been retried.
+/// The body telling grove a node was rebased (or its stopped rebase
+/// finished), so its children are queued.
 pub fn rebase_notice(idea: Str) -> Result<Str, String> {
     Ok(format!(r#"{{"idea": {}, "rebase": true}}"#, json_quote(&idea)).into())
 }

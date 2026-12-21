@@ -252,7 +252,7 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 	};
 	FlagEach -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = ""), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = [], kept = "")));
 	After switch {
-		Ok(f) -> Restack(s = { repo = RetirePr.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = To)), i = 0, skipped = [] }),
+		Ok(f) -> Restack(s = { repo = RetirePr.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = To)) }),
 		Err(e) -> id(Err(e))
 	};
 	Restack -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = To), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = this, kept = "")));
@@ -467,15 +467,21 @@ func IntOr(j: Json, key: string, d: int): int = "prs_leaf.rs:int_or";
 // The answer to a route that gives Json: it, or the error.
 func JsonAnswer(r: Res<Json>): HttpResponse = "prs_leaf.rs:json_answer";
 
-// Serves POST /api/prs/refresh {}: checks whether pull requests are on, and
-// brings the viewed ones up to date (RefreshPrs).
+// Serves POST /api/prs/refresh {}, which the page sends every minute:
+// checks whether pull requests are on, and brings the viewed ones up to date
+// (RefreshPrs); then fetches HEAD's upstream and fast-forwards HEAD to it
+// (FollowHead), and runs the queue (Propagate), which also finds the waiting
+// ideas that have since become idle.
 proc PrRefreshRoute(req: HttpRequest): HttpResponse {
 	PrRefreshRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> RefreshPrs(repo = w.repo)
+		Go(w) -> id(w.repo) as R
 	};
-	RefreshPrs -> Grove.Changed(n = 0);
+	R -> RefreshPrs(repo = this);
+	RefreshPrs -> FollowHead(repo = R);
+	FollowHead -> Propagate(repo = R);
+	Propagate -> Grove.Changed(n = 0);
 	Grove.Changed -> id(JsonAnswer(r = RefreshPrs));
 }
 

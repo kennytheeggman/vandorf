@@ -26,8 +26,12 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // own (its head isn't its fork, or with no fork, its top's head) and
 // they're all in its top (merged: by top, `git for-each-ref --merged
 // <head>` lines). It's behind when it's active and its fork isn't its
-// parent's head. agents: what agents said of each node.
-func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, failures: map[string]string, mode: PrMode): Json = "grove_leaf.rs:tree_json";
+// parent's head. agents: what agents said of each node. follow: how a node
+// follows its parent (follows, from the queue: follow.sys), null when it's
+// up to date: state queued, waiting, conflict (also while a rebase is
+// stopped in its worktree) or behind (not in the queue), why in words, and
+// whether a person has seen it; HEAD's says why it can't fast-forward.
+func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, follows: map[string]Standing, mode: PrMode): Json = "grove_leaf.rs:tree_json";
 // Whether pull requests are on, as kept (KeepMode): "on", or why they're
 // off; "" before grove has checked.
 func KeptMode(kept: string): PrMode = "prs_leaf.rs:kept_mode";
@@ -88,9 +92,9 @@ proc LoadTree(repo: Repo): Res<Json> {
 		Ok(xs) -> Grove.Statuses(n = 0),
 		Err(e) -> id(Err(e))
 	};
-	Grove.Statuses -> Grove.RebaseFailures(n = 0);
-	Grove.RebaseFailures -> Grove.Kept(key = "mode");
-	Grove.Kept -> id(Ok(TreeJson(repo = LoadTree.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, failures = Grove.RebaseFailures, mode = KeptMode(kept = this))));
+	Grove.Statuses -> Follow.All(n = 0);
+	Follow.All -> Grove.Kept(key = "mode");
+	Grove.Kept -> id(Ok(TreeJson(repo = LoadTree.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, follows = Follow.All, mode = KeptMode(kept = this))));
 }
 
 // How far each viewed pull request's local branch is ahead of and behind

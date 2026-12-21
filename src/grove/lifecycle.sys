@@ -14,14 +14,13 @@
 // top's branch (HEAD's, or the pull request's local branch, which then has
 // commits to push) and can't conflict; the top then moves on, so every
 // other idea on it is rebased onto its parent in turn, parents first. One
-// that can't be (uncommitted changes, or a conflict) is left as it was, its
-// rebase undone, and flagged for attention. A detached HEAD has no branch to
-// merge into.
+// that's busy waits in the queue, and one that conflicts is left as it was
+// (follow.sys). A detached HEAD has no branch to merge into.
 
 // What an agent last said of its idea: state is working, attention or done.
 // seen: whether a person has shown the idea since it reported done or attention.
-// Any new status unsets it.
-type AgentStatus = { state: string, message: string, seen: bool, report: int };
+// Any new status unsets it. at: when it was said, in seconds.
+type AgentStatus = { state: string, message: string, seen: bool, report: int, at: int };
 
 // Ideas in the tree's order, parents before children, from HEAD and the
 // pull requests: the active ones only (one whose parent isn't among them
@@ -133,7 +132,7 @@ proc RebaseIdea(s: { repo: Repo, idea: Idea, keep: bool }): Res<string> {
 	Rebase switch {
 		Ok(_) -> SetFork(s = { repo = RebaseIdea.s.repo, idea = RebaseIdea.s.idea, dir = UnwrapR2(r = IdeaWorktree), head = UnwrapR2(r = ParentHead) }),
 		Err(_) -> switch {
-			(RebaseIdea.s.keep) -> Grove.Notify(path = "/api/agent/notify", body = RebaseNotice(idea = RebaseIdea.s.idea.id)) as Stopped,
+			(RebaseIdea.s.keep) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = RebaseIdea.s.idea.id, open = false, run = "")) as Stopped,
 			else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rebase", "--abort"]) as Abort
 		}
 	};
@@ -164,28 +163,16 @@ proc SetFork(s: { repo: Repo, idea: Idea, dir: string, head: string }): Res<stri
 	};
 }
 
-// Rebases each idea onto its parent in turn (xs in the tree's order, their
-// parents resolved, so a parent is rebased before its children), flagging
-// each one that can't be for attention. One that's in its parent already
-// (merged by hand) gives its children to its parent, as merging it would
-// have, so they're rebased onto it. Gives the ones that couldn't, each with
-// why.
-proc Restack(s: { repo: Repo, xs: []Idea, i: int, skipped: []string }): []string {
-	Restack switch {
-		(this.s.i == this.s.xs.len) -> id(this.s.skipped),
-		else -> RebaseIdea(s = { repo = this.s.repo, idea = this.s.xs[this.s.i], keep = false })
-	};
-	RebaseIdea switch {
-		Ok(r) -> switch {
-			(r == "rebase in progress") -> Restack(s = { ..Restack.s, i = Restack.s.i + 1, skipped = Restack.s.skipped + [NameOf(i = Restack.s.xs[Restack.s.i]) + " (rebase in progress)"] }) as Stopped,
-			(r == "already in its parent") -> Reparent(s = { repo = Restack.s.repo, xs = ChildrenOf(xs = Restack.s.xs, id = Restack.s.xs[Restack.s.i].id), to = Restack.s.xs[Restack.s.i].parent, i = 0 }) as Lift,
-			else -> Grove.SetRebaseFailure(id = Restack.s.xs[Restack.s.i].id, message = "") as Cleared
-		},
-		Err(e) -> Grove.SetRebaseFailure(id = Restack.s.xs[Restack.s.i].id, message = "Not rebased onto its parent: " + e.msg) as Failure
-	};
-	Lift -> Restack(s = { ..Restack.s, xs = WithParents(xs = Restack.s.xs, from = Restack.s.xs[Restack.s.i].id, to = Restack.s.xs[Restack.s.i].parent), i = Restack.s.i + 1 }) as Lifted;
-	Cleared -> Restack(s = { ..Restack.s, i = Restack.s.i + 1 }) as Next;
-	Failure -> Restack(s = { ..Restack.s, i = Restack.s.i + 1, skipped = Restack.s.skipped + [NameOf(i = Restack.s.xs[Restack.s.i]) + " (" + UnwrapErr(r = RebaseIdea) + ")"] }) as Flagged;
+// Rebases each idea of xs onto its parent: queues them all (Enqueue) and
+// runs the queue (Propagate), parents first. One that's in its parent
+// already (merged by hand) gives its children to its parent, as merging it
+// would have, so they're rebased onto it. Gives the ones that are waiting or
+// in conflict, each with why.
+proc Restack(s: { repo: Repo, xs: []Idea }): []string {
+	Restack -> Enqueue(s = { xs = this.s.xs, i = 0 });
+	Enqueue -> Propagate(repo = Restack.s.repo);
+	Propagate -> Follow.All(n = 0);
+	Follow.All -> id(Held(xs = Restack.s.xs, m = this));
 }
 
 // The idea i with another parent.
@@ -270,7 +257,16 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 	};
 	InTop switch {
 		Ok(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " has nothing to merge: it's in " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + " already"))),
-		Err(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " isn't built on " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head: rebase it onto its parent first")))
+		Err(_) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", UnwrapR2(r = NodeHead), UnwrapR2(r = Head)]) as Test
+	};
+	// Tested with git merge-tree, as the queue tests a rebase (follow.sys), so
+	// a conflict shows before anything is attempted.
+	Test switch {
+		Err(e) -> switch {
+			(ConflictFiles(out = e.msg).len > 0) -> id(Err(GroveErr(msg = NameOf(i = I) + " conflicts with " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head (" + ConflictWhy(files = ConflictFiles(out = e.msg)) + "): rebase it onto its parent and resolve them first"))),
+			else -> id(Err(GroveErr(msg = NameOf(i = I) + " isn't built on " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head: rebase it onto its parent first")))
+		},
+		Ok(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " isn't built on " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head: rebase it onto its parent first")))
 	};
 	Target switch {
 		Ok(dir) -> Grove.Git(dir = dir, args = ["merge", "--ff-only", "--quiet", "refs/heads/idea/" + MergeIdea.s.id]) as Merge,
@@ -289,7 +285,7 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	After switch {
-		Ok(f) -> Restack(s = { repo = MergeIdea.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = Into)), i = 0, skipped = [] }),
+		Ok(f) -> Restack(s = { repo = MergeIdea.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = Into)) }),
 		Err(e) -> id(Err(e))
 	};
 	Restack -> id(Ok(MergedText(name = NameOf(i = I), into = NodeLabel(f = UnwrapForest(r = Before), id = Into), pr = IsPrId(id = Into), skipped = this)));
@@ -341,8 +337,7 @@ proc RebasePr(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 
 // Rebases one idea onto its parent's head (RebaseIdea), or a pull request
 // onto its parent's (RebasePr), undoing it on a conflict, or with keep
-// leaving it stopped there. Clears the rebase warning once it succeeds.
-// Gives what it did.
+// leaving it stopped there. Gives what it did.
 proc RebaseOne(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 	RebaseOne switch {
 		(this.s.id == "") -> id(Err(GroveErr(msg = "HEAD has no parent to rebase onto: its ideas and pull requests rebase onto it"))),
@@ -357,14 +352,10 @@ proc RebaseOne(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 	RebaseIdea switch {
 		Ok(r) -> switch {
 			(r == "rebase in progress") -> id(Err(GroveErr(msg = "finish or abort the stopped rebase first"))),
-			else -> Grove.SetRebaseFailure(id = RebaseOne.s.id, message = "")
+			else -> id(Ok(r))
 		},
-		Err(e) -> switch {
-			(RebaseOne.s.keep) -> id(Err(e)),
-			else -> Grove.SetRebaseFailure(id = RebaseOne.s.id, message = e.msg)
-		}
+		Err(e) -> id(Err(e))
 	};
-	Grove.SetRebaseFailure -> id(RebaseIdea);
 }
 
 // Finishes a rebase stopped on a conflict, once it's resolved, in an idea's
@@ -487,14 +478,26 @@ proc MergeRoute(req: HttpRequest): HttpResponse {
 }
 
 // Serves POST /api/ideas/rebase {id}: rebases the idea onto its parent's
-// head, undoing it on a conflict (RebaseOne).
+// head, undoing it on a conflict (RebaseOne). Then, rebased, its children
+// are queued (AfterRebase); not, it's queued itself (RebaseFailed), so it stands
+// as it should: waiting, or in conflict with the files named.
 proc RebaseRoute(req: HttpRequest): HttpResponse {
 	RebaseRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> RebaseOne(s = { repo = w.repo, id = StrOr(j = w.j, key = "id", d = ""), keep = false })
+		Go(w) -> id({ repo = w.repo, id = StrOr(j = w.j, key = "id", d = "") }) as W
 	};
-	RebaseOne -> Grove.Changed(n = 0);
+	W -> RebaseOne(s = { repo = this.repo, id = this.id, keep = false });
+	RebaseOne switch {
+		Ok(_) -> AfterRebase(s = W),
+		Err(_) -> switch {
+			(W.id == "" || IsPrId(id = W.id)) -> id(0) as Told,
+			else -> RebaseFailed(s = W)
+		}
+	};
+	AfterRebase -> id(0) as Told;
+	RebaseFailed -> id(0) as Told;
+	Told -> Grove.Changed(n = 0);
 	Grove.Changed -> id(Answer(r = RebaseOne, key = "done"));
 }
 
@@ -513,7 +516,8 @@ proc StatusRoute(req: HttpRequest): HttpResponse {
 		},
 		Err(e) -> id(ApiErr(msg = "bad request: " + e.msg))
 	};
-	Grove.SetStatus -> Grove.Changed(n = 0);
+	Grove.SetStatus -> Freed(s = { id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""), state = StrOr(j = UnwrapJ(r = ParseJson), key = "state", d = "") });
+	Freed -> Grove.Changed(n = 0);
 	Grove.Changed -> id(Answer(r = Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "")), key = "idea"));
 }
 
@@ -521,8 +525,9 @@ func SeenReport(j: Json): int = "grove_leaf.rs:seen_report";
 
 // Serves POST /api/ideas/seen {id, report?}: showing an idea marks its agent's done
 // or attention status seen (in grove, so for every page and across
-// reloads, until the agent says something new). Counts a change only when
-// it was unseen. A report number, if supplied, must match the latest report.
+// reloads, until the agent says something new), and its conflict (follow.sys)
+// too. Counts a change only when it was unseen. A report number, if
+// supplied, must match the latest report.
 proc SeenRoute(req: HttpRequest): HttpResponse {
 	SeenRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
@@ -530,8 +535,9 @@ proc SeenRoute(req: HttpRequest): HttpResponse {
 		Go(w) -> id({ id = StrOr(j = w.j, key = "id", d = ""), report = SeenReport(j = w.j) }) as Which
 	};
 	Which -> Grove.SeeStatus(id = this.id, report = this.report);
-	Grove.SeeStatus switch {
-		(this) -> Grove.Changed(n = 0),
+	Grove.SeeStatus -> Follow.See(id = Which.id);
+	Follow.See switch {
+		(this || Grove.SeeStatus) -> Grove.Changed(n = 0),
 		else -> id(Answer(r = Ok(Which.id), key = "id")) as Same
 	};
 	Grove.Changed -> id(Answer(r = Ok(Which.id), key = "id"));
