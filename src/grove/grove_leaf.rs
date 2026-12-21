@@ -884,11 +884,14 @@ what a command did, or its error, as JSON on stdout.
                              review, mergeability, and how far it's ahead
                              of and behind its remote branch
   branch [name] [--from <node>] [--run <cmd>] [--no-terminal]
+         [--acp [--agent <a>] [--prompt <text>]]
                              a new idea branched from this one (or --from's),
                              at its head, with a worktree of its own. grove
                              opens a terminal in it and types --run's
                              command there, such as
-                             --run 'claude \"try a cache\"'.
+                             --run 'claude \"try a cache\"'. --acp also
+                             starts an agent's session in it, as grove acp
+                             does (--agent or --prompt imply it).
   rename <name> [--idea <node>]
                              renames this node (or --idea)
   restore <idea>             gives a discarded idea its worktree back
@@ -902,6 +905,13 @@ what a command did, or its error, as JSON on stdout.
                              into. One argument is a shell command line
                              (grove run 'make test && echo ok'); several are
                              quoted as words. Needs grove running.
+  acp [--idea <node>] [--agent <a>] [--prompt <text>]
+                             starts a session of an agent (an [agent.<a>] of
+                             grove's interiors, claude by default) in this
+                             node (or --idea's), kept in its sections as a
+                             chat on grove's agent page, and sends it
+                             --prompt as its first turn without waiting for
+                             the answer. Needs grove running.
   status <working|attention|done|clear> [message] [--idea <node>]
                              tells grove what the agent here is doing, shown
                              on its node: working (a spinner), attention
@@ -976,6 +986,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         ignore: false,
         draft: false,
         viewed: false,
+        acp: false,
         opts: Map::default(),
         err: s(""),
     };
@@ -991,8 +1002,9 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         a.err = msg.into();
         Ok(a)
     };
-    const BOOLS: [&str; 10] = [
+    const BOOLS: [&str; 11] = [
         "no-terminal",
+        "acp",
         "new",
         "continue",
         "json",
@@ -1003,8 +1015,10 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         "viewed",
         "help",
     ];
-    const VALUED: [&str; 11] = [
+    const VALUED: [&str; 13] = [
         "from",
+        "agent",
+        "prompt",
         "idea",
         "run",
         "method",
@@ -1050,6 +1064,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
                 "ignore-checks" => a.ignore = true,
                 "draft" => a.draft = true,
                 "viewed" => a.viewed = true,
+                "acp" => a.acp = true,
                 _ => a.terminal = false,
             }
             used.push(name);
@@ -1093,7 +1108,13 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     let (n, min, max, flags): (usize, usize, usize, &[&str]) = match &*a.cmd {
         "list" => (args.len(), 0, 0, &[]),
         "current" | "push" | "pull" => (args.len(), 0, 0, &["idea"]),
-        "branch" => (args.len(), 0, 1, &["from", "run", "no-terminal"]),
+        "branch" => (
+            args.len(),
+            0,
+            1,
+            &["from", "run", "no-terminal", "acp", "agent", "prompt"],
+        ),
+        "acp" => (args.len(), 0, 0, &["idea", "agent", "prompt"]),
         "rename" => (args.len(), 1, 1, &["idea"]),
         "restore" | "discard" | "view" => (args.len(), 1, 1, &[]),
         "unview" => (args.len(), 1, 1, &["yes"]),
@@ -1123,6 +1144,13 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     }
     if !a.terminal && !a.run.is_empty() {
         return fail(a, "--run types its command into the new idea's terminal, so it can't go with --no-terminal".into());
+    }
+    // grove branch's --agent and --prompt are for the session --acp starts.
+    if &*a.cmd == "branch" && (opts.contains_key("agent") || opts.contains_key("prompt")) {
+        a.acp = true;
+    }
+    if opts.get("agent").is_some_and(|x| x.is_empty()) {
+        return fail(a, "--agent needs an agent's name, such as claude".into());
     }
     if opts.contains_key("body") && opts.contains_key("body-file") {
         return fail(a, "give --body or --body-file, not both".into());
@@ -1181,7 +1209,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
 }
 
 /// A flag's value (--method, --title, --body, --body-file, --branch,
-/// --author, --status, --updated), or "".
+/// --author, --status, --updated, --agent, --prompt), or "".
 pub fn opt(a: CliArgs, key: Str) -> Result<Str, String> {
     Ok(a.opts.get(&key).cloned().unwrap_or_default())
 }
@@ -1435,6 +1463,111 @@ pub fn with_terminal(xs: List<Section>, term: i64) -> Result<List<Section>, Stri
     Ok(v.into())
 }
 
+/// An idea's sections with an agent's session kept in them: its first
+/// section of that agent with no session yet gets it, expanded; else a new
+/// expanded section is added last.
+pub fn with_session(xs: List<Section>, agent: Str, session: Str) -> Result<List<Section>, String> {
+    let mut v: Vec<Section> = xs.iter().cloned().collect();
+    match v
+        .iter_mut()
+        .find(|x| x.interior == agent && x.session.is_empty())
+    {
+        Some(x) => {
+            x.session = session;
+            x.expanded = true;
+        }
+        None => v.push(Section {
+            interior: agent,
+            expanded: true,
+            term: 0,
+            session,
+        }),
+    }
+    Ok(v.into())
+}
+
+/// The agent a command names (--agent), or claude, grove's own.
+pub fn agent_of(a: CliArgs) -> Result<Str, String> {
+    Ok(a.opts
+        .get(&s("agent"))
+        .filter(|x| !x.is_empty())
+        .cloned()
+        .unwrap_or_else(|| s("claude")))
+}
+
+/// A session's JSON body, for the agent route: {"idea", "agent", "prompt"}.
+pub fn acp_body(idea: Str, agent: Str, prompt: Str) -> Result<Str, String> {
+    Ok(format!(
+        "{{\"idea\": {}, \"agent\": {}, \"prompt\": {}}}",
+        json_quote(&idea),
+        json_quote(&agent),
+        json_quote(&prompt)
+    )
+    .into())
+}
+
+/// The session grove's answer to the agent route names, or "".
+pub fn session_in(answer: ResString) -> Result<Str, String> {
+    Ok(match answer {
+        ResString::Ok(b) => serde_json::from_str::<serde_json::Value>(&b)
+            .ok()
+            .and_then(|v| v["session"].as_str().map(Str::from))
+            .unwrap_or_default(),
+        ResString::Err(_) => s(""),
+    })
+}
+
+/// What `grove acp` says it did, from grove's answer: the agent's new
+/// session in the idea, and whether it was sent the prompt; an error if
+/// grove couldn't be asked or turned it away, which without $GROVE_URL says
+/// grove acp needs grove running.
+pub fn acp_text(idea: Str, agent: Str, answer: ResString) -> Result<ResString, String> {
+    let at = if idea.is_empty() {
+        "HEAD".to_string()
+    } else {
+        format!("idea {idea}")
+    };
+    Ok(match &answer {
+        ResString::Ok(b) => {
+            let prompted = b.contains("\"prompted\":true");
+            let sid = session_in(answer.clone())?;
+            ResString::Ok(
+                format!(
+                    "grove started a {agent} session in {at}: {sid}{}",
+                    if prompted {
+                        ", and sent it the prompt"
+                    } else {
+                        ""
+                    }
+                )
+                .into(),
+            )
+        }
+        ResString::Err(e) if e.msg.starts_with("no $GROVE_URL") => {
+            ResString::Err(no_span(format!(
+                "grove acp starts its sessions in grove, so it needs grove running: {}",
+                e.msg
+            )))
+        }
+        ResString::Err(e) => ResString::Err(no_span(format!(
+            "no {agent} session was started: {}",
+            e.msg
+        ))),
+    })
+}
+
+/// What `grove branch --acp` says of the agent's session (BranchedText's
+/// acp): started, or why it wasn't.
+pub fn acp_note(agent: Str, answer: ResString) -> Result<Str, String> {
+    Ok(match &answer {
+        ResString::Ok(_) => match acp_text(s(""), agent, answer)? {
+            ResString::Ok(t) => t.replacen(" in HEAD", " in it", 1).into(),
+            ResString::Err(e) => e.msg,
+        },
+        ResString::Err(e) => format!("no {agent} session was started in it: {}", e.msg).into(),
+    })
+}
+
 pub fn unwrap_i(r: ResInt) -> Result<i64, String> {
     match r {
         ResInt::Ok(n) => Ok(n),
@@ -1663,7 +1796,8 @@ fn not_told(e: &Diag) -> String {
 
 /// What `grove branch` says it did: the new idea, where its worktree is, and
 /// whether grove opened a terminal in it (notified: grove's answer, or why it
-/// couldn't be told).
+/// couldn't be told), then acp, what it says of an agent's session (AcpNote),
+/// unless it's "".
 pub fn branched_text(
     id: Str,
     name: Str,
@@ -1672,6 +1806,7 @@ pub fn branched_text(
     open: bool,
     run: Str,
     notified: ResString,
+    acp: Str,
 ) -> Result<Str, String> {
     let from = if from.is_empty() {
         s("HEAD")
@@ -1707,6 +1842,9 @@ pub fn branched_text(
                 });
             }
         }
+    }
+    if !acp.is_empty() {
+        out.push(acp.to_string());
     }
     Ok(out.join("\n").into())
 }

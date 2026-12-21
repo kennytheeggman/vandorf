@@ -1720,6 +1720,98 @@ fn agents_chat_over_acp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn agents_start_sessions_from_the_command_line() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-acp-cli-test");
+    let common = dir.join(".git");
+    let fake = common.join("fake-acp");
+    std::fs::create_dir_all(&fake).unwrap();
+    std::fs::create_dir_all(common.join("grove")).unwrap();
+    std::fs::write(common.join("grove/interiors.toml"), format!(
+        "[agent.fake]\nacp = \"env GROVE_FAKE_ACP={} {} --exact fake_acp_agent -q --test-threads=1\"\n", fake.display(), std::env::current_exe().unwrap().display()
+    )).unwrap();
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--no-terminal", "--json"]);
+    assert!(ok, "{a}");
+    let a = id_of(&a);
+    let wt = common.join("grove/worktrees").join(&a);
+    let meta = |id: &str| std::fs::read_to_string(common.join(format!("grove/ideas/{id}.toml"))).unwrap();
+
+    // Its flags, and it needs grove running.
+    let (ok, out) = grove(&wt, &[], &["acp", "--run", "x"]);
+    assert!(!ok && out.contains("grove acp takes no --run"), "{out}");
+    let (ok, out) = grove(&wt, &[], &["acp", "hello"]);
+    assert!(!ok && out.contains("grove acp takes no arguments, not 1"), "{out}");
+    let (ok, out) = grove(&wt, &[], &["acp", "--agent="]);
+    assert!(!ok && out.contains("--agent needs an agent's name"), "{out}");
+    let (ok, out) = grove(&wt, &[], &["acp", "--agent", "fake"]);
+    assert!(!ok && out.contains("grove acp starts its sessions in grove, so it needs grove running: no $GROVE_URL"), "{out}");
+
+    // The agents' token, from one of grove's terminals.
+    let (_server, port, token) = serve(&dir, &[]);
+    let envs = dir.join("env.txt");
+    type_in_terminal(port, &token, &a, &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
+    let text = read_soon(&envs);
+    let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or_else(|| panic!("no {k} in {text}")).to_string();
+    let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+
+    // grove acp starts a session in the idea here, keeps it in its sections,
+    // and sends it the prompt, whose turn goes on the session's stream.
+    let (_, v0) = call(port, "GET", "/api/ideas/wait", "", "");
+    let v0: i64 = v0.split("\"v\":").nth(1).unwrap().chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap();
+    let (ok, out) = grove(&wt, &env, &["acp", "--agent", "fake", "--prompt", "hello there", "--json"]);
+    assert!(ok, "{out}");
+    let said_json: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let sid = said_json["session"].as_str().unwrap().to_string();
+    assert!(!sid.is_empty(), "{out}");
+    assert_eq!(said_json["message"], format!("grove started a fake session in idea {a}: {sid}, and sent it the prompt"));
+    assert_eq!(std::fs::read_to_string(fake.join(format!("{sid}.cwd"))).unwrap(), wt.display().to_string());
+    assert!(meta(&a).contains(&format!("interior = \"fake\"\nexpanded = true\nterm = 0\nsession = \"{sid}\"\n")), "{}", meta(&a));
+    let (_, v1) = call(port, "GET", &format!("/api/ideas/wait?v={v0}"), "", "");
+    assert!(!v1.contains(&format!("\"v\":{v0},")), "a change is counted: {v1}");
+    let ev = acp_until(port, &token, &a, &sid, &mut 0, turn_end);
+    assert_eq!(ev[0]["dir"], "out");
+    assert_eq!(ev[0]["msg"]["method"], "session/prompt");
+    assert_eq!(said(&ev), "hi: hello there");
+
+    // Without a prompt, just the session: another section, on the same
+    // process. A section of the agent's with no session yet takes it.
+    call(port, "POST", "/api/ideas/layout", &token, &json!({"id": a, "sections": [{"interior": "fake", "session": sid}, {"interior": "fake", "expanded": false}]}).to_string());
+    let (ok, out) = grove(&wt, &env, &["acp", "--idea", &a, "--agent", "fake"]);
+    assert!(ok && out.starts_with(&format!("grove started a fake session in idea {a}: ")) && !out.contains("prompt"), "{out}");
+    let sid2 = out.trim().rsplit(' ').next().unwrap().to_string();
+    assert_ne!(sid2, sid);
+    assert!(meta(&a).contains(&format!("session = \"{sid}\"\n\n[[sections]]\ninterior = \"fake\"\nexpanded = true\nterm = 0\nsession = \"{sid2}\"\n")), "{}", meta(&a));
+    assert_eq!(std::fs::read_dir(&fake).unwrap().flatten().filter(|e| e.file_name().to_str().unwrap_or("").starts_with("pid-")).count(), 1);
+
+    // An unknown agent, or an interior that isn't one, is turned away.
+    let (ok, out) = grove(&wt, &env, &["acp", "--agent", "nope"]);
+    assert!(!ok && out.contains("no nope session was started: grove turned it away: no agent named nope"), "{out}");
+    let (ok, out) = grove(&wt, &env, &["acp", "--agent", "terminal"]);
+    assert!(!ok && out.contains("terminal isn't an agent"), "{out}");
+
+    // The route takes the agents' token only.
+    assert_eq!(call(port, "POST", "/api/agent/acp", &token, &json!({"idea": a, "agent": "fake"}).to_string()).0, 403);
+
+    // grove branch --acp (implied by --prompt) starts one in the new idea.
+    let (ok, out) = grove(&wt, &env, &["branch", "b", "--no-terminal", "--agent", "fake", "--prompt", "hello b"]);
+    assert!(ok && out.contains(" (b) from "), "{out}");
+    let b = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+    let last = out.trim().lines().last().unwrap();
+    assert!(last.starts_with("grove started a fake session in it: ") && last.ends_with(", and sent it the prompt"), "{out}");
+    let sid3 = last["grove started a fake session in it: ".len()..].split(',').next().unwrap().to_string();
+    assert!(meta(&b).contains(&format!("interior = \"fake\"\nexpanded = true\nterm = 0\nsession = \"{sid3}\"\n")), "{}", meta(&b));
+    let ev = acp_until(port, &token, &b, &sid3, &mut 0, turn_end);
+    assert_eq!(said(&ev), "hi: hello b");
+    // A session that can't start doesn't undo the idea: it says why.
+    let (ok, out) = grove(&wt, &env, &["branch", "c", "--no-terminal", "--acp", "--agent", "nope"]);
+    assert!(ok && out.trim_end().ends_with("no nope session was started in it: grove turned it away: no agent named nope"), "{out}");
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Whether a process is gone, within 2 s.
 #[cfg(unix)]
 fn gone_soon(pid: i32) -> bool {

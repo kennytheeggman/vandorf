@@ -650,6 +650,8 @@ grove rename "cache, with eviction"
 grove restore <idea>
 grove run -- make test              # in this node's terminal at its prompt
 grove run --idea <idea> --new "npm run dev"
+grove acp --idea <idea> --prompt "make lookups cached"   # an agent's chat in it
+grove branch "try a cache" --acp --prompt "make lookups cached"
 grove status working "running the tests"   # shown on this idea's node
 grove rebase                        # onto its parent's latest commit
 grove prs --author any --status failing    # the open pull requests
@@ -666,8 +668,9 @@ repository's own, a viewed pull request in the one its branch is checked
 out in, an idea in its own. `--idea` (or `--from` for branch) names another:
 `HEAD`, `#<number>` for a pull request, or an idea's id; a bare
 `#<number>` argument does too. It makes the change itself, through git, gh
-and grove's metadata, so it works with no grove running; all but `run` and
-`status`, which go to grove's terminals and fail without `$GROVE_URL`. Then
+and grove's metadata, so it works with no grove running; all but `run`,
+`acp` and `status`, which go to grove's terminals and agents and fail
+without `$GROVE_URL`. Then
 it tells grove, through `$GROVE_URL` and `$GROVE_TOKEN`. grove sets both in
 its terminals and in the interiors it starts. The page catches up at once
 and says which nodes are new.
@@ -686,8 +689,10 @@ queue lives in the running grove, so `list` and `current` ask it through
 - **branch** makes a new idea from this one's head. grove opens a terminal
   in it, kept as one of its sections, and types `--run`'s command there.
   An agent's session can't follow it into another worktree, so the usual
-  move is to start a fresh agent there: `--run 'claude "<prompt>"'`. Pass
-  `--no-terminal` for just the idea.
+  move is to start a fresh agent there: `--run 'claude "<prompt>"'`, or
+  `--acp --prompt "<prompt>"` for a chat on grove's agent page (as `acp`
+  below; `--agent` or `--prompt` imply `--acp`). Pass `--no-terminal` for
+  just the idea.
 - **run** types a command, and a return, into one of the node's
   terminals: its first terminal section whose shell is at its prompt, else
   a new terminal, kept as one of its sections (the page shows it at once).
@@ -705,6 +710,15 @@ queue lives in the running grove, so `list` and `current` ask it through
     before grove restarted) never reaches another node's terminal.
   - The page's `run` messages, from interiors, pick a terminal the same
     way.
+- **acp** starts a new session of an agent (`--agent`, an `[agent.<name>]`
+  of the interiors; `claude` by default) in the node's worktree, starting
+  the agent's process there if none runs, and keeps it as one of its
+  sections: a chat on grove's agent page, which the page shows at once.
+  With `--prompt` it sends that as the session's first turn, and doesn't
+  wait for the answer, which comes on the chat as any turn's does. It
+  prints the session's id (`"session"` with `--json`). Like `run`, it
+  needs grove running, and it waits for the agent to start (up to five
+  minutes, for an `npx` that downloads it).
 - **status** `working`, `attention` or `done`, with an optional message,
   tells grove what the agent in this idea is doing; `clear` forgets it. The
   idea's node shows it (see [The window](#the-window)) and its tooltip
@@ -809,6 +823,10 @@ The routes behind it:
   typing `run`; with `rebase` (the idea was rebased), queues its children.
 - `POST /api/agent/run {idea, cmd, new}`, with the agents' token: types
   `cmd` into a terminal of the idea as above, answering `{idea, opened}`.
+- `POST /api/agent/acp {idea, agent, prompt}`, with the agents' token:
+  starts a session of `agent` (`claude` if it's empty) in the idea, keeps
+  it in its sections and sends it `prompt` unless that's empty, answering
+  `{idea, agent, session, prompted}`.
 - `POST /api/agent/follow {}`, with the agents' token: where each node
   stands in the queue, by id, for `grove list` and `grove current`.
 - `GET /api/ideas/wait?v=`: the count of changes, as soon as it isn't `v`
