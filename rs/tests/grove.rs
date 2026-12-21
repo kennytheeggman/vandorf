@@ -1729,3 +1729,159 @@ fn agents_die_with_grove() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn following_head_rebases_outwards() {
+    let dir = repo_named("grove-follow-test");
+    let common = dir.join(".git");
+    let wt = |id: &str| common.join("grove/worktrees").join(id);
+    let pid = std::process::id();
+    // HEAD tracks origin/main, which another clone pushes to.
+    let origin = std::env::temp_dir().join(format!("grove-follow-origin-{pid}.git"));
+    let other = std::env::temp_dir().join(format!("grove-follow-other-{pid}"));
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-q", "-u", "origin", "main"]);
+    git(&dir, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+    let push = |file: &str, text: &str| {
+        std::fs::write(other.join(file), text).unwrap();
+        git(&other, &["add", "."]);
+        git(&other, &["commit", "-qm", file]);
+        git(&other, &["push", "-q", "origin", "main"]);
+    };
+    let commit = |id: &str, file: &str, text: &str| {
+        std::fs::write(wt(id).join(file), text).unwrap();
+        git(&wt(id), &["add", "."]);
+        git(&wt(id), &["commit", "-qm", file]);
+    };
+    let make = |name: &str, from: Option<&str>, file: &str, text: &str| -> String {
+        let mut args = vec!["branch", name, "--no-terminal"];
+        if let Some(f) = from { args.extend(["--from", f]); }
+        let (ok, out) = grove(&dir, &[], &args);
+        assert!(ok, "{out}");
+        let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+        commit(&id, file, text);
+        id
+    };
+    // A, and B on it; C, which changes a.txt as upstream will, and K on C;
+    // W, which will have changes not committed; G, whose agent is working.
+    let a = make("A", None, "idea-a.txt", "a\n");
+    let b = make("B", Some(&a), "idea-b.txt", "b\n");
+    let c = make("C", None, "a.txt", "c\n");
+    let k = make("K", Some(&c), "idea-k.txt", "k\n");
+    let w = make("W", None, "idea-w.txt", "w\n");
+    let g = make("G", None, "idea-g.txt", "g\n");
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+    let refresh = || {
+        let (status, body) = call(port, "POST", "/api/prs/refresh", &token, "{}");
+        assert_eq!(status, 200, "{body}");
+    };
+    let none = || (String::new(), String::new(), false);
+    let head = |r: &str| git(&dir, &["rev-parse", r]);
+    // The first refresh rebuilds the queue: everything is up to date.
+    refresh();
+    for name in ["A", "B", "C", "K", "W", "G"] {
+        assert_eq!(follow_in(port, name), none(), "{name}");
+    }
+
+    let envs = dir.join(".git/env.txt");
+    type_in_terminal(port, &token, "", &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
+    let text = read_soon(&envs);
+    let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or_else(|| panic!("no {k} in {text}")).to_string();
+    let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+    assert!(grove(&wt(&g), &env, &["status", "working"]).0);
+    std::fs::write(wt(&w).join("wip.txt"), "not yet\n").unwrap();
+    let (b_head, c_head, w_head, g_head) = (head(&format!("idea/{b}")), head(&format!("idea/{c}")), head(&format!("idea/{w}")), head(&format!("idea/{g}")));
+
+    // Upstream moves: HEAD fast-forwards, and the queue runs outwards: A,
+    // then B on A's new head. C conflicts, so it and K stay as they are; W
+    // and G aren't idle, so they wait, untouched.
+    push("a.txt", "upstream\n");
+    push("up.txt", "up\n");
+    refresh();
+    assert_eq!(head("HEAD"), head("origin/main"));
+    assert!(dir.join("up.txt").exists());
+    for (name, id) in [("A", &a), ("B", &b)] {
+        assert_eq!(follow_in(port, name), none(), "{name}");
+        assert_eq!(idea_in(port, name).1, false, "{name}");
+        assert!(wt(id).join("up.txt").exists(), "{name}");
+        assert_eq!(git(&wt(id), &["status", "--porcelain"]), "");
+    }
+    assert_eq!(git(&dir, &["merge-base", &format!("idea/{a}"), &format!("idea/{b}")]), head(&format!("idea/{a}")));
+    assert_ne!(head(&format!("idea/{b}")), b_head);
+    assert_eq!(follow_in(port, "C"), ("conflict".into(), "conflicts in: a.txt".into(), false));
+    assert_eq!(head(&format!("idea/{c}")), c_head);
+    assert_eq!(git(&wt(&c), &["status", "--porcelain"]), "");
+    assert_eq!(follow_in(port, "K"), none());
+    assert_eq!(follow_in(port, "W"), ("waiting".into(), "waiting for uncommitted changes".into(), false));
+    assert_eq!(head(&format!("idea/{w}")), w_head);
+    assert_eq!(std::fs::read_to_string(wt(&w).join("wip.txt")).unwrap(), "not yet\n");
+    assert_eq!(follow_in(port, "G"), ("waiting".into(), "waiting for the agent to finish".into(), false));
+    assert_eq!(head(&format!("idea/{g}")), g_head);
+    // As the command line lists it, and in --json.
+    let (ok, list) = grove(&dir, &env, &["list"]);
+    assert!(ok && list.contains("C  [conflict: conflicts in: a.txt]") && list.contains("W  [waiting for uncommitted changes]"), "{list}");
+    let (ok, json) = grove(&dir, &env, &["list", "--json"]);
+    assert!(ok && json.contains(r#""follow":{"seen":false,"state":"conflict","why":"conflicts in: a.txt"}"#), "{json}");
+    // Merging C is refused before anything is tried, naming the conflict.
+    let (_, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{c}"}}"#));
+    assert!(merged.contains("C conflicts with main's head (conflicts in: a.txt)"), "{merged}");
+
+    // G's agent finishing frees it; W is found clean on the next refresh.
+    assert!(grove(&wt(&g), &env, &["status", "done"]).0);
+    assert_eq!(follow_in(port, "G"), none());
+    assert!(wt(&g).join("up.txt").exists());
+    std::fs::remove_file(wt(&w).join("wip.txt")).unwrap();
+    refresh();
+    assert_eq!(follow_in(port, "W"), none());
+    assert!(wt(&w).join("up.txt").exists());
+    // C's conflict isn't tried again while neither side moves.
+    let reflog = git(&wt(&c), &["reflog", "--format=%H"]);
+    refresh();
+    assert_eq!(follow_in(port, "C").0, "conflict");
+    assert_eq!(git(&wt(&c), &["reflog", "--format=%H"]), reflog);
+
+    // Resolved by hand, C's children are queued: K follows it.
+    let (ok, out) = grove(&wt(&c), &env, &["rebase"]);
+    assert!(!ok && out.contains("the rebase stopped on a conflict"), "{out}");
+    assert_eq!(follow_in(port, "C").0, "conflict");
+    std::fs::write(wt(&c).join("a.txt"), "upstream and c\n").unwrap();
+    git(&wt(&c), &["add", "a.txt"]);
+    let (ok, out) = grove(&wt(&c), &env, &["rebase", "--continue"]);
+    assert!(ok, "{out}");
+    assert_eq!(follow_in(port, "C"), none());
+    assert_eq!(follow_in(port, "K"), none());
+    assert_eq!(std::fs::read_to_string(wt(&k).join("a.txt")).unwrap(), "upstream and c\n");
+    assert!(wt(&k).join("idea-k.txt").exists());
+
+    // HEAD diverged from its upstream: it stays, and nothing below it moves.
+    std::fs::write(dir.join("local.txt"), "local\n").unwrap();
+    git(&dir, &["add", "local.txt"]);
+    git(&dir, &["commit", "-qm", "local"]);
+    push("up2.txt", "up2\n");
+    let a_head = head(&format!("idea/{a}"));
+    refresh();
+    assert_eq!(follow_in(port, "main"), ("conflict".into(), "HEAD has diverged from origin/main".into(), false));
+    assert_eq!(head(&format!("idea/{a}")), a_head);
+    assert!(!dir.join("up2.txt").exists());
+    // Changes in the way of its fast-forward: it waits for them.
+    git(&dir, &["reset", "-q", "--hard", "origin/main"]);
+    push("up.txt", "up again\n");
+    std::fs::write(dir.join("up.txt"), "mine\n").unwrap();
+    refresh();
+    assert_eq!(follow_in(port, "main"), ("waiting".into(), "waiting for uncommitted changes in the way of origin/main".into(), false));
+    assert_ne!(head("HEAD"), head("origin/main"));
+    git(&dir, &["checkout", "-q", "up.txt"]);
+    refresh();
+    assert_eq!(follow_in(port, "main"), none());
+    assert_eq!(head("HEAD"), head("origin/main"));
+    assert_eq!(std::fs::read_to_string(wt(&a).join("up.txt")).unwrap(), "up again\n");
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+}

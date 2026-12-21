@@ -72,29 +72,37 @@ proc IdeasRoute(req: HttpRequest): HttpResponse {
 	};
 }
 
+// Loads the tree's JSON (TreeWith), with where each node stands in this
+// grove's queue (Follow).
+proc LoadTree(repo: Repo): Res<Json> {
+	LoadTree -> Follow.All(n = 0);
+	Follow.All -> TreeWith(s = { repo = LoadTree.repo, follows = this });
+	TreeWith -> id(this);
+}
+
 // Loads the tree's JSON (TreeJson): HEAD, the viewed pull requests and the
 // ideas (LoadForest), how far each pull request's branch is from its
-// remote's (PrCounts), whether pull requests are on as last checked, and
-// the interiors that can be opened.
-proc LoadTree(repo: Repo): Res<Json> {
-	LoadTree -> Grove.Git(dir = this.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+// remote's (PrCounts), whether pull requests are on as last checked, where
+// each node stands in the queue (follows), and the interiors that can be
+// opened.
+proc TreeWith(s: { repo: Repo, follows: map[string]Standing }): Res<Json> {
+	TreeWith -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
 	Worktrees switch {
-		Ok(_) -> LoadForest(repo = LoadTree.repo),
+		Ok(_) -> LoadForest(repo = TreeWith.s.repo),
 		Err(e) -> id(Err(e))
 	};
 	LoadForest switch {
-		Ok(f) -> MergedInto(s = { repo = LoadTree.repo, ids = Candidates(prs = f.prs), heads = f.heads, i = 0, acc = [:] }),
+		Ok(f) -> MergedInto(s = { repo = TreeWith.s.repo, ids = Candidates(prs = f.prs), heads = f.heads, i = 0, acc = [:] }),
 		Err(e) -> id(Err(e))
 	};
-	MergedInto -> PrCounts(s = { repo = LoadTree.repo, prs = UnwrapForest(r = LoadForest).prs, i = 0, acc = [:] });
-	PrCounts -> LoadInteriors(repo = LoadTree.repo);
+	MergedInto -> PrCounts(s = { repo = TreeWith.s.repo, prs = UnwrapForest(r = LoadForest).prs, i = 0, acc = [:] });
+	PrCounts -> LoadInteriors(repo = TreeWith.s.repo);
 	LoadInteriors switch {
 		Ok(xs) -> Grove.Statuses(n = 0),
 		Err(e) -> id(Err(e))
 	};
-	Grove.Statuses -> Follow.All(n = 0);
-	Follow.All -> Grove.Kept(key = "mode");
-	Grove.Kept -> id(Ok(TreeJson(repo = LoadTree.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, follows = Follow.All, mode = KeptMode(kept = this))));
+	Grove.Statuses -> Grove.Kept(key = "mode");
+	Grove.Kept -> id(Ok(TreeJson(repo = TreeWith.s.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, follows = TreeWith.s.follows, mode = KeptMode(kept = this))));
 }
 
 // How far each viewed pull request's local branch is ahead of and behind

@@ -1461,8 +1461,20 @@ fn label(i: &Json) -> String {
 
 /// The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 /// and idea indented under its parent, with * on here's (none if here is
-/// "-").
+/// "-"), and how a node follows its parent when it isn't up to date
+/// ([conflict: why], [waiting for ...], [queued] or [behind]).
 pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
+    // How a node follows its parent, when it isn't up to date.
+    fn note(i: &Json) -> String {
+        let Some(f) = field(i, "follow").filter(|f| !matches!(f, Json::Null)) else {
+            return String::new();
+        };
+        match (jfield(f, "state").as_str(), jfield(f, "why")) {
+            ("conflict", why) => format!("  [conflict: {why}]"),
+            ("waiting", why) => format!("  [{why}]"),
+            (state, _) => format!("  [{state}]"),
+        }
+    }
     let ideas = tree_ideas(&tree);
     let mut kids: BTreeMap<String, Vec<&Json>> = BTreeMap::new();
     for i in ideas.iter().filter(|i| jfield(i, "kind") != "head") {
@@ -1504,10 +1516,11 @@ pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
             _ => String::new(),
         };
         out.push(format!(
-            "{mark} {}{:<10}  {}{what}{gone}",
+            "{mark} {}{:<10}  {}{what}{gone}{}",
             "  ".repeat(depth),
             label(i),
-            jfield(i, "name")
+            jfield(i, "name"),
+            note(i)
         ));
         if jfield(i, "kind") == "head" {
             // HEAD's children are the rest of the tree, at its depth.
@@ -1530,6 +1543,7 @@ pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
                     b if b.is_empty() => "  (detached)".to_string(),
                     b => format!("  ({b})"),
                 }
+                + &note(h)
         ));
         for k in kids.get("").into_iter().flatten() {
             walk(k, 1, &here, &kids, &mut out);

@@ -425,3 +425,34 @@ proc Freed(s: { id: string, state: string }): int {
 	};
 	Propagate -> id(this);
 }
+
+// Where each node stands as JSON: an object by id, each {state, why,
+// parent, head, seen}.
+func StandingsJson(m: map[string]Standing): Json = "follow_leaf.rs:standings_json";
+// Where each node stands, from the running grove's answer to
+// /api/agent/follow ({"ok", "follow": StandingsJson}); none if it couldn't
+// be asked or said something else.
+func StandingsOf(r: Res<Json>): map[string]Standing = "follow_leaf.rs:standings_of";
+
+// Where each node stands in the running grove's queue, for the command
+// line, whose own process has none: asked through $GROVE_URL
+// (/api/agent/follow); none when grove can't be asked (it isn't running, or
+// this isn't one of its terminals).
+proc Standings(n: int): map[string]Standing {
+	Standings -> Grove.Notify(path = "/api/agent/follow", body = "{}");
+	Grove.Notify switch {
+		Ok(text) -> id(StandingsOf(r = ParseJson(text = text))),
+		Err(_) -> id(StandingsOf(r = Err(GroveErr(msg = "grove isn't running"))))
+	};
+}
+
+// Serves POST /api/agent/follow {}, with the agents' token: where each node
+// stands in the queue (StandingsJson), for grove list and grove current.
+proc FollowRoute(req: HttpRequest): HttpResponse {
+	FollowRoute -> AgentGate(req = this.req);
+	AgentGate switch {
+		Shut(r) -> id(r),
+		else -> Follow.All(n = 0)
+	};
+	Follow.All -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "follow", value = StandingsJson(m = this) }])));
+}

@@ -165,3 +165,69 @@ pub fn held(xs: List<Idea>, m: Map<Str, Standing>) -> Result<List<Str>, String> 
         })
         .collect())
 }
+
+/// Where each node stands as JSON: an object by id, each {state, why,
+/// parent, head, seen}.
+pub fn standings_json(m: Map<Str, Standing>) -> Result<Json, String> {
+    Ok(Json::Obj(
+        m.iter()
+            .map(|(id, st)| JsonField {
+                key: id.clone(),
+                value: Json::Obj(
+                    [
+                        ("state", Json::Str(st.state.clone())),
+                        ("why", Json::Str(st.why.clone())),
+                        ("parent", Json::Str(st.parent.clone())),
+                        ("head", Json::Str(st.head.clone())),
+                        ("seen", Json::Bool(st.seen)),
+                    ]
+                    .into_iter()
+                    .map(|(k, v)| JsonField {
+                        key: s(k),
+                        value: v,
+                    })
+                    .collect(),
+                ),
+            })
+            .collect(),
+    ))
+}
+
+/// Where each node stands, from the running grove's answer to
+/// /api/agent/follow ({"ok", "follow": StandingsJson}); none if it couldn't
+/// be asked or said something else.
+pub fn standings_of(r: ResJson) -> Result<Map<Str, Standing>, String> {
+    fn get<'a>(j: &'a Json, key: &str) -> Option<&'a Json> {
+        match j {
+            Json::Obj(fs) => fs.iter().find(|f| &*f.key == key).map(|f| &f.value),
+            _ => None,
+        }
+    }
+    fn text(j: &Json, key: &str) -> Str {
+        match get(j, key) {
+            Some(Json::Str(x)) => x.clone(),
+            _ => s(""),
+        }
+    }
+    let ResJson::Ok(j) = r else {
+        return Ok(Map::default());
+    };
+    let Some(Json::Obj(fs)) = get(&j, "follow") else {
+        return Ok(Map::default());
+    };
+    Ok(fs
+        .iter()
+        .map(|f| {
+            (
+                f.key.clone(),
+                Standing {
+                    state: text(&f.value, "state"),
+                    why: text(&f.value, "why"),
+                    parent: text(&f.value, "parent"),
+                    head: text(&f.value, "head"),
+                    seen: matches!(get(&f.value, "seen"), Some(Json::Bool(true))),
+                },
+            )
+        })
+        .collect())
+}

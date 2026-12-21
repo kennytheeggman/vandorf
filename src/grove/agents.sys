@@ -99,7 +99,8 @@ func Typed(run: string): string = "grove_leaf.rs:typed";
 func WithTerminal(xs: []Section, term: int): []Section = "grove_leaf.rs:with_terminal";
 // The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 // and idea indented under its parent, with * on here's (none if here is
-// "-").
+// "-"), and how a node follows its parent when it isn't up to date
+// ([conflict: why], [waiting for ...], [queued] or [behind]).
 func TreeText(tree: Json, here: string): string = "grove_leaf.rs:tree_text";
 // A node of the tree (TreeJson) as text: its id, name, branch and worktree;
 // for a pull request its number, base, checks, review, mergeability and how
@@ -384,24 +385,28 @@ proc Here(repo: Repo): Res<string> {
 	};
 }
 
-// `grove list`: the ideas, as a tree, with * on the one here.
+// `grove list`: the ideas, as a tree, with * on the one here, and how each
+// follows its parent, as the running grove has it (Standings).
 proc CliList(repo: Repo): Res<Said> {
 	CliList -> Here(repo = this.repo);
-	Here -> LoadTree(repo = CliList.repo);
-	LoadTree switch {
+	Here -> Standings(n = 0);
+	Standings -> TreeWith(s = { repo = CliList.repo, follows = this });
+	TreeWith switch {
 		Ok(j) -> id(SaysJson(r = Ok(j), text = TreeText(tree = j, here = OkOr(r = Here, d = "-")))),
 		Err(e) -> id(Err(e))
 	};
 }
 
-// `grove current`: the idea here.
+// `grove current`: the idea here, and how it follows its parent, as the
+// running grove has it (Standings).
 proc CliCurrent(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliCurrent -> Target(s = this.s);
 	Target switch {
-		Ok(_) -> LoadTree(repo = CliCurrent.s.repo),
+		Ok(_) -> Standings(n = 0),
 		Err(e) -> id(Err(e))
 	};
-	LoadTree switch {
+	Standings -> TreeWith(s = { repo = CliCurrent.s.repo, follows = this });
+	TreeWith switch {
 		Ok(j) -> switch {
 			(IsOk(r = IdeaText(tree = j, id = UnwrapR2(r = Target)))) -> id(SaysJson(r = NodeJson(tree = j, id = UnwrapR2(r = Target)), text = UnwrapR2(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))),
 			else -> id(Err(GroveErr(msg = UnwrapErr(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))))
