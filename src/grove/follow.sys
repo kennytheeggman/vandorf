@@ -144,11 +144,20 @@ proc Turn(repo: Repo): int {
 	};
 }
 
-// One run of the queue: on grove's first, every active idea is queued (the
-// queue only lives in memory); then each active idea is stepped in the
-// tree's order, parents first (Steps).
+// One run of the queue: on grove's first, HEAD is checked against its
+// upstream first (FollowHead) if it hasn't been yet, so nothing is rebased
+// onto a HEAD about to move or held back, and every active idea is queued
+// (the queue only lives in memory); then each active idea is stepped in the
+// tree's order, parents first (Steps), and the pull requests tested
+// (CheckPrs).
 proc Pass(repo: Repo): int {
-	Pass -> Grove.Kept(key = "followed");
+	Pass -> Grove.Kept(key = "head checked") as HeadKept;
+	HeadKept switch {
+		(this == "") -> FollowHead(repo = Pass.repo),
+		else -> id(0) as Checked
+	};
+	FollowHead -> id(0) as Checked;
+	Checked -> Grove.Kept(key = "followed");
 	Grove.Kept switch {
 		(this == "") -> Grove.Keep(key = "followed", value = "1"),
 		else -> id(false) as Fresh
@@ -401,9 +410,11 @@ proc Shift(s: { repo: Repo, idea: Idea, dir: string, phead: string, head: string
 // only behind, and then queues the ideas on it. When it can't (changes in
 // the way, or it has diverged), HEAD stands so (Follow, id ""), and nothing
 // below it moves until it can. A detached HEAD, or a branch with no
-// upstream, follows nothing. Gives whether HEAD moved.
+// upstream, follows nothing. Kept as checked, for the queue's first run
+// (Pass). Gives whether HEAD moved.
 proc FollowHead(repo: Repo): bool {
-	FollowHead -> Grove.Git(dir = this.repo.top, args = ["symbolic-ref", "--quiet", "--short", "HEAD"]) as Branch;
+	FollowHead -> Grove.Keep(key = "head checked", value = "1");
+	Grove.Keep -> Grove.Git(dir = FollowHead.repo.top, args = ["symbolic-ref", "--quiet", "--short", "HEAD"]) as Branch;
 	Branch switch {
 		Ok(b) -> Grove.Git(dir = FollowHead.repo.top, args = ["rev-parse", "--abbrev-ref", b + "@{upstream}"]) as Up,
 		Err(_) -> Follow.Set(id = "", s = Nothing(n = 0)) as Detached

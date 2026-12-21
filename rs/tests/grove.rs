@@ -2014,3 +2014,45 @@ exec /usr/bin/git "$@"
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&bin);
 }
+
+#[test]
+fn the_first_run_checks_head_first() {
+    let dir = repo_named("grove-firstrun-test");
+    let common = dir.join(".git");
+    let pid = std::process::id();
+    let origin = std::env::temp_dir().join(format!("grove-firstrun-origin-{pid}.git"));
+    let other = std::env::temp_dir().join(format!("grove-firstrun-other-{pid}"));
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-q", "-u", "origin", "main"]);
+    git(&dir, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+    // X, discarded; then upstream moves while grove isn't running.
+    let (ok, out) = grove(&dir, &[], &["branch", "X", "--no-terminal"]);
+    assert!(ok, "{out}");
+    let x = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+    let wx = common.join("grove/worktrees").join(&x);
+    std::fs::write(wx.join("x.txt"), "x\n").unwrap();
+    git(&wx, &["add", "."]);
+    git(&wx, &["commit", "-qm", "x"]);
+    assert!(grove(&dir, &[], &["discard", &x]).0);
+    std::fs::write(other.join("up.txt"), "up\n").unwrap();
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-qm", "up"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
+
+    // Restoring X is the queue's first run, before any refresh: HEAD is
+    // fetched and fast-forwarded first, so X comes onto upstream's commit.
+    let (status, body) = call(port, "POST", "/api/ideas/restore", &token, &format!(r#"{{"id": "{x}"}}"#));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
+    assert!(wx.join("up.txt").exists() && wx.join("x.txt").exists());
+    assert_eq!(follow_in(port, "X"), (String::new(), String::new(), false));
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+    let _ = std::fs::remove_dir_all(&other);
+}

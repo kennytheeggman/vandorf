@@ -298,9 +298,11 @@ level at a time. There are no checks on a timer: events put ideas in a
   idea merged into its top, a pull request that went); a rebase that
   succeeded, which queues that idea's children; a finished `grove
   rebase --continue` (or **Rebase onto <parent>**), likewise; and an idea
-  being restored. The queue
-  lives in memory, so when grove starts, its first run queues every active
-  idea once to rebuild it.
+  being restored. The queue lives in memory, so when grove starts, its
+  first run, whatever sets it off, checks HEAD against its upstream first
+  (fetching, and fast-forwarding it or holding what's below it), so
+  nothing is rebased onto a HEAD that's about to move, and then queues
+  every active idea once to rebuild it.
 - **Idle:** an idea is rebased only when it's idle: its agent isn't
   `working`, its worktree has no changes that aren't committed, and no
   rebase or merge is going on there. grove never stashes. An agent's
