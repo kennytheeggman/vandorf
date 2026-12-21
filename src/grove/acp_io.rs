@@ -1,8 +1,9 @@
 //! Implementations of the ACP bridge's interface (acp.sys): agents'
 //! processes, JSON-RPC a message a line over their stdio, the queue each
 //! process's pump takes messages from, matching answers to the requests
-//! waiting for them, the sessions' streams the agent page long-polls, and
-//! files read and written for agents inside their worktree.
+//! waiting for them, the sessions' streams the agent page long-polls, files
+//! read and written for agents inside their worktree, and killing agents
+//! when grove is told to stop.
 
 use crate::vcc::types::*;
 use serde_json::{Value, json};
@@ -86,6 +87,97 @@ impl Bridge {
     }
 }
 
+// ---- Agents die with grove ----
+//
+// A child outlives its parent on Unix, and each agent runs in a process
+// group of its own (so stopping it stops what it started), out of reach of
+// the terminal's Ctrl+C. So on SIGINT, SIGTERM or SIGHUP grove kills every
+// agent's group itself, then dies of the signal as it would have. The
+// handler takes no lock, allocates nothing and waits for nothing: it reads
+// the groups from atomics and sends SIGKILL, which no agent can catch or
+// delay, so it can't hang, whatever an agent does. SIGKILL on grove can't be
+// handled: then the agents see their stdin close, which asks them to go.
+
+/// The agents' process groups, for the handler to read without a lock; 0 is
+/// a free slot. Past this many agents at once, the rest aren't killed at
+/// exit (their stdin still closes).
+#[cfg(unix)]
+static GROUPS: [std::sync::atomic::AtomicI32; 1024] =
+    [const { std::sync::atomic::AtomicI32::new(0) }; 1024];
+
+/// Keeps an agent's process group for the handler, installing it the first
+/// time.
+fn track(pid: u32) {
+    #[cfg(unix)]
+    {
+        install_exit_handler();
+        for slot in &GROUPS {
+            if slot
+                .compare_exchange(0, pid as i32, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Forgets an agent's process group, once its leader is reaped (its pid may
+/// be another's after that).
+fn untrack(pid: u32) {
+    #[cfg(unix)]
+    for slot in &GROUPS {
+        let _ = slot.compare_exchange(pid as i32, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+#[cfg(unix)]
+extern "C" fn on_exit_signal(sig: libc::c_int) {
+    for slot in &GROUPS {
+        let g = slot.load(Ordering::SeqCst);
+        if g > 0 {
+            unsafe {
+                libc::kill(-g, libc::SIGKILL);
+            }
+        }
+    }
+    // Die of the signal, as without the handler: it's blocked while this
+    // runs, so it's delivered, with the default action, once this returns.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// Installs the handler for SIGINT, SIGTERM and SIGHUP, once, for each whose
+/// action is the default (terminating grove): one that's ignored (grove run
+/// under nohup) or handled already is left as it is.
+#[cfg(unix)]
+fn install_exit_handler() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            unsafe {
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, std::ptr::null(), &mut old) != 0
+                    || old.sa_sigaction != libc::SIG_DFL
+                {
+                    continue;
+                }
+                let mut new: libc::sigaction = std::mem::zeroed();
+                new.sa_sigaction = on_exit_signal as extern "C" fn(libc::c_int) as usize;
+                libc::sigemptyset(&mut new.sa_mask);
+                new.sa_flags = libc::SA_RESTART;
+                libc::sigaction(sig, &new, std::ptr::null_mut());
+            }
+        }
+    });
+}
+
 fn bridges() -> &'static Mutex<HashMap<String, Arc<Bridge>>> {
     static B: OnceLock<Mutex<HashMap<String, Arc<Bridge>>>> = OnceLock::new();
     B.get_or_init(Default::default)
@@ -166,6 +258,7 @@ pub fn start(key: Str, cmd: Str, dir: Str) -> Result<ResInt, String> {
         Ok(c) => c,
         Err(e) => return Ok(ResInt::Err(diag(format!("cannot run `{cmd}`: {e}")))),
     };
+    track(child.id());
     let epoch = EPOCHS.fetch_add(1, Ordering::Relaxed);
     let stdout = child.stdout.take().unwrap();
     let stderr_pipe = child.stderr.take().unwrap();
@@ -234,6 +327,7 @@ fn read_agent(
         Ok(s) => s.code().map_or(Value::Null, Value::from),
         Err(_) => Value::Null,
     };
+    untrack(st.child.id());
     let tail: Vec<String> = stderr.lock().unwrap().iter().cloned().collect();
     let exit = json!({
         "jsonrpc": "2.0",

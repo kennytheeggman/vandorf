@@ -258,9 +258,21 @@ impl Drop for Server {
 /// when dropped), the port and the session's token. Waits up to 10 s for it.
 fn serve(dir: &Path, env: &[(&str, &Path)]) -> (Server, u16, String) {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_grove"));
+    // The default actions for the signals grove handles, whatever the test
+    // runner's are: a background job's SIGINT is ignored, say.
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(|| {
+            for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                libc::signal(sig, libc::SIG_DFL);
+            }
+            Ok(())
+        });
+    }
     let server = Server(
-        Command::new(env!("CARGO_BIN_EXE_grove"))
-            .args(["--addr", &format!("127.0.0.1:{port}")])
+        cmd.args(["--addr", &format!("127.0.0.1:{port}")])
             .current_dir(dir)
             .env_remove("GROVE_REPO")
             .envs(env.iter().copied())
@@ -1175,7 +1187,9 @@ fn terminals_are_their_own_worktrees() {
 /// fs/*), ask (a permission request), term (a terminal/create, which grove
 /// turns down), wait (until cancelled), refuse, float (a usage_update with a
 /// cost of 0.25), env (its $GROVE_URL, $GROVE_TOKEN and PATH), die (exits
-/// mid-turn, saying why on stderr).
+/// mid-turn, saying why on stderr), hang (ignores SIGTERM, SIGINT and
+/// SIGHUP, starts a `sleep` of its own, writes its pid to <dir>/hung, and
+/// never reads its stdin again).
 #[test]
 fn fake_acp_agent() {
     let Ok(dir) = std::env::var("GROVE_FAKE_ACP") else { return };
@@ -1286,6 +1300,19 @@ fn fake_acp_agent() {
                         "floated".into()
                     }
                     "env" => format!("url={} token={} path={}", std::env::var("GROVE_URL").unwrap_or_default(), std::env::var("GROVE_TOKEN").map_or(0, |t| t.len()), std::env::var("PATH").unwrap_or_default().split(':').next().unwrap_or("")),
+                    #[cfg(unix)]
+                    "hang" => {
+                        unsafe {
+                            for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                                libc::signal(sig, libc::SIG_IGN);
+                            }
+                        }
+                        let child = Command::new("sleep").arg("1000").spawn().unwrap();
+                        std::fs::write(dir.join("hung"), format!("{}\n", child.id())).unwrap();
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_secs(1000));
+                        }
+                    }
                     "die" => {
                         // Not eprintln!, which libtest would keep.
                         std::io::stderr().write_all(b"fake agent: told to die\n").unwrap();
@@ -1580,4 +1607,61 @@ fn agents_chat_over_acp() {
 
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether a process is gone, within 2 s.
+#[cfg(unix)]
+fn gone_soon(pid: i32) -> bool {
+    for _ in 0..40 {
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn agents_die_with_grove() {
+    use serde_json::json;
+    use std::os::unix::process::ExitStatusExt;
+    // An agent that ignores SIGTERM, SIGINT and SIGHUP, has a process of its
+    // own, and no longer reads its stdin: grove told to stop (Ctrl+C's
+    // SIGINT, or SIGTERM) still exits at once, of that signal, and takes the
+    // agent and its process with it.
+    for sig in [libc::SIGINT, libc::SIGTERM] {
+        let dir = repo_named(&format!("grove-acp-exit-test-{sig}"));
+        let common = dir.join(".git");
+        let fake = common.join("fake-acp");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::create_dir_all(common.join("grove")).unwrap();
+        std::fs::write(common.join("grove/interiors.toml"), format!(
+            "[agent.fake]\nacp = \"env GROVE_FAKE_ACP={} {} --exact fake_acp_agent -q --test-threads=1\"\n", fake.display(), std::env::current_exe().unwrap().display()
+        )).unwrap();
+        let (mut server, port, token) = serve(&dir, &[]);
+        let (_, open) = call(port, "POST", "/api/acp/open", &token, &json!({"idea": "", "agent": "fake", "session": ""}).to_string());
+        let open: serde_json::Value = serde_json::from_str(&open).unwrap();
+        let sid = open["session"].as_str().unwrap_or_else(|| panic!("{open}")).to_string();
+        call(port, "POST", "/api/acp/prompt", &token, &json!({"idea": "", "agent": "fake", "session": sid, "text": "hang"}).to_string());
+        let sleeper: i32 = read_soon(&fake.join("hung")).trim().parse().unwrap();
+        let agent: i32 = std::fs::read_dir(&fake).unwrap().flatten().find_map(|e| e.file_name().to_str()?.strip_prefix("pid-")?.parse().ok()).unwrap();
+
+        let sent = std::time::Instant::now();
+        unsafe { libc::kill(server.0.id() as i32, sig) };
+        let mut status = None;
+        while sent.elapsed() < std::time::Duration::from_secs(2) {
+            if let Some(s) = server.0.try_wait().unwrap() {
+                status = Some(s);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let status = status.unwrap_or_else(|| panic!("grove still running 2 s after signal {sig}"));
+        assert_eq!(status.signal(), Some(sig), "grove dies of the signal, as without the handler");
+        assert!(gone_soon(agent), "the agent {agent} is killed with grove (signal {sig})");
+        assert!(gone_soon(sleeper), "and what it started, {sleeper} (signal {sig})");
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

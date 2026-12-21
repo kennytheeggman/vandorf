@@ -424,7 +424,15 @@ type in, which stays open while a turn runs.
   no session files to search and no resume command lines. An agent that
   can't load sessions (no `loadSession`) says so instead. The process
   stops when its idea is discarded or merged, or with grove: a turn cut off
-  mid tool call isn't carried on. An idea branched from one starts fresh
+  mid tool call isn't carried on. Each agent runs in a process group of
+  its own, so stopping it stops what it started, which puts it out of reach
+  of the terminal's Ctrl+C. So on SIGINT, SIGTERM or SIGHUP grove kills
+  every agent's group (SIGKILL) and then dies of the signal as before. That
+  handler takes no lock and waits for nothing, so no agent can keep grove
+  from exiting. It's installed only for a signal whose action is the
+  default: one ignored (under `nohup`, say) stays ignored. Killed with
+  SIGKILL, grove can't do this: its agents see their stdin close instead,
+  which asks them to exit. An idea branched from one starts fresh
   chats in its sections.
 - **The stream.** The page reads only the bridge's stream of its session,
   by long polling from an offset as terminals are read: what the agent
