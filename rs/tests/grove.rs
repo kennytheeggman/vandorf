@@ -517,6 +517,11 @@ fn idea_in(port: u16, name: &str) -> (String, bool, bool, String, String) {
     (field("status"), field("behind") == "true", field("rebasing") == "true", state, field("parent"))
 }
 
+/// The commit a ref names in dir.
+fn head_of(dir: &Path, r: &str) -> String {
+    git(dir, &["rev-parse", r])
+}
+
 /// How the node named name follows its parent, from the tree: its state
 /// ("" when it's up to date), why, and whether it's been seen.
 fn follow_in(port: u16, name: &str) -> (String, String, bool) {
@@ -1773,6 +1778,19 @@ fn following_head_rebases_outwards() {
     let k = make("K", Some(&c), "idea-k.txt", "k\n");
     let w = make("W", None, "idea-w.txt", "w\n");
     let g = make("G", None, "idea-g.txt", "g\n");
+    // Two viewed pull requests on HEAD (their metadata written as viewing
+    // them would): P7, which changes a.txt as upstream will, and P8, which
+    // doesn't.
+    for (n, branch, file) in [(7, "feature", "a.txt"), (8, "other", "other.txt")] {
+        git(&dir, &["checkout", "-q", "-b", branch]);
+        std::fs::write(dir.join(file), format!("{branch}\n")).unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", branch]);
+        git(&dir, &["checkout", "-q", "main"]);
+        std::fs::create_dir_all(common.join("grove/prs")).unwrap();
+        std::fs::write(common.join(format!("grove/prs/{n}.toml")), format!("number = {n}\nname = \"P{n}\"\ntitle = \"P{n}\"\nhead = \"{branch}\"\nbase = \"main\"\nbranch = \"{branch}\"\nstate = \"OPEN\"\n")).unwrap();
+    }
+    let pr_heads = (head_of(&dir, "feature"), head_of(&dir, "other"));
     let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
     let refresh = || {
         let (status, body) = call(port, "POST", "/api/prs/refresh", &token, "{}");
@@ -1782,7 +1800,7 @@ fn following_head_rebases_outwards() {
     let head = |r: &str| git(&dir, &["rev-parse", r]);
     // The first refresh rebuilds the queue: everything is up to date.
     refresh();
-    for name in ["A", "B", "C", "K", "W", "G"] {
+    for name in ["A", "B", "C", "K", "W", "G", "P7", "P8"] {
         assert_eq!(follow_in(port, name), none(), "{name}");
     }
 
@@ -1821,9 +1839,15 @@ fn following_head_rebases_outwards() {
     assert_eq!(std::fs::read_to_string(wt(&w).join("wip.txt")).unwrap(), "not yet\n");
     assert_eq!(follow_in(port, "G"), ("waiting".into(), "waiting for the agent to finish".into(), false));
     assert_eq!(head(&format!("idea/{g}")), g_head);
+    // The pull requests aren't moved, but each is tested against HEAD: P7
+    // would conflict, P8 is only behind.
+    assert_eq!(follow_in(port, "P7"), ("conflict".into(), "conflicts in: a.txt".into(), false));
+    assert_eq!(follow_in(port, "P8"), ("behind".into(), "behind main: a pull request isn't rebased automatically; rebase it onto main and push it".into(), false));
+    assert_eq!((head("feature"), head("other")), pr_heads);
     // As the command line lists it, and in --json.
     let (ok, list) = grove(&dir, &env, &["list"]);
     assert!(ok && list.contains("C  [conflict: conflicts in: a.txt]") && list.contains("W  [waiting for uncommitted changes]"), "{list}");
+    assert!(list.contains("(feature → main)  [conflict: conflicts in: a.txt]") && list.contains("(other → main)  [behind]"), "{list}");
     let (ok, json) = grove(&dir, &env, &["list", "--json"]);
     assert!(ok && json.contains(r#""follow":{"seen":false,"state":"conflict","why":"conflicts in: a.txt"}"#), "{json}");
     // Merging C is refused before anything is tried, naming the conflict.

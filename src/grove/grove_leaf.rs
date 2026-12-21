@@ -394,7 +394,9 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
 /// follows its parent (follows, from the queue: follow.sys), null when it's
 /// up to date: state queued, waiting, conflict (also while a rebase is
 /// stopped in its worktree) or behind (not in the queue), why in words, and
-/// whether a person has seen it; HEAD's says why it can't fast-forward.
+/// whether a person has seen it; HEAD's says why it can't fast-forward; a
+/// pull request's, never moved, whether it's behind its parent or would
+/// conflict with it (and then it's behind).
 pub fn tree_json(
     repo: Repo,
     worktrees: Str,
@@ -463,6 +465,8 @@ pub fn tree_json(
     for p in forest.prs.iter() {
         let wt = super::prs_leaf::pr_wt(&wts, p);
         let c = counts.get(&p.id).map_or("", |c| &**c);
+        // Tested against its parent on each run of the queue, never moved.
+        let pf = standing(&p.id).filter(|f| matches!(&*f.state, "behind" | "conflict"));
         let n = |i: usize| {
             c.split(' ')
                 .nth(i)
@@ -475,10 +479,14 @@ pub fn tree_json(
             ("author", Json::Str(p.author.clone())),
             ("base", Json::Str(p.base.clone())),
             ("basePr", Json::Num(p.base_pr)),
-            ("behind", Json::Bool(false)),
+            ("behind", Json::Bool(pf.is_some())),
             ("branch", Json::Str(p.branch.clone())),
             ("checks", Json::Str(p.checks.clone())),
             ("draft", Json::Bool(p.draft)),
+            (
+                "follow",
+                pf.map_or(Json::Null, |f| follow(&f.state, &f.why, f.seen)),
+            ),
             ("fork", jstr("")),
             ("head", jstr(node_head(&p.id))),
             ("headRef", Json::Str(p.head.clone())),

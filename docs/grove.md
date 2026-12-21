@@ -272,9 +272,15 @@ worktree. HEAD comes first: if it can't fast-forward, because changes that
 aren't committed are in the way or it has diverged from its upstream,
 nothing below it moves, and HEAD shows why (a yellow ring while it waits
 for the changes, red when it has diverged). A detached HEAD, or a branch
-with no upstream, follows nothing. Pull requests' branches aren't moved:
-they're shared on GitHub, so they're pulled (`grove pull`) and rebased by
-hand.
+with no upstream, follows nothing.
+
+Viewed pull requests' branches aren't moved: they're shared on GitHub, so
+they're pulled (`grove pull`), rebased (**Rebase onto <parent>**) and
+pushed by hand. Each run of the queue still tests every one against its
+parent's head with `git merge-tree`, so one that's behind shows it (a gray
+dotted edge), and one that would conflict is marked as an idea's conflict
+is (a red broken edge and a red node, naming the files), until it's
+rebased or either side moves. Its ideas follow its branch regardless.
 
 When something moves, its ideas are rebased outwards along the tree, one
 level at a time. There are no checks on a timer: events put ideas in a
@@ -661,7 +667,8 @@ and says which nodes are new.
 exit status 1. In the tree, each node's `follow` is how it follows its
 parent: `null` when it's up to date, else `{"state", "why", "seen"}`, state
 `queued`, `waiting`, `conflict` or `behind` (behind but not in the queue,
-such as under a conflict); HEAD's says why it can't fast-forward. The
+such as under a conflict, and a pull request behind its parent); HEAD's
+says why it can't fast-forward. The
 queue lives in the running grove, so `list` and `current` ask it through
 `$GROVE_URL`: run anywhere else, they show none.
 

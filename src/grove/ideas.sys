@@ -30,7 +30,9 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // follows its parent (follows, from the queue: follow.sys), null when it's
 // up to date: state queued, waiting, conflict (also while a rebase is
 // stopped in its worktree) or behind (not in the queue), why in words, and
-// whether a person has seen it; HEAD's says why it can't fast-forward.
+// whether a person has seen it; HEAD's says why it can't fast-forward; a
+// pull request's, never moved, whether it's behind its parent or would
+// conflict with it (and then it's behind).
 func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, follows: map[string]Standing, mode: PrMode): Json = "grove_leaf.rs:tree_json";
 // Whether pull requests are on, as kept (KeepMode): "on", or why they're
 // off; "" before grove has checked.

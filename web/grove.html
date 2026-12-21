@@ -717,7 +717,7 @@ function tip(e, i){
   var line = el('div', 't-state ' + (st || (f && f.state === 'waiting' ? 'waiting' : ''))); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
   // Why it's behind, in words: waiting for the agent to finish, waiting for
   // uncommitted changes, conflicts in: a.rs, b.rs, HEAD has diverged from ...
-  if (f && f.state !== 'queued' && f.state !== 'behind') t.appendChild(el('div', 't-msg', f.why));
+  if (f && f.state !== 'queued' && (f.state !== 'behind' || isPr(i))) t.appendChild(el('div', 't-msg', f.why));
   var msg = attention[i.id] || (i.agent && i.agent.message) || '';
   if (msg) t.appendChild(el('div', 't-msg', msg));
   if (isPr(i)){
