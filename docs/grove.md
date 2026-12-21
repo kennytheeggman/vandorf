@@ -123,8 +123,13 @@ and shows its checks, review and mergeability, with:
 
 It can't be merged while it's a draft, while it conflicts with its base, or
 with commits here that aren't pushed; failing checks need the override.
-grove runs `gh pr merge <n> --<method>`, and the pull request then goes as
-below.
+grove runs `gh pr merge <n> --<method>`, then moves the open pull requests
+stacked on it (those into its head branch) onto its base, with `gh pr edit
+<n> --base <base>`, and the pull request then goes as below. Its branch is
+deleted only after that: GitHub closes a pull request whose base branch is
+deleted. If any of them can't be listed or moved, the branch is kept, here
+and on the remote, and grove says which, so they stay open. The message says
+which moved, such as `#8 now merges into main`.
 
 Its branch is **pushed** and **pulled** from its menu (or `grove push`,
 `grove pull`): pulling only fast-forwards, and pushing after a rebase
@@ -142,8 +147,9 @@ parent and are rebased onto it, past its commits, even after a squash. If
 the parent can't fast-forward (it has commits of its own, or changes in the
 way), it's flagged for attention instead, and the ideas move without a
 rebase, flagged too. A pull request stacked on the merged one moves with
-its base: GitHub retargets it when the merged branch is deleted, and the
-next refresh hangs it from the new base.
+its base: merged by grove, it's retargeted onto the merged one's base before
+the branch is deleted (see [Merging one](#merging-one)); merged elsewhere,
+it's up to GitHub. The next refresh hangs it from the new base.
 
 One closed without merging goes the same way, but its ideas move to HEAD,
 flagged for attention. One whose worktree has changes that aren't
@@ -482,8 +488,10 @@ exit status 1.
   after a rebase) and pull it, fast-forward only.
 - **merge** `[#<number>|<idea>]` merges this node (or the one named): an
   idea into its top, or a viewed pull request on GitHub, `--method
-  squash|merge|rebase` (the one last used by default), deleting its branch
-  unless `--keep-branch`; one with failing checks needs `--ignore-checks`.
+  squash|merge|rebase` (the one last used by default), moving the pull
+  requests stacked on it onto its base, then deleting its branch unless
+  `--keep-branch` (or unless one of those couldn't be moved); one with
+  failing checks needs `--ignore-checks`.
 - **discard** `<idea>` discards an idea and those under it.
 
 Pull request commands fail without gh, saying why: `gh not found`,

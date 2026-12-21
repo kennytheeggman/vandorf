@@ -195,10 +195,12 @@ proc OpenPr(s: { repo: Repo, id: string, branch: string, title: string, body: st
 // Merges a viewed pull request on GitHub (`gh pr merge`) with method (the
 // one last used if "", if the repository allows it: PickMethod), unless
 // it can't be now (MergeBlock: a draft, conflicting, or failing checks
-// unless ignore) or its branch has commits that aren't pushed. Then it goes
-// as a merged pull request does (RetirePr), and its branch is deleted, on
-// the remote and here, unless keep. The method is remembered. Gives what it
-// did.
+// unless ignore) or its branch has commits that aren't pushed. The open
+// pull requests stacked on it, into its head branch, are moved onto its
+// base (Retarget). Then it goes as a merged pull request does (RetirePr),
+// and its branch is deleted, on the remote and here, unless keep, or unless
+// those stacked on it couldn't be listed or moved: deleting the branch would
+// close them. The method is remembered. Gives what it did.
 proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bool }): Res<string> {
 	MergePr -> NeedPrs(repo = this.s.repo);
 	NeedPrs switch {
@@ -234,10 +236,20 @@ proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bo
 		Ok(_) -> Grove.Store(common = MergePr.s.repo.common, path = PrefsPath(common = MergePr.s.repo.common), text = PrefsToml(m = LoadPrefs + ["merge_method": UnwrapR2(r = Method)])),
 		Err(e) -> id(Err(GroveErr(msg = "gh pr merge failed: " + e.msg)))
 	};
-	Grove.Store -> RetirePr(s = { repo = MergePr.s.repo, id = MergePr.s.id, merged = true });
+	Grove.Store -> Grove.Gh(dir = MergePr.s.repo.top, args = ["pr", "list", "--base", UnwrapOnePr(r = Fresh).head, "--state", "open", "--limit", "500", "--json", PrFields(n = 0)]) as Stacked;
+	Stacked switch {
+		Ok(text) -> id(ParsePrList(text = text)) as Above,
+		Err(e) -> id({ moved = [], failed = ["gh pr list: " + e.msg] }) as Retargeted
+	};
+	Above switch {
+		Ok(xs) -> Retarget(s = { repo = MergePr.s.repo, xs = StackedOn(prs = xs, branch = UnwrapOnePr(r = Fresh).head), base = UnwrapOnePr(r = Fresh).base, i = 0, moved = [], failed = [] }),
+		Err(e) -> id({ moved = [], failed = ["gh pr list: " + e.msg] }) as Retargeted
+	};
+	Retarget -> id(this) as Retargeted;
+	Retargeted -> RetirePr(s = { repo = MergePr.s.repo, id = MergePr.s.id, merged = true });
 	RetirePr switch {
 		Ok(text) -> switch {
-			(MergePr.s.keep) -> id(text) as Done,
+			(MergePr.s.keep || Retargeted.failed.len > 0) -> id(text) as Done,
 			else -> Grove.Git(dir = MergePr.s.repo.top, args = ["rev-parse", "--abbrev-ref", UnwrapOnePr(r = LoadPr).branch + "@{upstream}"]) as Upstream
 		},
 		Err(e) -> id(Err(e))
@@ -245,8 +257,30 @@ proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bo
 	Upstream -> Grove.Git(dir = MergePr.s.repo.top, args = ["push", "--quiet", RemoteOf(upstream = this), "--delete", UnwrapOnePr(r = Fresh).head]) as DeleteRemote;
 	DeleteRemote -> Grove.Git(dir = MergePr.s.repo.top, args = ["branch", "-D", UnwrapOnePr(r = LoadPr).branch]) as DeleteLocal;
 	DeleteLocal -> id(UnwrapR2(r = RetirePr) + DeletedText(branch = UnwrapOnePr(r = LoadPr).branch, local = DeleteLocal, remote = DeleteRemote)) as Done;
-	Done -> id(Ok("merged #" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + " (" + UnwrapR2(r = Method) + ") on GitHub: " + this));
+	Done -> id(Ok("merged #" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + " (" + UnwrapR2(r = Method) + ") on GitHub: " + this + RetargetedText(head = UnwrapOnePr(r = Fresh).head, base = UnwrapOnePr(r = Fresh).base, moved = Retargeted.moved, failed = Retargeted.failed)));
 }
+
+// Moves each pull request of xs onto base (`gh pr edit --base`), in turn.
+// Gives the numbers of those moved, and why each of the rest couldn't be
+// ("#8: <error>").
+proc Retarget(s: { repo: Repo, xs: []Pr, base: string, i: int, moved: []int, failed: []string }): { moved: []int, failed: []string } {
+	Retarget switch {
+		(this.s.i == this.s.xs.len) -> id({ moved = this.s.moved, failed = this.s.failed }),
+		else -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "edit", Itoa(i = this.s.xs[this.s.i].number), "--base", this.s.base]) as Edit
+	};
+	Edit switch {
+		Ok(_) -> Retarget(s = { ..Retarget.s, i = Retarget.s.i + 1, moved = Retarget.s.moved + [Retarget.s.xs[Retarget.s.i].number] }) as Moved,
+		Err(e) -> Retarget(s = { ..Retarget.s, i = Retarget.s.i + 1, failed = Retarget.s.failed + ["#" + Itoa(i = Retarget.s.xs[Retarget.s.i].number) + ": " + e.msg] }) as Failed
+	};
+}
+
+// The pull requests of prs whose base is branch.
+func StackedOn(prs: []Pr, branch: string): []Pr = "prs_leaf.rs:stacked_on";
+
+// What moving the pull requests stacked on a merged one did: those moved
+// from head now merge into base; any that couldn't be listed or moved, and
+// that head is kept on the remote so they stay open. "" for none.
+func RetargetedText(head: string, base: string, moved: []int, failed: []string): string = "prs_leaf.rs:retargeted_text";
 
 // What deleting a merged pull request's branch did: "" if it went, here
 // and on the remote, else what's left.
