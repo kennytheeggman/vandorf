@@ -823,7 +823,9 @@ function loadBase(rev){
   fetch('/api/base' + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(function(r){ return r.json(); }).then(function(b){
     // grove's base wins over the ref, whichever answers first.
     if (!b.ok || (rev && !b.base) || (!rev && diffBase.grove)) return;
+    var same = b.base === diffBase.base && b.describe === diffBase.describe;
     diffBase = { base: b.base, describe: b.describe, grove: !!rev };
+    if (same) return;
     tabs.forEach(function(x){ post(x.frame.contentWindow, { type: 'ide-base', base: b.base, describe: b.describe }); });
   }).catch(function(){});
 }
@@ -833,6 +835,9 @@ window.addEventListener('message', function(e){
   var m = e.data;
   if (e.source !== window.parent || window.parent === window || !m || m.grove !== 1 || m.type !== 'context') return;
   if (typeof m.base === 'string' && /^[0-9A-Za-z][0-9A-Za-z._\/-]{0,200}$/.test(m.base)) loadBase(m.base);
+  // No base of grove's (a pull request's is its worktree's ref, which grove
+  // moves as it refreshes): the ref, read again.
+  else if (m.base === '' || m.base == null){ diffBase.grove = false; loadBase(''); }
 });
 loadBase('');
 

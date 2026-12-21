@@ -168,10 +168,12 @@ proc UpdatePrs(s: { repo: Repo, prs: []Pr, open: []Pr, i: int, said: []string })
 		else -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "view", Itoa(i = this.s.prs[this.s.i].number), "--json", PrFields(n = 0)]) as Asked
 	};
 	LoadPr switch {
-		Ok(p) -> SavePr(s = { repo = UpdatePrs.s.repo, pr = Refreshed(p = p, fresh = OpenOne(prs = UpdatePrs.s.open, id = p.id)[0], open = UpdatePrs.s.open) }),
+		Ok(p) -> id(Refreshed(p = p, fresh = OpenOne(prs = UpdatePrs.s.open, id = p.id)[0], open = UpdatePrs.s.open)) as Fresh,
 		Err(_) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Left
 	};
-	SavePr -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Saved;
+	Fresh -> SavePr(s = { repo = UpdatePrs.s.repo, pr = Fresh });
+	SavePr -> PrBase(s = { repo = UpdatePrs.s.repo, pr = Fresh });
+	PrBase -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Saved;
 	Asked switch {
 		Ok(text) -> id(ParsePrView(text = text)) as Got,
 		Err(_) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Unknown
@@ -389,6 +391,60 @@ proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 	};
 	Branch -> id(UnwrapOnePr(r = Got)) as Fresh;
 	Fresh -> SavePr(s = { repo = ViewPr.s.repo, pr = { ..Fresh, sections = [], branch = Branch } });
+	SavePr switch {
+		Ok(_) -> PrBase(s = { repo = ViewPr.s.repo, pr = { ..Fresh, sections = [], branch = Branch } }),
+		Err(e) -> id(Err(e))
+	};
+	PrBase -> id(SavePr);
+}
+
+// Sets a viewed pull request's base (refs/worktree/base: what the IDE's
+// Diff compares with, #55) in the worktree grove made for it: where its
+// branch meets its base branch (HEAD's remote's, else the local one). A
+// base that's later than that and still in its branch stays: one stacked on
+// a pull request that was squash-merged, and so retargeted, still shows
+// only its own commits until it's rebased. A worktree that isn't grove's is
+// left alone. Gives the base; "" if none was set.
+proc PrBase(s: { repo: Repo, pr: Pr }): Res<string> {
+	PrBase -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	Worktrees switch {
+		Ok(out) -> id(PrWorktreeOf(porcelain = out, p = PrBase.s.pr)) as Wt,
+		Err(e) -> id(Err(e))
+	};
+	Wt switch {
+		(this != "" && PrBase.s.pr.base != "" && IsGroveWorktree(common = PrBase.s.repo.common, path = this)) -> Grove.Git(dir = PrBase.s.repo.top, args = ["rev-parse", "--abbrev-ref", "@{upstream}"]) as Up,
+		else -> id(Ok(""))
+	};
+	Up -> Grove.Git(dir = Wt, args = ["merge-base", RemoteOf(upstream = this) + "/" + PrBase.s.pr.base, "HEAD"]) as Remote;
+	Remote switch {
+		Ok(c) -> id(c) as Fork,
+		Err(_) -> Grove.Git(dir = Wt, args = ["merge-base", "refs/heads/" + PrBase.s.pr.base, "HEAD"]) as Local
+	};
+	Local switch {
+		Ok(c) -> id(c) as Fork,
+		Err(_) -> id(Ok(""))
+	};
+	Fork -> Grove.Git(dir = Wt, args = ["rev-parse", "--verify", "--quiet", "refs/worktree/base^{commit}"]) as Old;
+	Old switch {
+		Ok(old) -> switch {
+			(old == Fork) -> id(Ok(old)),
+			else -> Grove.Git(dir = Wt, args = ["merge-base", "--is-ancestor", Fork, old]) as Later
+		},
+		Err(_) -> id(Fork) as New
+	};
+	Later switch {
+		Ok(_) -> Grove.Git(dir = Wt, args = ["merge-base", "--is-ancestor", UnwrapR2(r = Old), "HEAD"]) as Inside,
+		Err(_) -> id(Fork) as New
+	};
+	Inside switch {
+		Ok(_) -> id(Ok(UnwrapR2(r = Old))),
+		Err(_) -> id(Fork) as New
+	};
+	New -> Grove.Git(dir = Wt, args = ["update-ref", "refs/worktree/base", this]) as Set;
+	Set switch {
+		Ok(_) -> id(Ok(New)),
+		Err(e) -> id(Err(e))
+	};
 }
 
 // Lower case.

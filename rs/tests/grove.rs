@@ -1167,6 +1167,71 @@ fn viewing_pull_requests() {
 }
 
 #[test]
+fn pull_requests_have_a_base() {
+    // A viewed pull request's base (#55) is where its branch meets its base
+    // branch; one stacked on a pull request that's squash-merged keeps its
+    // own commits as its diff until it's rebased.
+    let dir = repo_named("grove-prbase-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-prbase-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    let main0 = git(&dir, &["rev-parse", "HEAD"]);
+    let commit = |wt: &Path, file: &str| {
+        std::fs::write(wt.join(file), "x\n").unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", file]);
+    };
+    git(&dir, &["checkout", "-qb", "feat"]);
+    commit(&dir, "feat.txt");
+    let feat = git(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-qb", "feat2"]);
+    commit(&dir, "feat2.txt");
+    git(&dir, &["push", "-q", "origin", "feat", "feat2"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "feat", "feat2"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    w("api-user", "me\n");
+    w("pr-list", &format!("[{},{}]", gh_pr(7, "feat", "main", "me", "OPEN"), gh_pr(8, "feat2", "feat", "me", "OPEN")));
+    w("pr-view-7", &gh_pr(7, "feat", "main", "me", "OPEN"));
+    w("pr-view-8", &gh_pr(8, "feat2", "feat", "me", "OPEN"));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
+    assert!(post("/api/prs/refresh", "{}").contains(r#""ok":true"#));
+    assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
+    assert_eq!(post("/api/prs/view", r#"{"number": 8}"#), r#"{"id":"pr@8","ok":true}"#);
+    let (wt7, wt8) = (common.join("grove/worktrees/pr@7"), common.join("grove/worktrees/pr@8"));
+    let base = |wt: &Path| git(wt, &["rev-parse", "refs/worktree/base"]);
+    assert_eq!(base(&wt7), main0);
+    assert_eq!(base(&wt8), feat);
+
+    // #7 squash-merged into main; #8 retargeted onto main.
+    git(&dir, &["checkout", "-qb", "squash", "origin/main"]);
+    git(&dir, &["merge", "-q", "--squash", "origin/feat"]);
+    git(&dir, &["commit", "-qm", "feat (#7)"]);
+    git(&dir, &["push", "-q", "origin", "squash:main"]);
+    let squash = git(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "squash"]);
+    w("pr-list", &format!("[{}]", gh_pr(8, "feat2", "main", "me", "OPEN")));
+    w("pr-view-7", &gh_pr(7, "feat", "main", "me", "MERGED"));
+    let r = post("/api/prs/refresh", "{}");
+    assert!(r.contains("#7 (PR 7) was merged into main"), "{r}");
+    // The refresh rebases #8 onto main at once, and its base follows: its
+    // Diff is still only its own change.
+    assert_eq!(base(&wt8), squash);
+    assert_eq!(git(&wt8, &["diff", "--name-only", &squash, "HEAD"]), "feat2.txt");
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
+#[test]
 fn without_gh_pull_requests_are_off() {
     let dir = repo_named("grove-nogh-test");
     git(&dir, &["remote", "add", "origin", "https://github.com/o/r.git"]);
