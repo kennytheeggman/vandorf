@@ -73,7 +73,7 @@ func Nothing(n: int): Standing = "follow_leaf.rs:nothing";
 func Queued(n: int): Standing = "follow_leaf.rs:queued";
 // The state of id in m: queued, waiting, conflict, behind, or "" if it has
 // none.
-func StateOf(m: map[string]Standing, id: string): string = "follow_leaf.rs:state_of";
+func FollowStateOf(m: map[string]Standing, id: string): string = "follow_leaf.rs:state_of";
 // What holds an idea back, from its ancestors in xs (its line up to HEAD,
 // "", and HEAD's own standing, or up to the pull request it hangs from,
 // whose own standing holds nothing back): "drop" if one is in conflict,
@@ -116,7 +116,7 @@ proc Enqueue(s: { xs: []Idea, i: int }): int {
 		else -> Follow.All(n = 0)
 	};
 	Follow.All switch {
-		(StateOf(m = this, id = Enqueue.s.xs[Enqueue.s.i].id) == "conflict") -> Enqueue(s = { ..Enqueue.s, i = Enqueue.s.i + 1 }) as Skip,
+		(FollowStateOf(m = this, id = Enqueue.s.xs[Enqueue.s.i].id) == "conflict") -> Enqueue(s = { ..Enqueue.s, i = Enqueue.s.i + 1 }) as Skip,
 		else -> Follow.Set(id = Enqueue.s.xs[Enqueue.s.i].id, s = Queued(n = 0))
 	};
 	Follow.Set -> Enqueue(s = { ..Enqueue.s, i = Enqueue.s.i + 1 });
@@ -207,7 +207,7 @@ proc CheckPrs(s: { repo: Repo, f: Forest, i: int }): int {
 	Follow.All switch {
 		(OkOr(r = Base, d = "") == "") -> Follow.Set(id = P.id, s = Nothing(n = 0)) as Unrelated,
 		(OkOr(r = Base, d = "") == UnwrapR2(r = Parent)) -> Follow.Set(id = P.id, s = Nothing(n = 0)) as Based,
-		(StateOf(m = this, id = P.id) != "" && this[P.id].parent == UnwrapR2(r = Parent) && this[P.id].head == UnwrapR2(r = Own)) -> id(0) as Next,
+		(FollowStateOf(m = this, id = P.id) != "" && this[P.id].parent == UnwrapR2(r = Parent) && this[P.id].head == UnwrapR2(r = Own)) -> id(0) as Next,
 		else -> Grove.Git(dir = CheckPrs.s.repo.top, args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base=" + UnwrapR2(r = Base), UnwrapR2(r = Parent), UnwrapR2(r = Own)]) as Test
 	};
 	Unrelated -> id(0) as Next;
@@ -248,9 +248,9 @@ proc Steps(s: { repo: Repo, xs: []Idea, i: int }): int {
 proc Step(s: { repo: Repo, xs: []Idea, i: int, m: map[string]Standing }): []Idea {
 	Step -> id(this.s.xs[this.s.i]) as I;
 	I switch {
-		(StateOf(m = Step.s.m, id = this.id) == "") -> id(Step.s.xs),
+		(FollowStateOf(m = Step.s.m, id = this.id) == "") -> id(Step.s.xs),
 		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "wait") -> id(Step.s.xs),
-		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "drop" && StateOf(m = Step.s.m, id = this.id) == "conflict") -> id(Step.s.xs),
+		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "drop" && FollowStateOf(m = Step.s.m, id = this.id) == "conflict") -> id(Step.s.xs),
 		(Holding(xs = Step.s.xs, m = Step.s.m, id = this.id) == "drop") -> Follow.Set(id = this.id, s = Nothing(n = 0)) as Dropped,
 		else -> IdeaWorktree(s = { repo = Step.s.repo, id = this.id })
 	};
@@ -268,7 +268,7 @@ proc Step(s: { repo: Repo, xs: []Idea, i: int, m: map[string]Standing }): []Idea
 	Head switch {
 		Ok(h) -> switch {
 			(UnwrapR2(r = ParentHead) == I.fork) -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Current,
-			(StateOf(m = Step.s.m, id = I.id) == "conflict" && Step.s.m[I.id].parent == UnwrapR2(r = ParentHead) && Step.s.m[I.id].head == h) -> id(Step.s.xs),
+			(FollowStateOf(m = Step.s.m, id = I.id) == "conflict" && Step.s.m[I.id].parent == UnwrapR2(r = ParentHead) && Step.s.m[I.id].head == h) -> id(Step.s.xs),
 			else -> Idleness(s = { repo = Step.s.repo, id = I.id, dir = UnwrapR2(r = IdeaWorktree) })
 		},
 		Err(_) -> Follow.Set(id = I.id, s = Nothing(n = 0)) as Headless
@@ -486,7 +486,7 @@ proc Restored(s: { repo: Repo, id: string }): int {
 proc RebaseFailed(s: { repo: Repo, id: string }): int {
 	RebaseFailed -> Follow.All(n = 0);
 	Follow.All switch {
-		(StateOf(m = this, id = RebaseFailed.s.id) == "conflict" || IsPrId(id = RebaseFailed.s.id)) -> id(0) as Queue,
+		(FollowStateOf(m = this, id = RebaseFailed.s.id) == "conflict" || IsPrId(id = RebaseFailed.s.id)) -> id(0) as Queue,
 		else -> Follow.Set(id = RebaseFailed.s.id, s = Queued(n = 0))
 	};
 	Follow.Set -> id(0) as Queue;
@@ -500,7 +500,7 @@ proc RebaseFailed(s: { repo: Repo, id: string }): int {
 proc Freed(s: { id: string, state: string }): int {
 	Freed -> Follow.All(n = 0);
 	Follow.All switch {
-		(Freed.s.state != "working" && StateOf(m = this, id = Freed.s.id) == "waiting") -> Grove.Repo(n = 0),
+		(Freed.s.state != "working" && FollowStateOf(m = this, id = Freed.s.id) == "waiting") -> Grove.Repo(n = 0),
 		else -> id(0)
 	};
 	Grove.Repo switch {
