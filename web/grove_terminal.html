@@ -9,7 +9,8 @@
 <style>
 /* grove's built-in interior: one terminal in an idea's worktree, in one of
    its sections. /terminal?idea=<id>&term=<n> reattaches to terminal n if it
-   still runs, else starts one and tells grove its id. */
+   still runs and grove opened it in the idea's worktree, else starts one
+   and tells grove its id. */
 body{ font-size:12px; display:flex; flex-direction:column }
 #term{ flex:1; position:relative; min-height:0; padding:4px 0 0 8px }
 .msg{ padding:14px; color:var(--mut) } .msg.bad{ color:var(--err) }
@@ -131,11 +132,18 @@ window.addEventListener('message', function(e){
   if (m.type === 'run' && m.cmd){ if (t && t.alive){ send(m.cmd + '\r'); if (xt) xt.focus(); } }
 });
 
-/* Reattach to the section's terminal if it still runs (a reload keeps it),
-   else start one. */
-api('/api/term/list').then(function(r){ return r.json(); }).then(function(l){
+/* Reattach to the section's terminal if it still runs (a reload keeps it)
+   and grove opened it in this idea's worktree, else start one. Ids start
+   again when grove does, so a section's id from before a restart may be
+   another idea's terminal now: that one is never attached. */
+Promise.all([
+  api('/api/term/list').then(function(r){ return r.json(); }),
+  api('/api/term/mine?idea=' + encodeURIComponent(idea)).then(function(r){ return r.json(); })
+]).then(function(ls){
+  var l = ls[0], mine = ls[1];
   if (!l.ok){ fail(l.error); return; }
-  if (want && l.ids.indexOf(want) >= 0) attach(want); else create();
+  if (!mine.ok){ fail(mine.error); return; }
+  if (want && l.ids.indexOf(want) >= 0 && mine.ids.indexOf(want) >= 0) attach(want); else create();
 }).catch(function(e){ fail('Terminal unavailable: ' + e); });
 tell({ type: 'ready' });
 })();

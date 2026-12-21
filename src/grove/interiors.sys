@@ -17,6 +17,7 @@
 // {url} in `open`.
 //   POST /api/interior/open {idea, interior}   the URL to show it at
 //   POST /api/term?idea=                       a terminal in the idea's worktree
+//   GET  /api/term/mine?idea=                  the terminals opened in it
 
 // An interior that can be opened. mode: builtin, shared or per-worktree.
 type Interior = { name: string, mode: string, start: string, open: string };
@@ -168,4 +169,29 @@ proc GroveTermRoute(req: HttpRequest): HttpResponse {
 		Ok(n) -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "id", value = Num(n) }]))),
 		Err(e) -> id(ApiErr(msg = e.msg))
 	};
+}
+
+// Serves GET /api/term/mine?idea=: the ids of the terminals grove opened in
+// the idea's worktree (the main worktree with no idea) since it started.
+// A section reattaches only to one of these: terminal ids start again when
+// grove does, so an id kept from before a restart may now be another
+// idea's terminal.
+proc GroveTermMineRoute(req: HttpRequest): HttpResponse {
+	GroveTermMineRoute -> TermGate(req = this.req);
+	TermGate switch {
+		Shut(r) -> id(r),
+		else -> Grove.Repo(n = 0)
+	};
+	Grove.Repo switch {
+		Ok(r) -> switch {
+			("idea" in GroveTermMineRoute.req.query) -> IdeaWorktree(s = { repo = r, id = GroveTermMineRoute.req.query["idea"] }),
+			else -> IdeaWorktree(s = { repo = r, id = "" })
+		},
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	IdeaWorktree switch {
+		Ok(dir) -> Grove.OpenedIn(dir = dir),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Grove.OpenedIn -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "ids", value = Arr(Ints(xs = this)) }])));
 }

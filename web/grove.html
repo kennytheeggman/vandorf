@@ -1266,8 +1266,9 @@ function run(v, cmd){
   });
 }
 /* Shows the terminals an agent opened in a shown idea (`grove run`, which
-   keeps them in its sections) as sections of its view: running ones no
-   section has, and none of those closed here. */
+   keeps them in its sections) as sections of its view: running ones grove
+   opened in its worktree that no section has, and none of those closed
+   here. */
 var dropped = {};                     // terminal id -> true, once no section's
 function adopt(){
   var want = [];
@@ -1281,10 +1282,14 @@ function adopt(){
     });
   });
   if (!want.length) return;
-  api('/api/term/list').then(function(l){
-    var moved = [];
+  // Only a terminal opened in the view's own worktree: an id kept from
+  // before grove restarted may be another node's terminal now.
+  var vs = want.map(function(w){ return w.v; }).filter(function(v, k, a){ return a.indexOf(v) === k; });
+  Promise.all([api('/api/term/list')].concat(vs.map(function(v){ return api('/api/term/mine?idea=' + encodeURIComponent(v.id)); }))).then(function(ls){
+    var l = ls[0], moved = [];
     want.forEach(function(w){
-      if (l.ids.indexOf(w.x.term) < 0 || w.v.secs.some(function(s){ return s.term === w.x.term; })) return;
+      var mine = ls[1 + vs.indexOf(w.v)].ids || [];
+      if (l.ids.indexOf(w.x.term) < 0 || mine.indexOf(w.x.term) < 0 || w.v.secs.some(function(s){ return s.term === w.x.term; })) return;
       addSection(w.v, 'terminal', w.x.expanded, w.x.term, true);
       if (moved.indexOf(w.v) < 0) moved.push(w.v);
     });
