@@ -62,6 +62,13 @@ details[open] > summary .chev{ transform:rotate(90deg) }
 .tool .st{ flex:none; width:14px; display:inline-flex; justify-content:center; font-size:12px; font-weight:700 }
 .tool .st.completed{ color:var(--ok) }
 .tool .st.failed{ color:var(--err) }
+/* A running tool call's spinner, where its check mark will be. */
+.tool .st .spin{ display:none; width:10px; height:10px; border:1.5px solid var(--line); border-top-color:var(--ink); border-radius:50%; animation:spin .8s linear infinite }
+.tool.running .st .spin{ display:inline-block }
+@keyframes spin{ to{ transform:rotate(360deg) } }
+/* The row that says the agent is thinking before it says anything: no
+   thought to show (yet), so nothing to open. */
+.think.wait > summary{ cursor:default } .think.wait > summary .chev{ visibility:hidden } .think.wait > div{ display:none }
 /* What's under way in a turn shimmers, a band of light through its text: a
    tool call that's running, and thinking until the next thing comes. It's
    how the page says it's working, so it runs under reduced motion too. */
@@ -151,7 +158,7 @@ function ask(path, extra){ return api(path, Object.assign({ idea: idea, agent: a
 /* ---- What the stream says, drawn ---- */
 var st;                              // this run of the stream's state
 function reset(){
-  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, asks: {}, modes: null, thinking: null, at: 0, gen: (st ? st.gen + 1 : 1) };
+  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, asks: {}, modes: null, thinking: null, wait: null, at: 0, gen: (st ? st.gen + 1 : 1) };
   log.innerHTML = ''; pinned = true; $('plan').style.display = 'none'; $('ctx').style.display = 'none';
   busy();
 }
@@ -391,6 +398,27 @@ var MD = (function(){
   return { render: function(src, into){ into.replaceChildren(); return blocks(src, into); }, inline: inline };
 })();
 
+function thinkRow(){
+  var node = el('details', 'think'); node.open = false;
+  var sum = node.appendChild(el('summary'));
+  sum.appendChild(el('span', 'chev')); node.label = sum.appendChild(el('span', 'label', 'Thought'));
+  node.body = node.appendChild(el('div'));
+  sum.onclick = function(e){ if (node.classList.contains('wait')) e.preventDefault(); };
+  return node;
+}
+/* While a turn runs with nothing under way (no thinking or reply coming in,
+   no tool call running), a shimmering Thinking row at the bottom: the
+   agent's thought often comes late, summarized, or not at all. When one
+   comes, the row becomes it, timed from when the row came; whatever else
+   comes instead takes its place. */
+function waiting(){
+  var want = running() && !st.thinking && !log.querySelector('.tool.running') && !(st.last && st.last.kind === 'agent');
+  if (want && !st.wait){
+    st.wait = thinkRow(); st.wait.classList.add('wait', 'live'); st.wait.label.textContent = 'Thinking'; st.wait.start = st.at;
+  }
+  if (want && log.lastChild !== st.wait) log.appendChild(st.wait);
+  if (!want && st.wait){ st.wait.remove(); st.wait = null; }
+}
 /* Appends a chunk to the last message of its kind, or starts one. The
    user's are bubbles of plain text, the agent's markdown, drawn again (once
    a frame at most) as chunks come. */
@@ -399,11 +427,10 @@ function chunk(kind, c, id){
   var last = st.last;
   if (!last || last.kind !== kind || (id && last.id && last.id !== id)){
     var node;
-    if (kind === 'think'){
-      node = el('details', 'think'); node.open = false;
-      var sum = node.appendChild(el('summary'));
-      sum.appendChild(el('span', 'chev')); node.label = sum.appendChild(el('span', 'label', 'Thought'));
-      node.body = node.appendChild(el('div'));
+    if (kind === 'think' && st.wait){                  // the thinking row already showing becomes it
+      node = st.wait; st.wait = null; node.classList.remove('wait');
+    } else if (kind === 'think'){
+      node = thinkRow();
     } else if (kind === 'user'){
       node = el('div', 'row user'); node.body = node.appendChild(el('div', 'msg'));
     } else {
@@ -412,7 +439,8 @@ function chunk(kind, c, id){
     node.raw = '';
     add(node);
     if (kind === 'think' && running()){                // under way: it shimmers until it settles
-      node.classList.add('live'); node.label.textContent = 'Thinking'; node.start = st.at; st.thinking = node;
+      if (!node.classList.contains('live')){ node.classList.add('live'); node.start = st.at; }
+      node.label.textContent = 'Thinking'; st.thinking = node;
     }
     last = st.last = { kind: kind, id: id || '', node: node };
   }
@@ -482,7 +510,7 @@ function drawTool(t){
   t.kind.textContent = x.kind && x.kind !== 'other' && x.kind !== 'execute' ? x.kind : '';
   t.st.className = 'st ' + status;
   t.st.title = status.replace('_', ' ');
-  t.st.textContent = status === 'completed' ? '✓' : status === 'failed' ? '✕' : '';
+  t.st.replaceChildren(status === 'completed' ? '✓' : status === 'failed' ? '✕' : el('span', 'spin'));
   t.node.classList.toggle('running', status !== 'completed' && status !== 'failed' && running());
   clock(t.node);
   t.body.innerHTML = '';
@@ -634,6 +662,7 @@ function busy(){
   clearInterval(ticking); ticking = null;
   if (n) ticking = setInterval(function(){ log.querySelectorAll('.tool.running').forEach(clock); }, 1000);
   else log.querySelectorAll('.tool.running').forEach(function(t){ t.classList.remove('running'); });
+  waiting();
 }
 function clock(node){ if (node.classList.contains('running')) node.clock.textContent = took(Date.now() - node.start); }
 
@@ -647,6 +676,7 @@ function pump(gen){
     if (st.epoch && j.epoch !== st.epoch){ open(); return; }   // a new process: open the session on it
     st.epoch = j.epoch; st.from = j.next;
     j.events.forEach(event);
+    waiting();
     if (j.closed){ st.closed = true; gone(); return; }
     pump(gen);
   }).catch(function(){ setTimeout(function(){ pump(gen); }, 2000); });

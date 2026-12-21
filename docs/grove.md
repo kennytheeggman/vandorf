@@ -409,8 +409,11 @@ at `/agent`) shows the chat: your messages as bubbles, the agent's as
 markdown (tables, task lists and code blocks with a copy button; links open
 only for http, https and mailto, and nothing it writes becomes HTML), its
 thinking and tool calls as one-line labels that open to show the rest
-(diffs and output), shimmering while they're under way, with a clock on a
-running tool call, how long each turn took, its plan and permission prompts.
+(diffs and output), shimmering while they're under way, a running tool
+call with a spinner and a clock, and a Thinking row whenever the agent is
+working on nothing it has shown yet (a model's thought often comes late,
+summarized, or not at all), how long each turn took, its plan and
+permission prompts.
 Below it is the box to type in, which stays open while a turn runs, and
 under the text, as in Claude's apps, the session's mode, a ring for the
 context used
