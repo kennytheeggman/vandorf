@@ -417,9 +417,19 @@ working on nothing it has shown yet (a model's thought often comes late,
 summarized, or not at all), how long each turn took, its plan and
 permission prompts.
 Below it is the box to type in, which stays open while a turn runs, and
-under the text, as in Claude's apps, the session's mode, a ring for the
-context used
-(tokens and cost on hover), and **Stop** and **Send**. The section's title
+under the text, as in Claude's apps, **+** to attach, the session's mode,
+a ring for the context used (tokens and cost on hover), the model picker,
+and **Stop** and **Send**. The picker says the model, its effort if it isn't
+the default, and ⚡ in fast mode; it opens a menu of the models, each with
+a submenu of efforts, and fast mode as a switch. These are ACP's session
+config options (by category: model, thought_level, speed), so any agent
+that has them gets them; an agent's other options are selects of their
+own. Images and files can be attached with **+**,
+pasted, or dropped on the page: images go as image blocks (scaled down to
+2000 pixels a side, or under 4 MB), text files (up to 1 MB) and PDFs (up to
+20 MB) embedded in the prompt as resources, under an `attachment:` URI, as
+far as the agent says it takes them (`promptCapabilities`). A sent message
+shows what it carried. The section's title
 is the session's as the agent names it (`session_info_update`), else the
 agent's name.
 
