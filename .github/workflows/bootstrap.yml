@@ -1,0 +1,18 @@
+# Builds vcc from a fresh clone, through the whole chain in bootstrap.sh,
+# and checks the fixed point. No cache: it checks that the chain still works.
+name: bootstrap
+
+# Only on merge to main (a release): the full chain is too slow for every pull request.
+on:
+  push:
+    branches: [main]
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the chain builds older commits
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./bootstrap.sh --verify
