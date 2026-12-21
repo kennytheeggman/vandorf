@@ -1116,12 +1116,12 @@ function makeView(id){
     return v;
   }
   v.el.appendChild(v.picker);
-  i.sections.forEach(function(x){ addSection(v, x.interior, x.expanded, x.term, true); });
+  i.sections.forEach(function(x){ addSection(v, x.interior, x.expanded, x.term, true, x.session); });
   layout(v);
   return v;
 }
-function addSection(v, interior, expanded, term, quiet){
-  var s = { v: v, interior: interior, expanded: expanded, term: term || 0, title: '', queue: [], ready: false };
+function addSection(v, interior, expanded, term, quiet, session){
+  var s = { v: v, interior: interior, expanded: expanded, term: term || 0, session: session || '', title: '', queue: [], ready: false };
   s.el = el('section', 'sec');
   var hd = el('div', 'hd'); hd.draggable = true;
   var chev = el('span', 'chev'); chev.innerHTML = CHEV; hd.appendChild(chev);
@@ -1142,12 +1142,13 @@ function addSection(v, interior, expanded, term, quiet){
   return s;
 }
 /* Gets the section's URL and frames it. The terminal reattaches to its
-   terminal by id. */
+   terminal by id, and an agent to its session. */
 function load(s){
   s.bd.innerHTML = ''; s.bd.appendChild(el('div', 'msg', 'Starting ' + s.interior + '…'));
   api('/api/interior/open', { idea: s.v.id, interior: s.interior }).then(function(j){
     var url = j.url;
     if (s.interior === 'terminal') url += '&term=' + s.term;
+    if (isAgent(s.interior)) url += '&session=' + encodeURIComponent(s.session);
     var abs = new URL(url, location.href);
     s.origin = abs.origin;
     s.frame = el('iframe');
@@ -1161,6 +1162,8 @@ function load(s){
     var r = el('button', 'outline', 'Retry'); r.style.margin = '0 14px'; r.onclick = function(){ load(s); }; s.bd.appendChild(r);
   });
 }
+/* Whether an interior is an agent's: a chat over ACP, its section a session. */
+function isAgent(name){ return interiors.some(function(it){ return it.name === name && it.mode === 'agent'; }); }
 function toggle(s){
   s.expanded = !s.expanded;
   if (s.expanded) clearAttention(s);
@@ -1195,7 +1198,7 @@ function save(v, now){
   v.dirty = true; clearTimeout(v.saveT);
   var go = function(){
     v.dirty = false;
-    var secs = v.secs.map(function(s){ return { interior: s.interior, expanded: s.expanded, term: s.term }; });
+    var secs = v.secs.map(function(s){ return { interior: s.interior, expanded: s.expanded, term: s.term, session: s.session }; });
     if (byId[v.id]) byId[v.id].sections = secs;
     api('/api/ideas/layout', { id: v.id, sections: secs }).catch(function(e){ toast('Layout not saved: ' + e.message); });
   };
@@ -1307,6 +1310,9 @@ window.addEventListener('message', function(e){
     if (s.term !== m.id){ if (s.term) dropped[s.term] = true; s.term = m.id; save(s.v); }
     s.ready = true;
     s.queue.splice(0).forEach(function(c){ tell(s, { type: 'run', cmd: c }); });
+    break;
+  case 'session':
+    if (isAgent(s.interior) && typeof m.session === 'string' && s.session !== m.session){ s.session = m.session; save(s.v); }
     break;
   case 'title': s.title = String(m.title || ''); s.sub.textContent = s.title; break;
   case 'exit': s.sub.textContent = (s.title ? s.title + ' · ' : '') + 'exited'; s.ready = false; break;

@@ -1,0 +1,277 @@
+//! The ACP bridge's leaves (acp.sys): pure functions over JSON-RPC messages,
+//! as JSON text: what grove sends an agent, what it makes of what an agent
+//! sends, and the answers the agent page reads.
+
+use crate::vcc::types::*;
+use serde_json::{Value, json};
+
+fn parse(msg: &str) -> Value {
+    serde_json::from_str(msg).unwrap_or(Value::Null)
+}
+
+fn to_text(v: Value) -> Result<Str, String> {
+    Ok(v.to_string().into())
+}
+
+/// The key an agent's process is kept by in a worktree.
+pub fn agent_key(name: Str, worktree: Str) -> Result<Str, String> {
+    Ok(format!("agent:{name}@{worktree}").into())
+}
+
+/// What grove does with a message an agent sends it, by its kind: "read" and
+/// "write" for fs/read_text_file and fs/write_text_file, "refuse" for any
+/// other request but session/request_permission (terminal/*, elicitation,
+/// extensions), "" for what goes on the stream (notifications, answers and
+/// permission requests).
+pub fn acp_serves(msg: Str) -> Result<Str, String> {
+    let m = parse(&msg);
+    let is_request = m.get("id").is_some_and(|v| !v.is_null());
+    Ok(
+        match (m.get("method").and_then(Value::as_str), is_request) {
+            (Some("fs/read_text_file"), true) => "read",
+            (Some("fs/write_text_file"), true) => "write",
+            (Some("session/request_permission"), true) => "",
+            (Some(_), true) => "refuse",
+            _ => "",
+        }
+        .into(),
+    )
+}
+
+/// A message's method, or "".
+pub fn rpc_method(msg: Str) -> Result<Str, String> {
+    Ok(parse(&msg)["method"].as_str().unwrap_or("").into())
+}
+
+/// A string of a message's params, or "".
+pub fn rpc_param(msg: Str, key: Str) -> Result<Str, String> {
+    Ok(parse(&msg)["params"][&*key].as_str().unwrap_or("").into())
+}
+
+/// The answer to a request, with result (JSON text).
+pub fn rpc_result(req: Str, result: Str) -> Result<Str, String> {
+    let id = parse(&req)["id"].clone();
+    to_text(json!({ "jsonrpc": "2.0", "id": id, "result": parse(&result) }))
+}
+
+/// The error answering a request, with a JSON-RPC code and a message.
+pub fn rpc_error(req: Str, code: i64, message: Str) -> Result<Str, String> {
+    let id = parse(&req)["id"].clone();
+    to_text(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": &*message } }))
+}
+
+/// A notification of method with params (JSON text).
+pub fn rpc_notice(method: Str, params: Str) -> Result<Str, String> {
+    to_text(json!({ "jsonrpc": "2.0", "method": &*method, "params": parse(&params) }))
+}
+
+/// The result of fs/read_text_file: {"content"}, the lines of text that the
+/// request's line (from 1) and limit ask for, all of them without.
+pub fn read_result(req: Str, text: Str) -> Result<Str, String> {
+    let p = &parse(&req)["params"];
+    let line = p["line"].as_u64().unwrap_or(1).max(1) as usize;
+    let limit = p["limit"].as_u64().map(|n| n as usize);
+    let content = if line == 1 && limit.is_none() {
+        text.to_string()
+    } else {
+        let lines = text.split_inclusive('\n').skip(line - 1);
+        match limit {
+            Some(n) => lines.take(n).collect(),
+            None => lines.collect(),
+        }
+    };
+    to_text(json!({ "content": content }))
+}
+
+/// initialize's params: ACP version 1, and the client's capabilities: files
+/// read and written (fs), no terminals.
+pub fn initialize_params(_n: i64) -> Result<Str, String> {
+    to_text(json!({
+        "protocolVersion": 1,
+        "clientCapabilities": {
+            "fs": { "readTextFile": true, "writeTextFile": true },
+            "terminal": false
+        },
+        "clientInfo": { "name": "grove", "title": "grove", "version": env!("CARGO_PKG_VERSION") }
+    }))
+}
+
+/// Why initialize's result can't be worked with (another protocol version),
+/// or "".
+pub fn init_problem(init: Str) -> Result<Str, String> {
+    Ok(match parse(&init)["protocolVersion"].as_u64() {
+        Some(1) => s(""),
+        Some(v) => format!("it speaks ACP version {v}, grove speaks version 1").into(),
+        None => s("its answer to initialize has no protocolVersion"),
+    })
+}
+
+fn s(x: &str) -> Str {
+    x.into()
+}
+
+/// Whether initialize's result says the agent loads sessions (loadSession).
+pub fn can_load(init: Str) -> Result<bool, String> {
+    Ok(parse(&init)["agentCapabilities"]["loadSession"]
+        .as_bool()
+        .unwrap_or(false))
+}
+
+/// Whether initialize's result says the agent lists sessions
+/// (sessionCapabilities.list), with their titles.
+pub fn can_list(init: Str) -> Result<bool, String> {
+    Ok(parse(&init)["agentCapabilities"]["sessionCapabilities"]["list"].is_object())
+}
+
+/// session/list's params: the sessions of the worktree.
+pub fn list_params(cwd: Str) -> Result<Str, String> {
+    to_text(json!({ "cwd": &*cwd }))
+}
+
+/// The title session/list's result gives a session, or "".
+pub fn title_in(list: Str, session: Str) -> Result<Str, String> {
+    let v = parse(&list);
+    let title = v["sessions"]
+        .as_array()
+        .and_then(|xs| {
+            xs.iter()
+                .find(|x| x["sessionId"].as_str() == Some(&*session))
+        })
+        .and_then(|x| x["title"].as_str())
+        .unwrap_or("");
+    Ok(title.into())
+}
+
+/// session/new's params: the worktree as cwd, no MCP servers.
+pub fn new_session_params(cwd: Str) -> Result<Str, String> {
+    to_text(json!({ "cwd": &*cwd, "mcpServers": [] }))
+}
+
+/// session/load's params: the session, the worktree as cwd, no MCP servers.
+pub fn load_session_params(cwd: Str, session: Str) -> Result<Str, String> {
+    to_text(json!({ "sessionId": &*session, "cwd": &*cwd, "mcpServers": [] }))
+}
+
+/// session/prompt's params from the page's request (JSON text): its
+/// "prompt", ACP content blocks (text, image, resource, resource_link; any
+/// other kind is left out), or else its "text" as one text block.
+pub fn prompt_params(session: Str, body: Str) -> Result<Str, String> {
+    let b = parse(&body);
+    let blocks: Vec<Value> = b["prompt"]
+        .as_array()
+        .map(|xs| {
+            xs.iter()
+                .filter(|x| {
+                    matches!(
+                        x["type"].as_str(),
+                        Some("text" | "image" | "resource" | "resource_link")
+                    )
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let blocks = if blocks.is_empty() {
+        vec![json!({ "type": "text", "text": b["text"].as_str().unwrap_or("") })]
+    } else {
+        blocks
+    };
+    to_text(json!({ "sessionId": &*session, "prompt": blocks }))
+}
+
+/// session/set_config_option's params: a select's value.
+pub fn config_params(session: Str, config: Str, value: Str) -> Result<Str, String> {
+    to_text(json!({ "sessionId": &*session, "configId": &*config, "value": &*value }))
+}
+
+/// A session/update for the stream with the session's config options as
+/// set_config_option's result gives them.
+pub fn config_update(session: Str, result: Str) -> Result<Str, String> {
+    to_text(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": { "sessionId": &*session, "update": { "sessionUpdate": "config_option_update", "configOptions": parse(&result)["configOptions"].clone() } }
+    }))
+}
+
+/// {"sessionId"}: session/cancel's params.
+pub fn session_params(session: Str) -> Result<Str, String> {
+    to_text(json!({ "sessionId": &*session }))
+}
+
+/// session/set_mode's params.
+pub fn mode_params(session: Str, mode: Str) -> Result<Str, String> {
+    to_text(json!({ "sessionId": &*session, "modeId": &*mode }))
+}
+
+/// A session/update for the stream saying a session's mode is now mode.
+pub fn mode_update(session: Str, mode: Str) -> Result<Str, String> {
+    to_text(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": { "sessionId": &*session, "update": { "sessionUpdate": "current_mode_update", "currentModeId": &*mode } }
+    }))
+}
+
+/// The answer to a permission request (its id as JSON text): the option
+/// picked, or cancelled for "".
+pub fn permission_answer(id: Str, option: Str) -> Result<Str, String> {
+    let outcome = if option.is_empty() {
+        json!({ "outcome": "cancelled" })
+    } else {
+        json!({ "outcome": "selected", "optionId": &*option })
+    };
+    to_text(json!({ "jsonrpc": "2.0", "id": parse(&id), "result": { "outcome": outcome } }))
+}
+
+/// The sessionId of session/new's result, or "".
+pub fn session_of(result: Str) -> Result<Str, String> {
+    Ok(parse(&result)["sessionId"].as_str().unwrap_or("").into())
+}
+
+/// What grove keeps of a session from its session/new or session/load
+/// result, as JSON text: {"modes", "configOptions"}, each null without.
+pub fn state_of(result: Str) -> Result<Str, String> {
+    let r = parse(&result);
+    to_text(json!({ "modes": r["modes"].clone(), "configOptions": r["configOptions"].clone() }))
+}
+
+/// What opening a session answers: {"ok": true, "session", "title" (the
+/// session's, "" if it has none yet), "modes", "configOptions" (from its
+/// state), "prompt" (initialize's promptCapabilities: what a prompt can
+/// carry besides text), "agent" (initialize's agentInfo), "load" (whether
+/// it loads sessions)}.
+pub fn open_answer(session: Str, title: Str, state: Str, init: Str) -> Result<Str, String> {
+    let i = parse(&init);
+    let st = parse(&state);
+    let prompt = match &i["agentCapabilities"]["promptCapabilities"] {
+        Value::Object(_) => i["agentCapabilities"]["promptCapabilities"].clone(),
+        _ => json!({}),
+    };
+    to_text(json!({
+        "ok": true,
+        "session": &*session,
+        "title": &*title,
+        "modes": st["modes"].clone(),
+        "configOptions": st["configOptions"].clone(),
+        "prompt": prompt,
+        "agent": i["agentInfo"].clone(),
+        "load": i["agentCapabilities"]["loadSession"].as_bool().unwrap_or(false)
+    }))
+}
+
+/// Answers 200 with a JSON text as it is.
+pub fn raw_api(body: Str) -> Result<HttpResponse, String> {
+    Ok(HttpResponse {
+        status: 200,
+        headers: [(s("Content-Type"), s("application/json"))]
+            .into_iter()
+            .collect(),
+        body,
+    })
+}
+
+/// q[k], or "".
+pub fn query_or(q: Map<Str, Str>, k: Str) -> Result<Str, String> {
+    Ok(q.get(&k).cloned().unwrap_or_default())
+}

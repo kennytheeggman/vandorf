@@ -1,0 +1,1125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent</title>
+<link rel="stylesheet" href="/ui.css">
+<style>
+/* grove's agent interior: a chat with an agent that speaks ACP, in one of
+   an idea's sections. /agent?idea=<id>&agent=<name>&session=<id> opens the
+   section's session (a new one without), then reads only the bridge's
+   stream (/api/acp/read), from an offset, as the terminal reads its
+   output: the agent's session/updates, its permission requests, and what
+   was sent to it. */
+body{ display:flex; flex-direction:column; font-size:12.5px }
+#plan{ flex:none; border-bottom:1px solid var(--line); padding:6px 10px; max-height:30%; overflow:auto; display:none }
+#plan h4{ margin:0; font-weight:600; font-size:11.5px; color:var(--mut); cursor:default }
+#plan ol{ margin:4px 0 0 18px; padding:0 }
+#plan li.completed{ color:var(--mut); text-decoration:line-through }
+#plan li.in_progress{ font-weight:600 }
+/* The chat is a column of at most 760px, centred in a wide pane. */
+#log{ flex:1; overflow:auto; padding:10px max(14px, calc((100% - 760px) / 2)) 20px; min-height:0 }
+.msg{ margin:10px 0; word-wrap:break-word; line-height:1.55; font-size:13px }
+/* What the user sent: a bubble on the right, as typed. */
+.row.user{ display:flex; justify-content:flex-end; margin:14px 0 }
+.row.user .msg{ margin:0; max-width:85%; white-space:pre-wrap; background:var(--hover); padding:7px 12px; border-radius:14px 14px 4px 14px }
+.agent{ padding:0 }
+/* The agent's messages, as markdown. */
+.md > :first-child{ margin-top:0 } .md > :last-child{ margin-bottom:0 }
+.md p{ margin:0 0 8px }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6{ margin:14px 0 6px; line-height:1.3; font-weight:650 }
+.md h1{ font-size:18px } .md h2{ font-size:16px } .md h3{ font-size:14px } .md h4, .md h5, .md h6{ font-size:13px }
+.md ul, .md ol{ margin:0 0 8px; padding-left:22px }
+.md li{ margin:2px 0 } .md li > p{ margin:0 } .md li > ul, .md li > ol{ margin:2px 0 }
+.md li.task{ list-style:none; margin-left:-18px } .md li.task input{ margin:0 6px 0 0; vertical-align:-1px }
+.md blockquote{ margin:0 0 8px; padding:0 0 0 10px; border-left:3px solid var(--line); color:var(--mut) }
+.md hr{ border:none; border-top:1px solid var(--line); margin:12px 0 }
+.md a{ color:var(--accent); text-decoration:none } .md a:hover{ text-decoration:underline }
+.md code, .tool .title code{ font:12px var(--mono); background:var(--hover); padding:1px 4px; border-radius:3px }
+.md .code{ margin:0 0 8px; border:1px solid var(--line); border-radius:6px; background:var(--code-bg); overflow:hidden }
+.md .code .head{ display:flex; align-items:center; padding:0 4px 0 10px; height:24px; border-bottom:1px solid var(--line); color:var(--mut); font-size:11px }
+.md .code .head span{ flex:1 }
+.md .code .head button{ height:20px; font-size:11px; color:var(--mut) }
+.md .code pre{ margin:0; padding:8px 10px; max-height:480px; white-space:pre; overflow:auto }
+.md .code pre code{ background:none; padding:0; font-size:12px }
+.md .tablewrap{ overflow-x:auto; margin:0 0 8px }
+.md table{ border-collapse:collapse; font-size:12.5px }
+.md th, .md td{ border:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top }
+.md th{ background:var(--bar); font-weight:600 }
+/* Thinking and tool calls: one muted line each, a label that opens to show
+   the rest. */
+.think, .tool{ margin:4px 0; color:var(--mut) }
+.think > summary, .tool > summary{ list-style:none; display:flex; gap:6px; align-items:center; cursor:pointer; padding:2px 0; font-size:12px; min-width:0; user-select:none }
+.think > summary::-webkit-details-marker, .tool > summary::-webkit-details-marker{ display:none }
+.think > summary:hover, .tool > summary:hover{ color:var(--ink) }
+.chev{ flex:none; width:12px; height:12px; display:inline-flex; align-items:center; justify-content:center; transition:transform .12s }
+.chev::before{ content:''; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(-45deg) }
+details[open] > summary .chev{ transform:rotate(90deg) }
+.tool.empty > summary{ cursor:default } .tool.empty > summary .chev{ visibility:hidden }
+.think > div, .tool .body{ margin:2px 0 6px 5px; padding:4px 0 4px 12px; border-left:2px solid var(--line) }
+.think > div{ white-space:pre-wrap; font-size:12px; line-height:1.5 }
+.tool .st{ flex:none; width:14px; display:inline-flex; justify-content:center; font-size:12px; font-weight:700 }
+.tool .st.completed{ color:var(--ok) }
+.tool .st.failed{ color:var(--err) }
+/* A running tool call's spinner, where its check mark will be. */
+.tool .st .spin{ display:none; width:10px; height:10px; border:1.5px solid var(--line); border-top-color:var(--ink); border-radius:50%; animation:spin .8s linear infinite }
+.tool.running > summary .st .spin{ display:inline-block }
+@keyframes spin{ to{ transform:rotate(360deg) } }
+/* The row that says the agent is thinking before it says anything: no
+   thought to show (yet), so nothing to open. */
+.think.wait > summary{ cursor:default } .think.wait > summary .chev{ visibility:hidden } .think.wait > div{ display:none }
+/* What's under way in a turn shimmers, a band of light through its text: a
+   tool call that's running, and thinking until the next thing comes. It's
+   how the page says it's working, so it runs under reduced motion too. */
+.tool.running > summary .title, .tool.running > summary .kind, .tool.running > summary .now, .think.live > summary .label{
+  background:linear-gradient(90deg, var(--mut) 0%, var(--mut) 38%, var(--ink) 50%, var(--mut) 62%, var(--mut) 100%);
+  background-size:300% 100%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
+  animation:shimmer 2s linear infinite }
+.tool.running > summary .title code, .tool.running > summary .now code{ background:none; -webkit-text-fill-color:transparent }
+@keyframes shimmer{ from{ background-position:100% 0 } to{ background-position:0 0 } }
+.turn-time{ color:var(--mut); font-size:11.5px; margin:6px 0 12px }
+.tool .title{ color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.tool .title code{ font-size:11.5px }
+.tool .kind{ flex:none; font-size:11px }
+/* A running tool call's clock: how long it's been running. */
+.tool .clock{ flex:none; display:none; font:11px var(--mono); color:var(--mut) }
+.tool.running > summary .clock{ display:inline }
+/* A run of tool calls with nothing between them: one label that says what
+   they did ("Read 3 files, ran 2 commands"), with the call running now
+   beside it, that opens to show the calls, each a label of its own. */
+.group > summary .title{ flex:none; max-width:60% }
+.group > summary .now{ display:none; color:var(--mut); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.group.running:not([open]) > summary .now{ display:inline }
+.group > .items{ margin:2px 0 6px 5px; padding:0 0 0 12px; border-left:2px solid var(--line) }
+.group > .items > .tool{ margin:2px 0 }
+.tool .body{ color:var(--ink) }
+pre{ margin:4px 0; font:11.5px/1.4 var(--mono); white-space:pre-wrap; word-wrap:break-word; max-height:320px; overflow:auto }
+.diff .path{ font:600 11.5px var(--mono); margin-top:4px }
+.diff .add{ background:rgba(27,127,59,.13) } .diff .del{ background:rgba(198,40,40,.12) } .diff .ctx{ color:var(--mut) }
+.diff pre div{ white-space:pre-wrap }
+.ask{ border:1px solid var(--dirty); padding:8px 10px; margin:8px 0 }
+.ask .q{ font-weight:600; margin-bottom:6px }
+.ask .opts{ display:flex; gap:6px; flex-wrap:wrap }
+.ask.done{ border-color:var(--line); color:var(--mut) }
+.note{ color:var(--mut); font-size:11.5px; margin:6px 0 }
+.bad{ color:var(--err) }
+/* The composer, as Claude's: the box to type in, and under the text, in
+   the same frame, the session's controls: its mode on the left; the
+   context used, the model (to come), stop and send on the right. It lines up with the chat's column. */
+#foot{ flex:none; padding:0 max(14px, calc((100% - 760px) / 2)) 12px }
+#composer{ border:1px solid var(--line); background:var(--bg); border-radius:var(--r) }
+#composer:focus-within{ border-color:var(--accent) }
+#input{ display:block; width:100%; resize:none; font:inherit; font-size:13px; line-height:1.45; color:var(--ink); background:none; border:none; padding:8px 10px 4px; min-height:34px; max-height:200px; outline:none }
+#controls{ display:flex; align-items:center; gap:4px; padding:4px 6px 6px }
+#controls .sp{ flex:1 }
+#controls select{ border-color:transparent; color:var(--mut); padding:0 4px; max-width:40% }
+#controls select:hover, #controls select:focus{ border-color:var(--line); color:var(--ink) }
+#opts{ display:contents }
+/* The model picker: a button saying the model (and effort, and whether
+   it's fast), opening a menu of models, each with a submenu of efforts,
+   and fast mode as a switch at the bottom. */
+.picker{ position:relative; flex:none }
+#controls #model{ width:auto; color:var(--mut); padding:0 6px; gap:4px; max-width:240px }
+#model:hover, #model.on{ color:var(--ink); background:var(--hover) }
+#model .nm{ overflow:hidden; text-overflow:ellipsis; min-width:3em }
+#model .ef{ color:var(--mut) }
+#controls #model svg{ width:11px; height:11px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+#controls #model svg.bolt{ fill:var(--dirty); stroke:none; width:10px; height:12px }
+.menu{ position:absolute; bottom:calc(100% + 6px); right:0; min-width:220px; background:var(--bg); border:1px solid var(--line); box-shadow:0 6px 24px var(--shadow); padding:4px 0; z-index:10; font-size:12.5px }
+.menu .it{ position:relative; display:flex; align-items:center; gap:8px; height:28px; padding:0 10px; cursor:pointer; white-space:nowrap; color:var(--ink) }
+.menu .it:hover, .menu .it.hi{ background:var(--hover) }
+.menu .it .ck{ width:12px; flex:none; color:var(--accent); font-weight:700 }
+.menu .it .lb{ flex:1; overflow:hidden; text-overflow:ellipsis }
+.menu .it .aux{ color:var(--mut); font-size:11.5px }
+.menu .it .more{ color:var(--mut) }
+.menu .sep{ height:1px; background:var(--line); margin:4px 0 }
+.menu .head{ padding:4px 10px 2px; color:var(--mut); font-size:11px }
+/* An effort submenu opens to the left of its model's row. */
+.menu .sub{ display:none; position:absolute; right:100%; top:-5px; bottom:auto; min-width:150px }
+.menu .it:hover > .sub, .menu .it.hi > .sub{ display:block }
+.menu .sw{ width:26px; height:14px; flex:none; border:1px solid var(--line); background:var(--bar); position:relative }
+.menu .sw::after{ content:''; position:absolute; top:1px; left:1px; width:10px; height:10px; background:var(--mut); transition:left .12s }
+.menu .sw.on{ background:var(--accent); border-color:var(--accent) }
+.menu .sw.on::after{ left:13px; background:var(--accent-ink) }
+#ctx{ display:none; align-items:center; gap:4px; color:var(--mut); font-size:11px; padding:0 4px; cursor:default }
+#ctx svg{ width:14px; height:14px; transform:rotate(-90deg) }
+#ctx circle{ fill:none; stroke-width:2.5 }
+#ctx .track{ stroke:var(--line) } #ctx .used{ stroke:var(--mut) }
+#ctx.high .used{ stroke:var(--dirty) } #ctx.full .used{ stroke:var(--err) }
+/* Stop and send: square icon buttons, as the rest of the UI's. */
+#controls button{ width:var(--h); padding:0 }
+#controls button svg{ width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+#send:disabled{ opacity:.35; cursor:default }
+#attach{ color:var(--mut) } #attach:hover{ color:var(--ink) }
+#composer.drop{ border-color:var(--accent); background:var(--hover) }
+/* What's attached to the message being written: a thumbnail per image, a
+   chip per file, each with its × on hover. */
+#atts{ display:none; flex-wrap:wrap; gap:6px; padding:8px 10px 0 }
+#atts.some{ display:flex }
+.att{ position:relative; display:inline-flex; align-items:center; gap:6px; height:44px; border:1px solid var(--line); background:var(--bar); font-size:11.5px; color:var(--ink) }
+.att.file{ padding:0 10px; max-width:220px }
+.att img{ height:42px; width:42px; object-fit:cover; display:block }
+.att .nm{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.att .sz{ color:var(--mut); flex:none }
+.att .x{ position:absolute; top:-7px; right:-7px; width:16px; height:16px; padding:0; display:none; background:var(--ink); color:var(--bg); font-size:11px; line-height:1 }
+.att:hover .x{ display:inline-flex }
+/* What a sent message carried, above its text. */
+.row.user{ flex-direction:column; align-items:flex-end }
+.row.user .files{ display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; margin-bottom:6px; max-width:85% }
+.row.user .files:empty{ display:none } .row.user .msg:empty{ display:none }
+.row.user .files img{ max-width:220px; max-height:160px; border:1px solid var(--line); cursor:zoom-in; display:block }
+.row.user .files img.big{ max-width:100%; max-height:none; cursor:zoom-out }
+#stop svg{ fill:currentColor; stroke:none }
+.blank{ padding:18px; color:var(--mut) }
+</style>
+</head>
+<body>
+<div id="plan"></div>
+<div id="log"></div>
+<div id="foot"><div id="composer">
+  <div id="atts"></div>
+  <textarea id="input" rows="1" placeholder="Message the agent" title="Enter sends, Shift+Enter for a new line. Paste or drop images and files to attach them."></textarea>
+  <div id="controls">
+    <button id="attach" class="icon" title="Attach images or files" aria-label="Attach" style="display:none"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <input id="files" type="file" multiple hidden>
+    <select id="mode" title="The session's mode" style="display:none"></select>
+    <span class="sp"></span>
+    <span id="ctx"><svg viewBox="0 0 16 16"><circle class="track" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6" stroke-dasharray="0 100"/></svg><span></span></span>
+    <span id="opts"></span>
+    <span class="picker"><button id="model" title="Model" style="display:none"><span class="nm"></span><span class="ef"></span><svg class="bolt" viewBox="0 0 10 12" style="display:none"><path d="M6 0 0 7h4l-1 5 7-7H6z"/></svg><svg viewBox="0 0 12 12"><path d="M3 7.5 6 4.5l3 3"/></svg></button></span>
+    <button id="stop" class="outline" style="display:none" title="Stop: cancel the turn" aria-label="Stop"><svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8"/></svg></button>
+    <button id="send" class="primary" title="Send (Enter)" aria-label="Send" disabled><svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
+  </div>
+</div></div>
+<script>
+(function(){
+'use strict';
+var TOKEN = '__VANDORF_TOKEN__';
+var q = new URLSearchParams(location.search);
+var idea = q.get('idea') || '', agent = q.get('agent') || '', session = q.get('session') || '';
+var $ = function(id){ return document.getElementById(id); };
+var log = $('log'), input = $('input');
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+/* To grove, versioned: { grove: 1, type, .. }. */
+function tell(m){ if (window.parent !== window){ m.grove = 1; window.parent.postMessage(m, location.origin); } }
+function api(path, body){
+  var opts = { headers: { 'X-Vandorf-Token': TOKEN } };
+  if (body !== undefined){ opts.method = 'POST'; opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+  return fetch(path, opts).then(function(r){ return r.json(); }).then(function(j){
+    if (!j.ok) throw new Error(j.error || 'failed');
+    return j;
+  });
+}
+function ask(path, extra){ return api(path, Object.assign({ idea: idea, agent: agent, session: session }, extra || {})); }
+
+/* ---- What the stream says, drawn ---- */
+var st;                              // this run of the stream's state
+function reset(){
+  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, asks: {}, modes: null, thinking: null, wait: null, at: 0, config: [], can: {}, gen: (st ? st.gen + 1 : 1) };
+  log.innerHTML = ''; pinned = true; $('plan').style.display = 'none'; $('ctx').style.display = 'none';
+  busy();
+}
+/* Pinned to the bottom while the user is there: whatever then grows the
+   log (a message, a tool call opening, the box to type in growing) keeps
+   it there. Only the user's scrolling unpins it, or pins it again. */
+var pinned = true;
+function stick(){ if (pinned) log.scrollTop = log.scrollHeight; }
+log.addEventListener('scroll', function(){ pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 4; });
+new MutationObserver(stick).observe(log, { childList: true, subtree: true, characterData: true, attributes: true });
+new ResizeObserver(stick).observe(log);
+function add(node){ if (st.thinking && st.thinking !== node) settle(); log.appendChild(node); return node; }
+/* A duration in ms, as 4s, 1m 05s, 1h 02m. */
+function took(ms){
+  var t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+  var two = function(n){ return (n < 10 ? '0' : '') + n; };
+  return h ? h + 'h ' + two(m) + 'm' : m ? m + 'm ' + two(sec) + 's' : sec + 's';
+}
+/* Thinking ends with whatever comes after it, or the turn: its label says
+   for how long. */
+function settle(){
+  var n = st.thinking; st.thinking = null;
+  if (!n) return;
+  n.classList.remove('live');
+  n.label.textContent = n.start && st.at > n.start ? 'Thought for ' + took(st.at - n.start) : 'Thought';
+}
+function note(text, bad){ st.last = null; return add(el('div', 'note' + (bad ? ' bad' : ''), text)); }
+function textOf(c){
+  if (!c) return '';
+  if (c.type === 'text') return c.text || '';
+  if (c.type === 'resource_link') return '[' + (c.name || c.uri) + ']';
+  if (c.type === 'resource') return (c.resource && c.resource.text) || '[' + ((c.resource && c.resource.uri) || 'resource') + ']';
+  if (c.type === 'image') return '[image]';
+  return '';
+}
+/* ---- Markdown, for the agent's messages ----
+   Built as DOM nodes, never as HTML, so nothing the agent writes becomes
+   markup: CommonMark's common parts and GitHub's tables, task lists and
+   strikethrough. A message is drawn again as its chunks come in, so an
+   unclosed fence runs to the end until its close arrives. */
+var MD = (function(){
+  var FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/, HEAD = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/,
+      HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/, QUOTE = /^ {0,3}>\s?/, ITEM = /^( {0,12})([-*+]|\d{1,9}[.)])(\s+|$)/,
+      DELIM = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+  function blank(l){ return !/\S/.test(l); }
+  function starts(lines, i){
+    var l = lines[i];
+    return FENCE.test(l) || HEAD.test(l) || HR.test(l) || QUOTE.test(l) || ITEM.test(l) || table(lines, i);
+  }
+  function table(lines, i){ return lines[i].indexOf('|') >= 0 && i + 1 < lines.length && DELIM.test(lines[i + 1]) && lines[i + 1].indexOf('-') >= 0; }
+  function cells(l){
+    l = l.trim().replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1');
+    var out = [], cur = '';
+    for (var k = 0; k < l.length; k++){
+      if (l[k] === '\\' && l[k + 1] === '|'){ cur += '|'; k++; }
+      else if (l[k] === '|'){ out.push(cur.trim()); cur = ''; }
+      else cur += l[k];
+    }
+    out.push(cur.trim());
+    return out;
+  }
+  function blocks(src, into){
+    var lines = src.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n'), i = 0, m;
+    while (i < lines.length){
+      var l = lines[i];
+      if (blank(l)){ i++; continue; }
+      if ((m = FENCE.exec(l))){
+        var fence = m[1], lang = m[2], body = [];
+        var ind = l.match(/^ */)[0].length;
+        for (i++; i < lines.length; i++){
+          var close = lines[i].match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+          if (close && close[1][0] === fence[0] && close[1].length >= fence.length){ i++; break; }
+          body.push(lines[i].replace(new RegExp('^ {0,' + ind + '}'), ''));
+        }
+        into.appendChild(code(body.join('\n'), lang));
+        continue;
+      }
+      if ((m = HEAD.exec(l))){ into.appendChild(inline(m[2] || '', document.createElement('h' + m[1].length))); i++; continue; }
+      if (HR.test(l)){ into.appendChild(document.createElement('hr')); i++; continue; }
+      if (QUOTE.test(l)){
+        var q = [];
+        while (i < lines.length && !blank(lines[i]) && (QUOTE.test(lines[i]) || !starts(lines, i))) q.push(lines[i++].replace(QUOTE, ''));
+        into.appendChild(blocks(q.join('\n'), document.createElement('blockquote')));
+        continue;
+      }
+      if (table(lines, i)){
+        var head = cells(l), aligns = cells(lines[i + 1]).map(function(c){
+          return /^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : /^:-/.test(c) ? 'left' : '';
+        });
+        var wrap = into.appendChild(el('div', 'tablewrap')), t = wrap.appendChild(document.createElement('table'));
+        var row = function(cs, tag, parent){
+          var tr = parent.appendChild(document.createElement('tr'));
+          for (var k = 0; k < head.length; k++){
+            var c = inline(cs[k] || '', document.createElement(tag));
+            if (aligns[k]) c.style.textAlign = aligns[k];
+            tr.appendChild(c);
+          }
+        };
+        row(head, 'th', t.appendChild(document.createElement('thead')));
+        var tb = t.appendChild(document.createElement('tbody'));
+        for (i += 2; i < lines.length && !blank(lines[i]) && lines[i].indexOf('|') >= 0; i++) row(cells(lines[i]), 'td', tb);
+        continue;
+      }
+      if ((m = ITEM.exec(l))){ i = list(lines, i, into); continue; }
+      var para = [];
+      while (i < lines.length && !blank(lines[i]) && (!para.length || !starts(lines, i))) para.push(lines[i++].trim());
+      into.appendChild(inline(para.join('\n'), document.createElement('p')));
+    }
+    return into;
+  }
+  /* A list from lines[i]: its items are the lines at its marker's indent
+     with the same kind of marker; an item holds what's indented under it,
+     drawn as blocks of its own. Gives the line after it. */
+  function list(lines, i, into){
+    var m = ITEM.exec(lines[i]), indent = m[1].length, ordered = /\d/.test(m[2]);
+    var kind = ordered ? m[2].slice(-1) : m[2];
+    var ul = document.createElement(ordered ? 'ol' : 'ul');
+    if (ordered && parseInt(m[2], 10) !== 1) ul.start = parseInt(m[2], 10);
+    var loose = false, gap = false;
+    while (i < lines.length){
+      m = ITEM.exec(lines[i]);
+      if (!m || m[1].length !== indent || /\d/.test(m[2]) !== ordered || (ordered ? m[2].slice(-1) : m[2]) !== kind) break;
+      if (gap) loose = true;                          // a blank line between two of its items
+      var width = m[0].length || indent + m[2].length + 1, body = [lines[i].slice(m[0].length)];
+      gap = false;
+      for (i++; i < lines.length; i++){
+        var l = lines[i];
+        if (blank(l)){ body.push(''); gap = true; continue; }
+        var lead = l.match(/^ */)[0].length;
+        if (lead >= Math.min(width, indent + 2)){ body.push(l.slice(Math.min(lead, width))); gap = false; continue; }
+        if (!gap && !starts(lines, i)){ body.push(l.trim()); continue; }   // a lazy line of the item's paragraph
+        break;
+      }
+      while (body.length && blank(body[body.length - 1])) body.pop();
+      var li = ul.appendChild(document.createElement('li')), task = /^\[([ xX])\]\s+/.exec(body[0]);
+      if (task){
+        body[0] = body[0].slice(task[0].length);
+        var box = li.appendChild(document.createElement('input'));
+        box.type = 'checkbox'; box.disabled = true; box.checked = task[1] !== ' ';
+        li.className = 'task';
+      }
+      blocks(body.join('\n'), li);
+      if (gap && !(i < lines.length && ITEM.test(lines[i]))) break;
+    }
+    if (!loose) ul.querySelectorAll(':scope > li > p').forEach(function(p){ p.replaceWith.apply(p, p.childNodes); });
+    into.appendChild(ul);
+    return i;
+  }
+  function code(text, lang){
+    var box = el('div', 'code'), head = box.appendChild(el('div', 'head'));
+    head.appendChild(el('span', '', lang || ''));
+    var copy = head.appendChild(el('button', '', 'Copy'));
+    copy.title = 'Copy the code';
+    copy.onclick = function(){
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function(){
+        copy.textContent = 'Copied'; setTimeout(function(){ copy.textContent = 'Copy'; }, 1200);
+      }, function(){});
+    };
+    box.appendChild(el('pre')).appendChild(el('code', lang ? 'language-' + lang : '', text));
+    return box;
+  }
+  function safe(url){ return /^(https?:|mailto:)/i.test(url) ? url : null; }
+  function link(text, url, into){
+    var a = into.appendChild(document.createElement('a'));
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    inline(text, a, true);
+  }
+  /* Inline markdown in text, appended to into: code spans, links, emphasis,
+     strikethrough, autolinks, escapes; a newline is a line break. In a
+     link (bare), no links. */
+  function inline(text, into, bare){
+    var buf = '', i = 0, n = text.length, m;
+    function flush(){ if (buf){ into.appendChild(document.createTextNode(buf)); buf = ''; } }
+    function word(c){ return c !== undefined && /[\p{L}\p{N}_]/u.test(c); }
+    /* The end of a span opened by d at i, or -1: the next d with no space
+       before it and something in between. */
+    function closer(d, from){
+      for (var k = text.indexOf(d, from); k >= 0; k = text.indexOf(d, k + 1)){
+        if (k === from || /\s/.test(text[k - 1])) continue;
+        if (d.length === 1 && (text[k + 1] === d || text[k - 1] === d)) continue;
+        if (d[0] === '_' && word(text[k + d.length])) continue;
+        return k;
+      }
+      return -1;
+    }
+    while (i < n){
+      var c = text[i], rest;
+      if (c === '\\' && i + 1 < n && /[!-\/:-@\[-`{-~]/.test(text[i + 1])){ buf += text[i + 1]; i += 2; continue; }
+      if (c === '\n'){ flush(); into.appendChild(document.createElement('br')); i++; continue; }
+      if (c === '`'){
+        var run = text.slice(i).match(/^`+/)[0], end = i + run.length;
+        for (;;){
+          end = text.indexOf(run, end);
+          if (end < 0 || text[end + run.length] !== '`') break;
+          end = end + text.slice(end).match(/^`+/)[0].length;
+        }
+        if (end < 0){ buf += run; i += run.length; continue; }
+        var body = text.slice(i + run.length, end).replace(/\n/g, ' ');
+        if (/^ .*\S.* $/.test(body)) body = body.slice(1, -1);
+        flush(); into.appendChild(el('code', '', body)); i = end + run.length; continue;
+      }
+      if (!bare && (c === '[' || (c === '!' && text[i + 1] === '[')) &&
+          (m = /^!?\[((?:\\.|[^\]\\])*)\]\(\s*<?([^\s<>()]*(?:\([^\s()]*\)[^\s<>()]*)*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/.exec(text.slice(i)))){
+        flush();
+        var url = safe(m[2]);
+        if (url) link(m[1] || m[2], url, into); else inline(m[1], into);
+        i += m[0].length; continue;
+      }
+      if (!bare && c === '<' && (m = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(text.slice(i)))){ flush(); link(m[1], m[1], into); i += m[0].length; continue; }
+      if (!bare && (c === 'h' || c === 'H') && !word(text[i - 1]) && (m = /^https?:\/\/[^\s<]+/i.exec(text.slice(i)))){
+        var u = m[0];
+        for (;;){                                     // not the sentence's punctuation, nor a ) it didn't open
+          var tail = u[u.length - 1];
+          if (/[.,;:!?'"*_~]/.test(tail)) u = u.slice(0, -1);
+          else if (tail === ')' && (u.match(/\(/g) || []).length < (u.match(/\)/g) || []).length) u = u.slice(0, -1);
+          else break;
+        }
+        flush(); link(u, u, into); i += u.length; continue;
+      }
+      if (c === '*' || c === '_' || c === '~'){
+        rest = text.slice(i);
+        var d = /^(\*\*|__|~~)/.test(rest) ? rest.slice(0, 2) : c === '~' ? '' : c;
+        var opens = d && !/\s/.test(text[i + d.length] || ' ') && !(c === '_' && word(text[i - 1]));
+        var k = opens ? closer(d, i + d.length) : -1;
+        if (k > i + d.length){
+          flush();
+          inline(text.slice(i + d.length, k), into.appendChild(document.createElement(d === '~~' ? 'del' : d.length === 2 ? 'strong' : 'em')), bare);
+          i = k + d.length; continue;
+        }
+        buf += d || c; i += (d || c).length; continue;
+      }
+      buf += c; i++;
+    }
+    flush();
+    return into;
+  }
+  return { render: function(src, into){ into.replaceChildren(); return blocks(src, into); }, inline: inline };
+})();
+
+function thinkRow(){
+  var node = el('details', 'think'); node.open = false;
+  var sum = node.appendChild(el('summary'));
+  sum.appendChild(el('span', 'chev')); node.label = sum.appendChild(el('span', 'label', 'Thought'));
+  node.body = node.appendChild(el('div'));
+  sum.onclick = function(e){ if (node.classList.contains('wait')) e.preventDefault(); };
+  return node;
+}
+/* While a turn runs with nothing under way (no thinking or reply coming in,
+   no tool call running), a shimmering Thinking row at the bottom: the
+   agent's thought often comes late, summarized, or not at all. When one
+   comes, the row becomes it, timed from when the row came; whatever else
+   comes instead takes its place. */
+function waiting(){
+  var want = running() && !st.thinking && !log.querySelector('.tool.running') && !(st.last && st.last.kind === 'agent');
+  if (want && !st.wait){
+    st.wait = thinkRow(); st.wait.classList.add('wait', 'live'); st.wait.label.textContent = 'Thinking'; st.wait.start = st.at;
+  }
+  if (want && log.lastChild !== st.wait) log.appendChild(st.wait);
+  if (!want && st.wait){ st.wait.remove(); st.wait = null; }
+}
+/* Appends a chunk to the last message of its kind, or starts one. The
+   user's are bubbles of plain text, the agent's markdown, drawn again (once
+   a frame at most) as chunks come. */
+function chunk(kind, c, id){
+  var t = textOf(c);
+  var last = st.last;
+  if (!last || last.kind !== kind || (id && last.id && last.id !== id)){
+    var node;
+    if (kind === 'think' && st.wait){                  // the thinking row already showing becomes it
+      node = st.wait; st.wait = null; node.classList.remove('wait');
+    } else if (kind === 'think'){
+      node = thinkRow();
+    } else if (kind === 'user'){
+      node = el('div', 'row user'); node.files = node.appendChild(el('div', 'files')); node.body = node.appendChild(el('div', 'msg'));
+    } else {
+      node = el('div', 'msg ' + kind + ' md'); node.body = node; node.md = true;
+    }
+    node.raw = '';
+    add(node);
+    if (kind === 'think' && running()){                // under way: it shimmers until it settles
+      if (!node.classList.contains('live')){ node.classList.add('live'); node.start = st.at; }
+      node.label.textContent = 'Thinking'; st.thinking = node;
+    }
+    last = st.last = { kind: kind, id: id || '', node: node };
+  }
+  var n = last.node;
+  if (n.files && c && c.type !== 'text'){ n.files.appendChild(carried(c)); return; }
+  if (!n.md){ n.body.textContent += t; return; }
+  n.raw += t;
+  if (n.queued) return;
+  n.queued = true;
+  requestAnimationFrame(function(){
+    n.queued = false;
+    MD.render(n.raw, n.body);
+  });
+}
+/* A line diff of a file's old and new text, as the agent's tool call
+   gives it: removed lines, then added ones, around the lines both keep. */
+function diff(oldText, newText){
+  var a = (oldText || '').split('\n'), b = (newText || '').split('\n');
+  var out = [];
+  if (a.length * b.length > 250000){
+    a.forEach(function(l){ out.push(['del', l]); }); b.forEach(function(l){ out.push(['add', l]); });
+    return out;
+  }
+  var n = a.length, m = b.length, L = [];
+  for (var i = 0; i <= n; i++){ L.push(new Uint32Array(m + 1)); }
+  for (i = n - 1; i >= 0; i--) for (var j = m - 1; j >= 0; j--)
+    L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  i = 0; j = 0;
+  while (i < n && j < m){
+    if (a[i] === b[j]){ out.push(['ctx', a[i]]); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) out.push(['del', a[i++]]);
+    else out.push(['add', b[j++]]);
+  }
+  while (i < n) out.push(['del', a[i++]]);
+  while (j < m) out.push(['add', b[j++]]);
+  return out;
+}
+function drawContent(box, content){
+  (content || []).forEach(function(c){
+    if (c.type === 'diff'){
+      var d = box.appendChild(el('div', 'diff'));
+      d.appendChild(el('div', 'path', c.path || ''));
+      var pre = d.appendChild(el('pre'));
+      var lines = diff(c.oldText, c.newText), kept = 0;
+      lines.forEach(function(x, k){
+        // Only the changed lines, with three of context around them.
+        var near = lines.slice(Math.max(0, k - 3), k + 4).some(function(y){ return y[0] !== 'ctx'; });
+        if (x[0] === 'ctx' && !near) return;
+        kept++;
+        pre.appendChild(el('div', x[0], (x[0] === 'add' ? '+ ' : x[0] === 'del' ? '- ' : '  ') + x[1]));
+      });
+      if (!kept) pre.appendChild(el('div', 'ctx', '(no change)'));
+    } else if (c.type === 'content'){
+      box.appendChild(el('pre', '', textOf(c.content)));
+    } else if (c.type === 'terminal'){
+      box.appendChild(el('div', 'note', 'terminal ' + c.terminalId));
+    }
+  });
+}
+function shown(v){ return typeof v === 'string' ? v : JSON.stringify(v, null, 2); }
+/* A tool call is a label (its status, its title, its kind) that opens to
+   show what it did. It opens by itself once, when it fails or shows an
+   edit; after that it's left as the user leaves it. */
+function drawTool(t){
+  var x = t.data, status = x.status || 'pending', title = x.title || x.name || x.kind || 'tool';
+  t.title.replaceChildren(); MD.inline(title.split('\n')[0], t.title);
+  t.title.title = title;
+  t.kind.textContent = x.kind && x.kind !== 'other' && x.kind !== 'execute' ? x.kind : '';
+  t.st.className = 'st ' + status;
+  t.st.title = status.replace('_', ' ');
+  t.st.replaceChildren(status === 'completed' ? '✓' : status === 'failed' ? '✕' : el('span', 'spin'));
+  t.node.classList.toggle('running', status !== 'completed' && status !== 'failed' && running());
+  clock(t.node);
+  t.body.innerHTML = '';
+  (x.locations || []).forEach(function(l){ t.body.appendChild(el('div', 'note', l.path + (l.line ? ':' + l.line : ''))); });
+  drawContent(t.body, x.content);
+  if ((!x.content || !x.content.length) && x.rawOutput != null) t.body.appendChild(el('pre', '', shown(x.rawOutput)));
+  if (x.rawInput != null && x.rawInput !== ''){
+    var d = el('details'); d.appendChild(el('summary', 'note', 'input'));
+    d.appendChild(el('pre', '', shown(x.rawInput))); t.body.appendChild(d);
+  }
+  var empty = !t.body.childNodes.length;
+  t.body.style.display = empty ? 'none' : '';
+  t.node.classList.toggle('empty', empty);
+  if (!empty && !t.opened && ((x.kind === 'edit' && (x.content || []).some(function(c){ return c.type === 'diff'; })) || status === 'failed')){
+    t.opened = true; t.node.open = true;
+  }
+}
+function tool(u, update){
+  var t = st.tools[u.toolCallId];
+  if (!t){
+    var node = el('details', 'tool');
+    var sum = node.appendChild(el('summary'));
+    t = { node: node, data: {} };
+    sum.onclick = function(e){ if (node.classList.contains('empty')) e.preventDefault(); };
+    sum.appendChild(el('span', 'chev'));
+    t.st = sum.appendChild(el('span', 'st'));
+    t.title = sum.appendChild(el('span', 'title'));
+    t.kind = sum.appendChild(el('span', 'kind'));
+    node.clock = sum.appendChild(el('span', 'clock')); node.start = st.at;
+    t.body = node.appendChild(el('div', 'body'));
+    node.t = t;
+    st.tools[u.toolCallId] = t;
+    join(t);
+    st.last = null;
+  }
+  Object.keys(u).forEach(function(k){ if (k !== 'sessionUpdate' && (u[k] !== undefined)) t.data[k] = u[k]; });
+  drawTool(t);
+  if (t.group) drawGroup(t.group);
+}
+/* The last thing in the chat, but the Thinking row that stands in for
+   what's to come. */
+function lastItem(){
+  var n = log.lastElementChild;
+  return n && n === st.wait ? n.previousElementSibling : n;
+}
+/* A new tool call: into the group just before it, or with the call just
+   before it into a new group, or on its own. */
+function join(t){
+  var prev = lastItem();
+  if (prev && prev.classList.contains('group')){ prev.items.appendChild(t.node); t.group = prev; prev.tools.push(t); }
+  else if (prev && prev.t && !prev.t.group){
+    var g = el('details', 'tool group'), sum = g.appendChild(el('summary'));
+    sum.appendChild(el('span', 'chev'));
+    g.st = sum.appendChild(el('span', 'st'));
+    g.what = sum.appendChild(el('span', 'title'));
+    g.now = sum.appendChild(el('span', 'now'));
+    g.clock = sum.appendChild(el('span', 'clock'));
+    g.items = g.appendChild(el('div', 'items'));
+    g.tools = [prev.t, t];
+    log.insertBefore(g, prev);
+    g.items.appendChild(prev); g.items.appendChild(t.node);
+    prev.t.group = t.group = g;
+  }
+  else add(t.node);
+}
+/* What a group's calls did, by kind, in the order they first came:
+   "Read 3 files, ran 2 commands". */
+var KINDS = {
+  read: ['Read', 'file'], edit: ['Edited', 'file'], delete: ['Deleted', 'file'], move: ['Moved', 'file'],
+  search: ['Searched', 'time'], execute: ['Ran', 'command'], fetch: ['Fetched', 'page'], think: ['Thought', 'time'],
+  switch_mode: ['Switched mode', 'time'], other: ['Used', 'tool']
+};
+function summary(tools){
+  var order = [], n = {};
+  tools.forEach(function(t){
+    var k = KINDS[t.data.kind] ? t.data.kind : 'other';
+    if (!n[k]){ n[k] = 0; order.push(k); }
+    n[k]++;
+  });
+  return order.map(function(k, i){
+    var v = KINDS[k], c = n[k];
+    var s = k === 'switch_mode' ? v[0] + (c > 1 ? ' ' + c + ' times' : '') :
+            k === 'search' || k === 'think' ? v[0] + (c > 1 ? ' ' + c + ' times' : '') :
+            v[0] + ' ' + c + ' ' + v[1] + (c === 1 ? '' : 's');
+    return i ? s[0].toLowerCase() + s.slice(1) : s;
+  }).join(', ');
+}
+/* A group's label: what its calls did; while one runs, that one (its
+   title and clock, shimmering) beside it; after, failed if any did. It
+   opens by itself, once, when one of its calls fails. */
+function drawGroup(g){
+  var live = g.tools.filter(function(t){ return t.node.classList.contains('running'); });
+  var failed = g.tools.some(function(t){ return t.data.status === 'failed'; });
+  g.what.textContent = summary(g.tools);
+  g.classList.toggle('running', live.length > 0);
+  g.st.className = 'st ' + (live.length ? 'in_progress' : failed ? 'failed' : 'completed');
+  var done = g.tools.every(function(t){ return t.data.status === 'completed' || t.data.status === 'failed'; });
+  g.st.replaceChildren(live.length ? el('span', 'spin') : failed ? '✕' : done ? '✓' : '');
+  g.now.replaceChildren();
+  if (live.length){
+    var cur = live[live.length - 1];
+    MD.inline((cur.data.title || cur.data.kind || 'tool').split('\n')[0], g.now);
+    g.start = cur.node.start; clock(g);
+  }
+  if (failed && !g.opened){ g.opened = true; g.open = true; }
+}
+function plan(entries){
+  var p = $('plan'); p.innerHTML = '';
+  if (!entries || !entries.length){ p.style.display = 'none'; return; }
+  p.appendChild(el('h4', '', 'Plan'));
+  var ol = p.appendChild(el('ol'));
+  entries.forEach(function(e){ ol.appendChild(el('li', e.status || '', e.content)); });
+  p.style.display = 'block';
+}
+/* The session's config options (ACP's session config options). The
+   model, its effort and fast mode are one picker (Picker); any others an
+   agent has are selects of their own. A mode among them is left to the
+   mode select when the agent gives modes too. */
+function choices(o){
+  var out = [];
+  (o.options || []).forEach(function(x){ if (x.options) out = out.concat(x.options); else out.push(x); });
+  return out;
+}
+function nameOf(o, v){ var x = choices(o).filter(function(y){ return y.value === v; })[0]; return x ? x.name || x.value : v; }
+function setConfig(xs){
+  st.config = xs || [];
+  var selects = st.config.filter(function(o){ return o.type === 'select' && o.options; });
+  var by = function(cat, id){ return selects.filter(function(o){ return o.category === cat; })[0] || selects.filter(function(o){ return o.id === id; })[0]; };
+  var model = by('model', 'model');
+  st.pick = { model: model, effort: model && by('thought_level', 'effort'), fast: model && by('speed', 'fast') };
+  var box = $('opts'); box.replaceChildren();
+  selects.forEach(function(o){
+    if (o === st.pick.model || o === st.pick.effort || o === st.pick.fast) return;
+    if (o.category === 'mode' && st.modes && st.modes.availableModes) return;
+    var sel = box.appendChild(el('select'));
+    choices(o).forEach(function(x){ var opt = sel.appendChild(el('option', '', o.name + ': ' + (x.name || x.value))); opt.value = x.value; if (x.description) opt.title = x.description; });
+    sel.value = o.currentValue; sel.title = o.name + (o.description ? ': ' + o.description : '');
+    sel.onchange = function(){ var was = o.currentValue; setOption(o, sel.value).catch(function(){ sel.value = was; }); };
+  });
+  drawPicker();
+}
+/* Sets a config option; the agent's options come back on the stream, but
+   the picker shows the choice as soon as the agent has taken it. */
+function setOption(o, v){
+  if (o.currentValue === v) return Promise.resolve();
+  return ask('/api/acp/config', { config: o.id, value: v }).then(function(){ o.currentValue = v; drawPicker(); }, function(e){
+    note(o.name + ' not changed: ' + e.message, true); throw e;
+  });
+}
+/* Whether fast mode, a two-way option, is on: its value isn't the first
+   ("off"), or is "on"/"true". */
+function fastOn(o){ var c = choices(o); return /^(on|true|enabled|yes)$/i.test(o.currentValue) || (c.length === 2 && o.currentValue === c[1].value && !/^(off|false)$/i.test(o.currentValue)); }
+function fastValue(o, on){
+  var c = choices(o), want = c.filter(function(x){ return on ? /^(on|true|enabled|yes)$/i.test(x.value) : /^(off|false|disabled|no)$/i.test(x.value); })[0];
+  return (want || c[on ? 1 : 0] || {}).value;
+}
+function drawPicker(){
+  var p = st.pick || {}, b = $('model');
+  if (!p.model){ b.style.display = 'none'; closeMenu(); return; }
+  b.style.display = '';
+  b.querySelector('.nm').textContent = nameOf(p.model, p.model.currentValue);
+  var eff = p.effort && p.effort.currentValue !== choices(p.effort)[0].value ? nameOf(p.effort, p.effort.currentValue) : '';
+  b.querySelector('.ef').textContent = eff ? '· ' + eff : '';
+  b.querySelector('.bolt').style.display = p.fast && fastOn(p.fast) ? '' : 'none';
+  b.title = 'Model: ' + nameOf(p.model, p.model.currentValue) + (p.effort ? ', effort ' + nameOf(p.effort, p.effort.currentValue) : '') + (p.fast ? ', fast mode ' + (fastOn(p.fast) ? 'on' : 'off') : '');
+  if (menu) openMenu();
+}
+var menu = null;
+function closeMenu(){ if (menu){ menu.remove(); menu = null; $('model').classList.remove('on'); } }
+function item(label, aux, current, onclick){
+  var it = el('div', 'it'); it.setAttribute('role', 'menuitem');
+  it.appendChild(el('span', 'ck', current ? '✓' : ''));
+  it.appendChild(el('span', 'lb', label));
+  if (aux) it.appendChild(el('span', 'aux', aux));
+  if (onclick) it.onclick = function(e){ e.stopPropagation(); onclick(); };
+  return it;
+}
+/* The menu: each model, its effort beside the current one; hovering a
+   model opens its efforts, picking one sets the model and then the
+   effort. Fast mode is a switch at the bottom that leaves the menu open. */
+function openMenu(){
+  var p = st.pick, wasOpen = !!menu;
+  if (menu) menu.remove();
+  menu = el('div', 'menu'); menu.setAttribute('role', 'menu');
+  menu.onclick = function(e){ e.stopPropagation(); };
+  menu.appendChild(el('div', 'head', p.model.name || 'Model'));
+  choices(p.model).forEach(function(m){
+    var cur = m.value === p.model.currentValue;
+    var it = menu.appendChild(item(m.name || m.value, cur && p.effort ? nameOf(p.effort, p.effort.currentValue) : '', cur, function(){
+      closeMenu(); setOption(p.model, m.value).catch(function(){});
+    }));
+    if (m.description) it.title = m.description;
+    if (!p.effort) return;
+    it.appendChild(el('span', 'more', '‹')).style.order = -1;
+    var sub = it.appendChild(el('div', 'menu sub'));
+    sub.appendChild(el('div', 'head', p.effort.name || 'Effort'));
+    choices(p.effort).forEach(function(x){
+      var on = cur && x.value === p.effort.currentValue;
+      var e = sub.appendChild(item(x.name || x.value, '', on, function(){
+        closeMenu();
+        setOption(p.model, m.value).then(function(){ return setOption(st.pick.effort || p.effort, x.value); }).catch(function(){});
+      }));
+      if (x.description) e.title = x.description;
+    });
+  });
+  if (p.fast){
+    menu.appendChild(el('div', 'sep'));
+    var on = fastOn(p.fast), f = menu.appendChild(item(p.fast.name || 'Fast mode', '', false, function(){
+      setOption(p.fast, fastValue(p.fast, !fastOn(p.fast))).catch(function(){});
+    }));
+    if (p.fast.description) f.title = p.fast.description;
+    f.appendChild(el('span', 'sw' + (on ? ' on' : '')));
+  }
+  $('model').parentNode.appendChild(menu);
+  $('model').classList.add('on');
+}
+$('model').onclick = function(e){ e.stopPropagation(); if (menu) closeMenu(); else openMenu(); };
+document.addEventListener('click', closeMenu);
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && menu){ closeMenu(); $('model').focus(); } });
+function setModes(m){
+  st.modes = m;
+  var s = $('mode');
+  if (!m || !m.availableModes || !m.availableModes.length){ s.style.display = 'none'; return; }
+  s.innerHTML = '';
+  m.availableModes.forEach(function(x){
+    var o = el('option', '', x.name || x.id); o.value = x.id; if (x.description) o.title = x.description; s.appendChild(o);
+  });
+  s.value = m.currentModeId; s.style.display = '';
+}
+function update(u){
+  switch (u.sessionUpdate){
+  case 'user_message_chunk': chunk('user', u.content, u.messageId); break;
+  case 'agent_message_chunk': chunk('agent', u.content, u.messageId); break;
+  case 'agent_thought_chunk': chunk('think', u.content, u.messageId); break;
+  case 'tool_call': case 'tool_call_update': tool(u); break;
+  case 'plan': plan(u.entries); break;
+  case 'current_mode_update': if (st.modes){ st.modes.currentModeId = u.currentModeId; setModes(st.modes); } break;
+  case 'config_option_update': if (u.configOptions) setConfig(u.configOptions); break;
+  case 'session_info_update': if (u.title) tell({ type: 'title', title: u.title }); break;
+  case 'usage_update': usage(u); break;
+  }
+}
+/* The context used, as a ring beside send: its share in words when it's
+   past half, the rest (tokens, cost) on hover. */
+function usage(u){
+  if (!u.size) return;
+  var f = Math.min(1, u.used / u.size), pct = Math.round(100 * f), c = $('ctx');
+  var k = function(n){ return n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n); };
+  c.querySelector('.used').setAttribute('stroke-dasharray', (f * 2 * Math.PI * 6).toFixed(2) + ' 100');
+  c.lastChild.textContent = pct >= 50 ? pct + '%' : '';
+  c.className = pct >= 90 ? 'full' : pct >= 75 ? 'high' : '';
+  c.title = pct + '% of context used (' + k(u.used) + ' of ' + k(u.size) + ' tokens)' +
+    (u.cost && typeof u.cost.amount === 'number' ? '\nCost so far: ' + u.cost.amount.toFixed(2) + ' ' + (u.cost.currency || '') : '');
+  c.style.display = 'inline-flex';
+}
+/* A permission request: the agent's options as buttons; answered once an
+   answer to its id goes out, here or from another window. */
+function permission(m){
+  var key = JSON.stringify(m.id), p = m.params || {}, call = p.toolCall || {};
+  var box = el('div', 'ask');
+  box.appendChild(el('div', 'q', 'The agent wants to: ' + (call.title || call.kind || 'do something')));
+  if (call.toolCallId && st.tools[call.toolCallId]){
+    var asked = st.tools[call.toolCallId];
+    asked.node.open = true; if (asked.group) asked.group.open = true;
+  }
+  var opts = box.appendChild(el('div', 'opts'));
+  (p.options || []).forEach(function(o){
+    var b = el('button', /^allow/.test(o.kind) ? 'primary' : 'outline', o.name || o.optionId);
+    b.title = (o.kind || '').replace('_', ' ');
+    b.onclick = function(){ answer(key, o.optionId, box); };
+    opts.appendChild(b);
+  });
+  st.asks[key] = { box: box, options: p.options || [] };
+  add(box); st.last = null;
+  tell({ type: 'attention', message: 'The agent wants to: ' + (call.title || 'do something') });
+}
+function answer(key, option, box){
+  box.querySelectorAll('button').forEach(function(b){ b.disabled = true; });
+  ask('/api/acp/permission', { id: key, option: option }).catch(function(e){
+    box.querySelectorAll('button').forEach(function(b){ b.disabled = false; });
+    box.appendChild(el('div', 'note bad', e.message));
+  });
+}
+function answered(key, result){
+  var a = st.asks[key]; if (!a) return;
+  delete st.asks[key];
+  var o = result && result.outcome || {};
+  var chosen = a.options.filter(function(x){ return x.optionId === o.optionId; })[0];
+  a.box.classList.add('done');
+  a.box.querySelector('.opts').replaceWith(el('div', 'note', o.outcome === 'selected' ? 'Answered: ' + (chosen ? chosen.name : o.optionId) : 'Cancelled'));
+}
+function event(e){
+  var m = e.msg || {};
+  st.at = e.at || Date.now();                          // when grove passed it on
+  if (e.dir === 'out'){
+    if (m.method === 'session/prompt'){
+      st.turns[m.id] = st.at; busy();
+      st.last = null;
+      (m.params.prompt || []).forEach(function(b){ chunk('user', b); });
+      st.last = null;
+    } else if (!m.method && m.id != null) answered(JSON.stringify(m.id), m.result);
+    return;
+  }
+  if (m.method === 'session/update') update(m.params.update || {});
+  else if (m.method === 'session/request_permission') permission(m);
+  else if (m.method === '_grove/exited'){
+    var p = m.params || {};
+    note('The agent exited' + (p.code != null ? ' (' + p.code + ')' : '') + '.', true);
+    if (p.stderr) add(el('pre', 'bad', p.stderr));
+  } else if (!m.method && m.id != null && st.turns[m.id]){
+    var began = st.turns[m.id];
+    delete st.turns[m.id]; settle(); busy();
+    add(el('div', 'turn-time', 'Worked for ' + took(st.at - began)));
+    if (m.error) note('Error: ' + (m.error.message || JSON.stringify(m.error)), true);
+    else if (m.result && m.result.stopReason && m.result.stopReason !== 'end_turn')
+      note(m.result.stopReason === 'refusal' ? 'The agent refused.' : 'Stopped: ' + m.result.stopReason.replace(/_/g, ' '));
+    st.last = null;
+  }
+}
+function running(){ return Object.keys(st.turns).length > 0; }
+/* While a turn runs: the stop button, and the clocks of its running tool
+   calls, each from when grove passed the call on. After: no shimmer or
+   clock on tool calls it left unfinished. */
+var ticking = null;
+function busy(){
+  var n = running();
+  $('stop').style.display = n ? '' : 'none';
+  clearInterval(ticking); ticking = null;
+  if (n) ticking = setInterval(function(){ log.querySelectorAll('.tool.running').forEach(clock); }, 1000);
+  else {
+    log.querySelectorAll('.tool.running').forEach(function(t){ t.classList.remove('running'); });
+    log.querySelectorAll('.group').forEach(drawGroup);
+  }
+  waiting();
+}
+function clock(node){ if (node.classList.contains('running')) node.clock.textContent = took(Date.now() - node.start); }
+
+/* ---- Long polling the stream ---- */
+function pump(gen){
+  if (gen !== st.gen || st.closed) return;
+  fetch('/api/acp/read?' + new URLSearchParams({ idea: idea, agent: agent, session: session, from: st.from, epoch: st.epoch }),
+        { headers: { 'X-Vandorf-Token': TOKEN } }).then(function(r){ return r.json(); }).then(function(j){
+    if (gen !== st.gen) return;
+    if (!j.ok) throw new Error(j.error);
+    if (st.epoch && j.epoch !== st.epoch){ open(); return; }   // a new process: open the session on it
+    st.epoch = j.epoch; st.from = j.next;
+    j.events.forEach(event);
+    waiting();
+    if (j.closed){ st.closed = true; gone(); return; }
+    pump(gen);
+  }).catch(function(){ setTimeout(function(){ pump(gen); }, 2000); });
+}
+function gone(){
+  st.turns = {}; settle(); busy();
+  var b = el('button', 'outline', 'Start the agent again');
+  b.onclick = function(){ open(); };
+  add(b);
+}
+
+/* ---- Opening the section's session ---- */
+function open(){
+  reset();
+  var at = note('Starting ' + agent + '…');
+  return ask('/api/acp/open').then(function(j){
+    at.remove();
+    if (j.session !== session){ session = j.session; tell({ type: 'session', session: session }); }
+    var who = j.agent && (j.agent.title || j.agent.name);
+    input.placeholder = 'Message ' + (who || agent || 'the agent');
+    input.title = (who ? who + (j.agent.version ? ' ' + j.agent.version : '') + ': ' : '') + 'Enter sends, Shift+Enter for a new line';
+    /* The section's title: the session's, as the agent names it (it sends
+       a new one as session_info_update, which the stream carries), else
+       the agent's own name. */
+    tell({ type: 'title', title: j.title || who || '' });
+    setModes(j.modes);
+    setConfig(j.configOptions);
+    st.can = j.prompt || {};
+    $('attach').style.display = st.can.image || st.can.embeddedContext ? '' : 'none';
+    pump(st.gen);
+  }).catch(function(e){
+    at.remove();
+    var box = add(el('div', 'blank'));
+    box.appendChild(el('div', 'bad', e.message));
+    var again = el('button', 'outline', 'Retry'); again.onclick = function(){ open(); };
+    box.appendChild(again);
+    if (session){
+      var fresh = el('button', 'outline', 'Start a new chat');
+      fresh.onclick = function(){ session = ''; open(); };
+      box.appendChild(fresh);
+    }
+  });
+}
+
+/* ---- Sending ---- */
+function send(){
+  var text = input.value, files = atts.slice();
+  if ((!text.trim() && !files.length) || !session) return;
+  if (atts.some(function(a){ return !a.block; })){ note('Still reading an attachment: send again in a moment.'); return; }
+  var prompt = (text.trim() ? [{ type: 'text', text: text }] : []).concat(files.map(function(a){ return a.block; }));
+  input.value = ''; atts = []; drawAtts(); grow();
+  pinned = true; stick();                            // what you send, and the answer, in view
+  ask('/api/acp/prompt', { prompt: prompt }).catch(function(e){
+    input.value = text; atts = files; drawAtts(); grow(); note('Not sent: ' + e.message, true);
+  });
+}
+function grow(){
+  input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+  $('send').disabled = !input.value.trim() && !atts.length;
+}
+
+/* ---- Attachments ----
+   Images go as image blocks, where the agent takes them; text files and
+   PDFs as resources embedded in the prompt, where it takes those
+   (embeddedContext), under an attachment: URI, as a browser doesn't say
+   where a file came from. A big image is scaled down first: models see
+   about 1.5k pixels a side, and a request has a size limit. */
+var atts = [];
+var IMAGE = /^image\/(png|jpeg|gif|webp)$/, MAX_SIDE = 2000, MAX_IMAGE = 4 << 20, MAX_TEXT = 1 << 20, MAX_PDF = 20 << 20;
+function size(n){ return n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B'; }
+function b64(buf){
+  var bytes = new Uint8Array(buf), out = '';
+  for (var i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+/* A file's bytes, where a browser's File has no arrayBuffer() too. */
+function bytes(file){
+  if (file.arrayBuffer) return file.arrayBuffer();
+  return new Promise(function(ok, fail){
+    var r = new FileReader();
+    r.onload = function(){ ok(r.result); }; r.onerror = function(){ fail(r.error); };
+    r.readAsArrayBuffer(file);
+  });
+}
+function isText(buf){
+  var head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 8192));
+  if (head.indexOf(0) >= 0) return null;
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e){ return null; }
+}
+/* An image as base64, scaled down if it's too big. */
+function image(file){
+  return bytes(file).then(function(buf){
+    return createImageBitmap(new Blob([buf], { type: file.type })).then(function(bmp){
+      var side = Math.max(bmp.width, bmp.height);
+      if (side <= MAX_SIDE && buf.byteLength <= MAX_IMAGE) return { data: b64(buf), mimeType: file.type };
+      var k = Math.min(1, MAX_SIDE / side), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      var type = file.type === 'image/png' && buf.byteLength <= 2 * MAX_IMAGE ? 'image/png' : 'image/jpeg';
+      var url = c.toDataURL(type, 0.9);
+      return { data: url.slice(url.indexOf(',') + 1), mimeType: type };
+    }, function(){ return { data: b64(buf), mimeType: file.type }; });
+  });
+}
+function attach(list){
+  Array.prototype.forEach.call(list || [], function(file){
+    var name = file.name || 'pasted', uri = 'attachment:' + name, a = { name: name, size: file.size, block: null };
+    var why = '';
+    if (IMAGE.test(file.type)){
+      if (!st.can.image) why = 'this agent takes no images';
+      else {
+        a.image = URL.createObjectURL(file);
+        a.ready = image(file).then(function(x){ a.block = { type: 'image', mimeType: x.mimeType, data: x.data, uri: uri }; });
+      }
+    } else if (!st.can.embeddedContext) why = 'this agent takes no files';
+    else if (file.type === 'application/pdf'){
+      if (file.size > MAX_PDF) why = 'PDFs are attached up to ' + size(MAX_PDF);
+      else a.ready = bytes(file).then(function(buf){ a.block = { type: 'resource', resource: { uri: uri, mimeType: 'application/pdf', blob: b64(buf) } }; });
+    } else if (file.size > MAX_TEXT) why = 'text files are attached up to ' + size(MAX_TEXT);
+    else a.ready = bytes(file).then(function(buf){
+      var text = isText(buf);
+      if (text == null) throw new Error('only images, PDFs and text files can be attached');
+      a.block = { type: 'resource', resource: { uri: uri, mimeType: file.type || 'text/plain', text: text } };
+    });
+    if (why){ note('Can\'t attach ' + name + ': ' + why + '.', true); return; }
+    atts.push(a);
+    a.ready.then(drawAtts, function(e){
+      atts = atts.filter(function(x){ return x !== a; }); drawAtts();
+      note('Can\'t attach ' + name + ': ' + (e && e.message || 'it can\'t be read') + '.', true);
+    });
+  });
+  drawAtts();
+}
+function drawAtts(){
+  var box = $('atts'); box.replaceChildren();
+  atts.forEach(function(a){
+    var chip = box.appendChild(el('div', 'att' + (a.image ? '' : ' file')));
+    chip.title = a.name + ' · ' + size(a.size) + (a.block ? '' : ' (reading…)');
+    if (a.image){ var img = chip.appendChild(el('img')); img.src = a.image; img.alt = a.name; }
+    else { chip.appendChild(el('span', 'nm', a.name)); chip.appendChild(el('span', 'sz', size(a.size))); }
+    var x = chip.appendChild(el('button', 'x', '×')); x.title = 'Remove'; x.setAttribute('aria-label', 'Remove ' + a.name);
+    x.onclick = function(){ atts = atts.filter(function(y){ return y !== a; }); if (a.image) URL.revokeObjectURL(a.image); drawAtts(); input.focus(); };
+  });
+  box.classList.toggle('some', atts.length > 0);
+  grow();
+}
+/* What a sent message carried, in its bubble: an image as itself (only the
+   kinds an <img> shows, from the message's own data), a file by its name. */
+function carried(c){
+  if (c.type === 'image' && IMAGE.test(c.mimeType || '') && c.data){
+    var img = el('img'); img.src = 'data:' + c.mimeType + ';base64,' + c.data; img.alt = 'image';
+    img.onclick = function(){ img.classList.toggle('big'); };
+    return img;
+  }
+  var uri = c.uri || (c.resource && c.resource.uri) || '', name = c.name || uri.replace(/^attachment:/, '').split('/').pop() || c.type;
+  var chip = el('div', 'att file'); chip.appendChild(el('span', 'nm', name)); chip.title = uri;
+  if (c.type === 'image') chip.firstChild.textContent = name || 'image';
+  return chip;
+}
+$('attach').onclick = function(){ $('files').click(); };
+$('files').onchange = function(){ attach(this.files); this.value = ''; };
+input.addEventListener('paste', function(e){
+  var files = e.clipboardData && e.clipboardData.files;
+  if (files && files.length && (st.can.image || st.can.embeddedContext)){ e.preventDefault(); attach(files); }
+});
+var dragging = 0;
+document.addEventListener('dragenter', function(e){ if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0){ dragging++; $('composer').classList.add('drop'); } });
+document.addEventListener('dragleave', function(){ if (dragging && !--dragging) $('composer').classList.remove('drop'); });
+document.addEventListener('dragover', function(e){ if (dragging) e.preventDefault(); });
+document.addEventListener('drop', function(e){
+  if (!dragging) return;
+  e.preventDefault(); dragging = 0; $('composer').classList.remove('drop');
+  if (st.can.image || st.can.embeddedContext) attach(e.dataTransfer.files); else note('This agent takes no attachments.', true);
+});
+input.addEventListener('input', grow);
+input.addEventListener('keydown', function(e){
+  if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey){
+    tell({ type: 'keys', key: e.key, code: e.code, alt: true, shift: true, ctrl: false, meta: false });
+    e.preventDefault(); return;
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
+});
+$('send').onclick = send;
+$('stop').onclick = function(){ ask('/api/acp/cancel').catch(function(e){ note('Not cancelled: ' + e.message, true); }); };
+$('mode').onchange = function(){
+  var s = $('mode'), was = st.modes && st.modes.currentModeId;
+  ask('/api/acp/mode', { mode: s.value }).catch(function(e){ s.value = was; note('Mode not changed: ' + e.message, true); });
+};
+document.addEventListener('keydown', function(e){
+  if (e.target !== input && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey)
+    tell({ type: 'keys', key: e.key, code: e.code, alt: true, shift: true, ctrl: false, meta: false });
+});
+window.addEventListener('message', function(e){
+  if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.grove !== 1) return;
+  var m = e.data;
+  if (m.type === 'context' && m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+  if (m.type === 'focus') input.focus();
+});
+
+tell({ type: 'ready' });
+open();
+})();
+</script>
+</body>
+</html>

@@ -65,6 +65,7 @@ pub fn page(name: Str) -> Result<Str, String> {
         "ui.css" => include_str!("../../web/ui.css"),
         "grove" => include_str!("../../web/grove.html"),
         "grove-term" => include_str!("../../web/grove_terminal.html"),
+        "grove-agent" => include_str!("../../web/grove_agent.html"),
         _ => "",
     }))
 }

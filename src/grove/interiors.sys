@@ -2,12 +2,16 @@
 // are built in: the terminal, served by grove itself, and vandorf's IDE,
 // `ide`, one per idea. The rest come from manifests, the user's and then
 // the repository's, each a table per interior (which can replace the IDE's
-// entry, not the terminal's):
+// entry, not the terminal's) or per agent, a chat over ACP on grove's agent
+// page (acp.sys):
 //
-//   [interior.vscode]
-//   mode  = "per-worktree"                 # one process per idea; "shared": one for all
-//   start = "code-server --bind-addr 127.0.0.1:{port} {worktree}"
-//   open  = "{url}/?folder={worktree}"     # default "{url}"
+//   [agent.claude]
+//   acp   = "npx -y @agentclientprotocol/claude-agent-acp"
+//
+//   [interior.notebook]
+//   mode  = "shared"                       # one process for all; "per-worktree" (default): one per idea
+//   start = "jupyter lab --no-browser --port {port}"
+//   open  = "{url}/lab/tree/{idea}"        # default "{url}"
 //
 // `start` runs with the shell, in the worktree (per-worktree) or the main
 // worktree (shared). With {port} in it, grove picks a free port and the URL
@@ -19,7 +23,9 @@
 //   POST /api/term?idea=                       a terminal in the idea's worktree
 //   GET  /api/term/mine?idea=                  the terminals opened in it
 
-// An interior that can be opened. mode: builtin, shared or per-worktree.
+// An interior that can be opened. mode: builtin, shared, per-worktree, or
+// agent (an [agent.<name>]: start is its ACP command, open grove's agent
+// page).
 type Interior = { name: string, mode: string, start: string, open: string };
 type MaybeInterior = enum { None, Some(Interior) };
 
@@ -39,14 +45,18 @@ interface Interiors {
 	// it prints. Waits up to 30 s.
 	func Ensure(key: string, cmd: string, dir: string, port: int): Res<string> = "grove_io.rs:ensure";
 	// Stops the processes started for a worktree (kept as <name>@<worktree>),
-	// giving how many there were.
+	// agents' included, giving how many there were.
 	func Stop(worktree: string): int = "grove_io.rs:stop";
 }
 
-// The interiors grove has itself: the terminal, served by grove, and
-// vandorf's IDE (`ide`), one per idea.
+// The interiors grove has itself: the terminal, served by grove,
+// vandorf's IDE (`ide`), one per idea, and Claude (`claude`), an agent over
+// ACP on grove's agent page. A manifest can replace the last two.
 func BuiltIns(n: int): []Interior = "grove_leaf.rs:built_ins";
-// Reads a manifest's [interior.<name>] tables; an error names the file.
+// Reads a manifest's [interior.<name>] and [agent.<name>] tables; an error
+// names the file. An agent is an interior of mode agent, its start the
+// command that runs it speaking ACP on its stdio, shown by grove's agent
+// page.
 func ParseInteriors(text: string, file: string): Res<[]Interior> = "grove_leaf.rs:parse_interiors";
 // The interiors of a, with b's replacing a's of the same name, and b's
 // others after them. The terminal can't be replaced.
@@ -111,7 +121,7 @@ proc OpenInterior(s: { repo: Repo, idea: string, name: string }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	Vars switch {
-		(It.mode == "builtin") -> id(Ok(FillIn(template = It.open, vars = this, quote = "url"))),
+		(It.mode == "builtin" || It.mode == "agent") -> id(Ok(FillIn(template = It.open, vars = this, quote = "url"))),
 		(It.start == "") -> id(Err(GroveErr(msg = "interior " + It.name + " has no start command"))),
 		(HasPort(cmd = It.start)) -> Interiors.FreePort(n = 0),
 		else -> id(0) as Port

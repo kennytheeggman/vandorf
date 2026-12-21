@@ -20,8 +20,9 @@
 type Repo = { top: string, common: string };
 
 // One of an idea's stacked sections: the interior it shows, whether it's
-// expanded, and for a terminal its id while it runs (0 for none).
-type Section = { interior: string, expanded: bool, term: int };
+// expanded, for a terminal its id while it runs (0 for none), and for an
+// agent its ACP session's id ("" for none yet).
+type Section = { interior: string, expanded: bool, term: int, session: string };
 
 // An idea's metadata, as stored. parent: the idea or the pull request it
 // was branched from, or "" for HEAD. fork: the commit it was
@@ -137,19 +138,22 @@ func IdsOf(files: []string, branches: string): []string = "grove_leaf.rs:ids_of"
 // Reads a string field, or d if it's missing or not a string.
 func StrOr(j: Json, key: string, d: string): string = "grove_leaf.rs:str_or";
 // Reads the "sections" array of a request: each an object with "interior",
-// and optionally "expanded" and "term".
+// and optionally "expanded", "term" and "session".
 func ParseSections(j: Json): Res<[]Section> = "grove_leaf.rs:parse_sections";
 // Sections for a new idea branched from one with these: the same interiors,
-// expanded as they were, with no terminals yet.
+// expanded as they were, with no terminals or agent sessions yet.
 func FreshSections(xs: []Section): []Section = "grove_leaf.rs:fresh_sections";
+// Sections once their terminals have stopped: the same, with no terminals,
+// keeping agents' sessions, which load again when the idea is restored.
+func StoppedSections(xs: []Section): []Section = "grove_leaf.rs:stopped_sections";
 
 
 // Maps a path to the grove page served there: "grove" for /, "grove-term"
-// for /terminal, "" for any other.
+// for /terminal, "grove-agent" for /agent, "" for any other.
 func GrovePage(path: string): string = "grove_leaf.rs:grove_page";
 
-// Serves GET / and /terminal: the grove page for the path, carrying the
-// session token.
+// Serves GET /, /terminal and /agent: the grove page for the path, carrying
+// the session token.
 proc GrovePageRoute(req: HttpRequest): HttpResponse {
 	GrovePageRoute -> Session.Token(n = 0);
 	Session.Token -> Pages.Get(name = GrovePage(path = GrovePageRoute.req.path));
