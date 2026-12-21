@@ -1,0 +1,30 @@
+// Behaviours on the ACP bridge's message stream (acp.sys): pure functions
+// that see every message between an agent and grove, in order, one agent
+// process at a time. One hook, rather than one per kind of message, since
+// ACP has many: a score of methods each way, the kinds of session/update,
+// and `_`-prefixed extensions. JSON in and out, the state passed in and
+// given back, no I/O, so a behaviour can later be a wasm module or a plugin.
+//
+// v1 has one behaviour, built in: the node's status (acp_leaf.rs). Chaining
+// behaviours, their order and loading them from outside wait for a second.
+
+// One message a behaviour gives back, and where it goes: "agent" (written
+// to the agent's stdin), "page" (onto the stream the agent page reads, or
+// to grove itself for what grove answers: fs/*), or "grove" (an event for
+// grove, such as {"grove": "status", "state": "working", "message": ""}).
+type Routed = { to: string, msg: string };
+
+// What a behaviour gives back: its new state, and the messages it routes,
+// in order. An empty out drops the message.
+type Behaved = { state: string, out: []Routed };
+
+interface Behaviour {
+	// Sees one JSON-RPC message, going "in" (from the agent) or "out" (to it),
+	// with the state it gave back last ("" at first). It passes the message on
+	// (routed onward: in to the page, out to the agent), drops, changes or
+	// answers it (routed back), or emits grove events. The status behaviour
+	// passes every message on, and says working while a prompt turn runs,
+	// attention on a permission request, an error, a refusal or the agent
+	// exiting mid-turn, and done when the last turn ends.
+	func OnMessage(direction: string, msg: string, state: string): Behaved = "acp_leaf.rs:on_message";
+}

@@ -1,0 +1,702 @@
+//! Implementations of the ACP bridge's interface (acp.sys): agents'
+//! processes, JSON-RPC a message a line over their stdio, the queue each
+//! process's pump takes messages from, matching answers to the requests
+//! waiting for them, the sessions' streams the agent page long-polls, and
+//! files read and written for agents inside their worktree.
+
+use crate::vcc::types::*;
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+fn diag(msg: String) -> Diag {
+    Diag {
+        msg: msg.into(),
+        span: Span {
+            at: 0,
+            end: 0,
+            file: 0,
+        },
+    }
+}
+
+fn err_str(msg: String) -> ResString {
+    ResString::Err(diag(msg))
+}
+
+/// How long a Call, and initializing, wait for the agent.
+const CALL_WAIT: Duration = Duration::from_secs(120);
+/// How long a read of a stream waits for something new.
+const READ_WAIT: Duration = Duration::from_secs(20);
+/// Lines of an agent's stderr kept, for when it exits.
+const STDERR_KEPT: usize = 20;
+
+/// A request seen going one way, by its id: its method and session, so its
+/// answer goes on the same session's stream.
+struct Asked {
+    method: String,
+    session: String,
+}
+
+/// One entry of the stream: the session it's on ("" for every one), which
+/// way it went, and the message.
+struct Logged {
+    session: String,
+    dir: &'static str,
+    msg: Value,
+}
+
+/// An agent's process and everything kept about it.
+struct State {
+    epoch: i64,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    /// Messages for the pump, in order: ("in" | "out", message).
+    queue: VecDeque<(&'static str, String)>,
+    /// The agent's stdout has closed (its exit message is queued).
+    exited: bool,
+    /// The pump has taken everything: the stream is closed.
+    done: bool,
+    next_id: i64,
+    /// Answers to grove's Calls, by request id, once they come.
+    waiting: HashMap<i64, Option<Result<String, String>>>,
+    init: Option<Result<String, String>>,
+    /// Requests seen, by ("in" | "out", id as JSON text).
+    asked: HashMap<(&'static str, String), Asked>,
+    log: Vec<Logged>,
+    /// Open sessions' modes.
+    sessions: HashMap<String, Value>,
+    /// Permission requests waiting for an answer, by session.
+    asks: HashMap<String, Vec<String>>,
+}
+
+struct Bridge {
+    state: Mutex<State>,
+    cv: Condvar,
+}
+
+impl Bridge {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn bridges() -> &'static Mutex<HashMap<String, Arc<Bridge>>> {
+    static B: OnceLock<Mutex<HashMap<String, Arc<Bridge>>>> = OnceLock::new();
+    B.get_or_init(Default::default)
+}
+
+fn bridge(key: &str) -> Option<Arc<Bridge>> {
+    bridges().lock().unwrap().get(key).cloned()
+}
+
+fn not_running() -> String {
+    "the agent isn't running: reopen its section".into()
+}
+
+fn parse(msg: &str) -> Value {
+    serde_json::from_str(msg).unwrap_or(Value::Null)
+}
+
+/// A message's id as JSON text, if it has one that isn't null.
+fn id_of(m: &Value) -> Option<String> {
+    m.get("id").filter(|v| !v.is_null()).map(Value::to_string)
+}
+
+fn session_in(m: &Value) -> String {
+    m["params"]["sessionId"].as_str().unwrap_or("").to_string()
+}
+
+fn is_fs(method: &str) -> bool {
+    method.starts_with("fs/")
+}
+
+/// Starts cmd with the shell in dir, kept as key, unless a process kept as
+/// key runs: with grove's own directory first on the PATH and $GROVE_BIN,
+/// $GROVE_URL and $GROVE_TOKEN set, as in grove's terminals, its stdin and
+/// stdout for ACP and its stderr kept for errors. Gives the new process's
+/// epoch (from 1, counting every process started), for its pump, or 0 if
+/// one was running.
+pub fn start(key: Str, cmd: Str, dir: Str) -> Result<ResInt, String> {
+    static EPOCHS: AtomicI64 = AtomicI64::new(1);
+    let mut all = bridges().lock().unwrap();
+    if let Some(b) = all.get(&*key) {
+        if !b.lock().exited {
+            return Ok(ResInt::Ok(0));
+        }
+    }
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", &cmd]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        let simple = !cmd.contains([';', '&', '|', '\n']);
+        c.args([
+            "-c",
+            &if simple {
+                format!("exec {cmd}")
+            } else {
+                cmd.to_string()
+            },
+        ]);
+        c
+    };
+    // Its own process group, so stopping it stops what it started (npx's
+    // node, say).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    let spawned = c
+        .current_dir(&*dir)
+        .env("PATH", super::ide_io::path_with_self())
+        .envs(super::grove_io::agent_env())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => return Ok(ResInt::Err(diag(format!("cannot run `{cmd}`: {e}")))),
+    };
+    let epoch = EPOCHS.fetch_add(1, Ordering::Relaxed);
+    let stdout = child.stdout.take().unwrap();
+    let stderr_pipe = child.stderr.take().unwrap();
+    let stderr = Arc::new(Mutex::new(VecDeque::new()));
+    let b = Arc::new(Bridge {
+        state: Mutex::new(State {
+            epoch,
+            stdin: child.stdin.take(),
+            child,
+            queue: VecDeque::new(),
+            exited: false,
+            done: false,
+            next_id: 1,
+            waiting: HashMap::new(),
+            init: None,
+            asked: HashMap::new(),
+            log: vec![],
+            sessions: HashMap::new(),
+            asks: HashMap::new(),
+        }),
+        cv: Condvar::new(),
+    });
+    {
+        let stderr = stderr.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr_pipe).lines().map_while(Result::ok) {
+                let mut t = stderr.lock().unwrap();
+                t.push_back(line);
+                if t.len() > STDERR_KEPT {
+                    t.pop_front();
+                }
+            }
+        });
+    }
+    {
+        let b = b.clone();
+        std::thread::spawn(move || read_agent(b, stdout, stderr));
+    }
+    all.insert(key.to_string(), b);
+    Ok(ResInt::Ok(epoch))
+}
+
+/// Reads the agent's stdout, a message a line, onto the pump's queue; when
+/// it closes, queues the exit and fails what waits on the agent.
+fn read_agent(
+    b: Arc<Bridge>,
+    stdout: std::process::ChildStdout,
+    stderr: Arc<Mutex<VecDeque<String>>>,
+) {
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // Anything that isn't JSON (an agent that logs to stdout) is left out.
+        if serde_json::from_str::<Value>(line).is_err() {
+            continue;
+        }
+        b.lock().queue.push_back(("in", line.to_string()));
+        b.cv.notify_all();
+    }
+    // Give stderr's reader a moment to take the last of it.
+    std::thread::sleep(Duration::from_millis(50));
+    let mut st = b.lock();
+    let code = match st.child.wait() {
+        Ok(s) => s.code().map_or(Value::Null, Value::from),
+        Err(_) => Value::Null,
+    };
+    let tail: Vec<String> = stderr.lock().unwrap().iter().cloned().collect();
+    let exit = json!({
+        "jsonrpc": "2.0",
+        "method": "_grove/exited",
+        "params": { "code": code, "stderr": tail.join("\n") }
+    });
+    st.queue.push_back(("in", exit.to_string()));
+    st.exited = true;
+    st.stdin = None;
+    let why = if tail.is_empty() {
+        "the agent exited".to_string()
+    } else {
+        format!("the agent exited: {}", tail.join("\n"))
+    };
+    for slot in st.waiting.values_mut() {
+        if slot.is_none() {
+            *slot = Some(Err(why.clone()));
+        }
+    }
+    if st.init.is_none() {
+        st.init = Some(Err(why));
+    }
+    drop(st);
+    b.cv.notify_all();
+}
+
+/// The next message for the pump of key's process of this epoch, waiting
+/// for one: a line from the agent ("in"), or one queued for it ("out").
+/// When the process exits, a last "in" {"method": "_grove/exited",
+/// "params": {"code", "stderr"}}, then direction "" (at once for a process
+/// that's gone or of another epoch).
+pub fn next(key: Str, epoch: i64) -> Result<AcpMsg, String> {
+    let gone = AcpMsg {
+        direction: "".into(),
+        msg: "".into(),
+    };
+    let Some(b) = bridge(&key) else {
+        return Ok(gone);
+    };
+    let mut st = b.lock();
+    loop {
+        if st.epoch != epoch {
+            return Ok(gone);
+        }
+        if let Some((dir, msg)) = st.queue.pop_front() {
+            return Ok(AcpMsg {
+                direction: dir.into(),
+                msg: msg.into(),
+            });
+        }
+        if st.exited {
+            st.done = true;
+            drop(st);
+            b.cv.notify_all();
+            return Ok(gone);
+        }
+        st =
+            b.cv.wait_timeout(st, Duration::from_secs(30))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+    }
+}
+
+/// Queues a request with a new id; gives the id.
+fn request(st: &mut State, method: &str, params: &str) -> i64 {
+    let id = st.next_id;
+    st.next_id += 1;
+    let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": parse(params) });
+    st.queue.push_back(("out", msg.to_string()));
+    id
+}
+
+/// Queues a request for key's agent, with an id of its own, and waits up to
+/// two minutes for the answer: its result as JSON text, or its error's
+/// message.
+pub fn call(key: Str, method: Str, params: Str) -> Result<ResString, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(err_str(not_running()));
+    };
+    let mut st = b.lock();
+    if st.exited {
+        return Ok(err_str(not_running()));
+    }
+    let id = request(&mut st, &method, &params);
+    st.waiting.insert(id, None);
+    b.cv.notify_all();
+    let deadline = Instant::now() + CALL_WAIT;
+    loop {
+        if let Some(Some(_)) = st.waiting.get(&id) {
+            let answer = st.waiting.remove(&id).flatten().unwrap();
+            return Ok(match answer {
+                Ok(r) => ResString::Ok(r.into()),
+                Err(e) => err_str(e),
+            });
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            st.waiting.remove(&id);
+            return Ok(err_str(format!("no answer to {method} in two minutes")));
+        }
+        st =
+            b.cv.wait_timeout(st, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+    }
+}
+
+/// Queues a request for key's agent, with an id of its own, without
+/// waiting: gives the id.
+pub fn send(key: Str, method: Str, params: Str) -> Result<ResInt, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(ResInt::Err(diag(not_running())));
+    };
+    let mut st = b.lock();
+    if st.exited {
+        return Ok(ResInt::Err(diag(not_running())));
+    }
+    let id = request(&mut st, &method, &params);
+    drop(st);
+    b.cv.notify_all();
+    Ok(ResInt::Ok(id))
+}
+
+/// Queues a message for key's pump as it is, going direction: out (an
+/// answer or a notification for the agent), or in (as if from it).
+pub fn queue(key: Str, direction: Str, msg: Str) -> Result<ResString, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(err_str(not_running()));
+    };
+    let dir = if &*direction == "in" { "in" } else { "out" };
+    let msg = match serde_json::from_str::<Value>(&msg) {
+        Ok(v) => v.to_string(),
+        Err(e) => return Ok(err_str(format!("not a JSON message: {e}"))),
+    };
+    b.lock().queue.push_back((dir, msg));
+    b.cv.notify_all();
+    Ok(ResString::Ok("queued".into()))
+}
+
+/// Notes a message going dir, and gives the session whose stream it goes
+/// on: None to leave it off (fs/* and their answers, and requests on no
+/// session and their answers), "" for every session.
+fn note(st: &mut State, dir: &'static str, m: &Value) -> Option<String> {
+    let other = if dir == "in" { "out" } else { "in" };
+    match (m.get("method").and_then(Value::as_str), id_of(m)) {
+        (Some(method), id) => {
+            let session = session_in(m);
+            if let Some(id) = id {
+                if dir == "in" && method == "session/request_permission" {
+                    st.asks.entry(session.clone()).or_default().push(id.clone());
+                }
+                st.asked.insert(
+                    (dir, id),
+                    Asked {
+                        method: method.to_string(),
+                        session: session.clone(),
+                    },
+                );
+            }
+            if method == "session/update"
+                && m["params"]["update"]["sessionUpdate"] == "current_mode_update"
+            {
+                if let Some(modes) = st.sessions.get_mut(&session) {
+                    if modes.is_object() {
+                        modes["currentModeId"] = m["params"]["update"]["currentModeId"].clone();
+                    }
+                }
+            }
+            // A request on no session (initialize, session/new) is grove's
+            // own business; a notification on none is every session's.
+            let own = session.is_empty() && id_of(m).is_some();
+            (!is_fs(method) && !own).then_some(session)
+        }
+        (None, Some(id)) => {
+            let asked = st.asked.remove(&(other, id.clone()))?;
+            if asked.method == "session/request_permission" {
+                if let Some(xs) = st.asks.get_mut(&asked.session) {
+                    xs.retain(|x| *x != id);
+                }
+            }
+            (!is_fs(&asked.method) && !asked.session.is_empty()).then_some(asked.session)
+        }
+        (None, None) => None,
+    }
+}
+
+/// Writes a message to key's agent, a line on its stdin, and keeps it on
+/// its session's stream.
+pub fn write(key: Str, msg: Str) -> Result<ResString, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(err_str(not_running()));
+    };
+    let m = parse(&msg);
+    if m.is_null() {
+        return Ok(err_str("not a JSON message".into()));
+    }
+    let mut st = b.lock();
+    if let Some(session) = note(&mut st, "out", &m) {
+        st.log.push(Logged {
+            session,
+            dir: "out",
+            msg: m.clone(),
+        });
+    }
+    let line = format!("{m}\n");
+    let wrote = match st.stdin.as_mut() {
+        Some(w) => w.write_all(line.as_bytes()).and_then(|_| w.flush()),
+        None => Err(std::io::Error::other("the agent has exited")),
+    };
+    drop(st);
+    b.cv.notify_all();
+    Ok(match wrote {
+        Ok(()) => ResString::Ok("written".into()),
+        Err(e) => err_str(format!("cannot write to the agent: {e}")),
+    })
+}
+
+/// Takes a message from key's agent for the page: the answer a Call waits
+/// for goes to it, and the message is kept on its session's stream (a
+/// request's or notification's sessionId, or an answer's request's; on
+/// every session's with none).
+pub fn post(key: Str, msg: Str) -> Result<ResString, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(err_str(not_running()));
+    };
+    let m = parse(&msg);
+    let mut st = b.lock();
+    if m.get("method").is_none() {
+        if let Some(n) = m.get("id").and_then(Value::as_i64) {
+            if let Some(slot) = st.waiting.get_mut(&n) {
+                *slot = Some(match m.get("error") {
+                    Some(e) => Err(e["message"]
+                        .as_str()
+                        .map_or_else(|| e.to_string(), String::from)),
+                    None => Ok(m.get("result").cloned().unwrap_or(Value::Null).to_string()),
+                });
+            }
+        }
+    }
+    if let Some(session) = note(&mut st, "in", &m) {
+        st.log.push(Logged {
+            session,
+            dir: "in",
+            msg: m,
+        });
+    }
+    drop(st);
+    b.cv.notify_all();
+    Ok(ResString::Ok("posted".into()))
+}
+
+/// Marks key's process initialized, with initialize's result or why it
+/// failed, waking those waiting for it (Await).
+pub fn ready(key: Str, init: ResString) -> Result<bool, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(false);
+    };
+    b.lock().init = Some(match init {
+        ResString::Ok(r) => Ok(r.to_string()),
+        ResString::Err(e) => Err(e.msg.to_string()),
+    });
+    b.cv.notify_all();
+    Ok(true)
+}
+
+/// Waits up to two minutes for key's process to be initialized: the
+/// result of initialize, as JSON text, or why there's none.
+pub fn await_init(key: Str) -> Result<ResString, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(err_str(not_running()));
+    };
+    let mut st = b.lock();
+    let deadline = Instant::now() + CALL_WAIT;
+    loop {
+        match &st.init {
+            Some(Ok(r)) => return Ok(ResString::Ok(r.as_str().into())),
+            Some(Err(e)) => return Ok(err_str(e.clone())),
+            None => {}
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(err_str("it didn't answer initialize in two minutes".into()));
+        }
+        st =
+            b.cv.wait_timeout(st, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+    }
+}
+
+/// Keeps a session as open in key's process, with its modes (JSON text).
+pub fn opened(key: Str, session: Str, modes: Str) -> Result<bool, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(false);
+    };
+    b.lock().sessions.insert(session.to_string(), parse(&modes));
+    Ok(true)
+}
+
+/// The modes kept for a session open in key's process, as JSON text, with
+/// the current mode as the agent last said; "" if it isn't open there.
+pub fn modes(key: Str, session: Str) -> Result<Str, String> {
+    Ok(bridge(&key)
+        .and_then(|b| b.lock().sessions.get(&*session).map(Value::to_string))
+        .unwrap_or_default()
+        .into())
+}
+
+/// A session's stream from offset from, waiting up to 20 s for some, as
+/// JSON text: {"ok", "events": [{"dir", "msg"}], "next", "epoch",
+/// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
+pub fn read(key: Str, session: Str, from: i64, epoch: i64) -> Result<Str, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(
+            json!({ "ok": true, "events": [], "next": 0, "epoch": 0, "closed": true })
+                .to_string()
+                .into(),
+        );
+    };
+    let mut st = b.lock();
+    let from = if epoch == st.epoch || epoch <= 0 {
+        from.max(0) as usize
+    } else {
+        0
+    };
+    let deadline = Instant::now() + READ_WAIT;
+    loop {
+        let events: Vec<Value> = st
+            .log
+            .iter()
+            .skip(from)
+            .filter(|e| e.session.is_empty() || *e.session == *session)
+            .map(|e| json!({ "dir": e.dir, "msg": e.msg }))
+            .collect();
+        let now = Instant::now();
+        if !events.is_empty() || st.done || now >= deadline {
+            return Ok(json!({
+                "ok": true,
+                "events": events,
+                "next": st.log.len().max(from),
+                "epoch": st.epoch,
+                "closed": st.done
+            })
+            .to_string()
+            .into());
+        }
+        st =
+            b.cv.wait_timeout(st, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+    }
+}
+
+/// The ids (as JSON text) of a session's permission requests still waiting
+/// for an answer.
+pub fn asking(key: Str, session: Str) -> Result<List<Str>, String> {
+    Ok(bridge(&key)
+        .and_then(|b| b.lock().asks.get(&*session).cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|x| Str::from(x.as_str()))
+        .collect())
+}
+
+/// Stops the agents' processes started in a worktree (kept as
+/// agent:<name>@<worktree>), giving how many there were.
+pub(super) fn stop(worktree: &str) -> i64 {
+    let suffix = format!("@{worktree}");
+    let mut all = bridges().lock().unwrap();
+    let keys: Vec<String> = all
+        .keys()
+        .filter(|k| k.starts_with("agent:") && k.ends_with(&suffix))
+        .cloned()
+        .collect();
+    for k in &keys {
+        if let Some(b) = all.remove(k) {
+            let mut st = b.lock();
+            st.stdin = None;
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(st.child.id() as i32), libc::SIGTERM);
+            }
+            let _ = st.child.kill();
+        }
+    }
+    keys.len() as i64
+}
+
+/// path, made absolute without `.` and `..`; an error if it isn't absolute
+/// or climbs above its root.
+fn lexical(path: &str) -> Result<PathBuf, String> {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return Err(format!("{path} isn't an absolute path"));
+    }
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                if !out.pop() {
+                    return Err(format!("{path} climbs above the root"));
+                }
+            }
+            Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
+/// Where path is once its symlinks are resolved, as far as it exists, and
+/// an error unless that's inside root (resolved too).
+fn inside(root: &str, path: &str) -> Result<PathBuf, String> {
+    let root = dunce::canonicalize(root).map_err(|e| format!("cannot find the worktree: {e}"))?;
+    let p = lexical(path)?;
+    // The nearest part of it that exists, resolved, with the rest after it.
+    let mut base = p.clone();
+    let mut rest = vec![];
+    let resolved = loop {
+        match dunce::canonicalize(&base) {
+            Ok(r) => break r,
+            Err(_) => match (base.file_name().map(|n| n.to_owned()), base.parent()) {
+                (Some(name), Some(parent)) => {
+                    rest.push(name);
+                    base = parent.to_path_buf();
+                }
+                _ => return Err(format!("{path} is outside the worktree")),
+            },
+        }
+    };
+    let full = rest.iter().rev().fold(resolved, |acc, n| acc.join(n));
+    if full.starts_with(&root) {
+        Ok(full)
+    } else {
+        Err(format!("{path} is outside the worktree"))
+    }
+}
+
+/// Reads a text file at path, absolute and inside root once symlinks are
+/// resolved.
+pub fn read_text(root: Str, path: Str) -> Result<ResString, String> {
+    Ok(
+        match inside(&root, &path).and_then(|p| {
+            std::fs::read_to_string(&p).map_err(|e| format!("cannot read {path}: {e}"))
+        }) {
+            Ok(t) => ResString::Ok(t.into()),
+            Err(e) => err_str(e),
+        },
+    )
+}
+
+/// Writes a text file at path, absolute and inside root once symlinks are
+/// resolved, making it and its directory if need be.
+pub fn write_text(root: Str, path: Str, content: Str) -> Result<ResString, String> {
+    let wrote = inside(&root, &path).and_then(|p| {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+        }
+        std::fs::write(&p, content.as_bytes()).map_err(|e| format!("cannot write {path}: {e}"))
+    });
+    Ok(match wrote {
+        Ok(()) => ResString::Ok(path),
+        Err(e) => err_str(e),
+    })
+}

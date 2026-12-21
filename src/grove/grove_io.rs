@@ -473,8 +473,9 @@ pub fn ensure(key: Str, cmd: Str, dir: Str, port: i64) -> Result<ResString, Stri
 }
 
 /// Stops the processes started for a worktree (kept as <name>@<worktree>),
-/// giving how many there were.
+/// agents' included, giving how many there were.
 pub fn stop(worktree: Str) -> Result<i64, String> {
+    let agents = super::acp_io::stop(&worktree);
     let suffix = format!("@{worktree}");
     let mut all = served().lock().unwrap();
     let keys: Vec<String> = all
@@ -488,7 +489,7 @@ pub fn stop(worktree: Str) -> Result<i64, String> {
             let _ = p.child.wait();
         }
     }
-    Ok(keys.len() as i64)
+    Ok(keys.len() as i64 + agents)
 }
 
 // ---- grove for agents (agents.sys) ----
@@ -507,7 +508,7 @@ pub fn agent_token(_n: i64) -> Result<Str, String> {
 
 /// For what grove starts: $GROVE_BIN, and $GROVE_URL and $GROVE_TOKEN once
 /// it's serving.
-fn agent_env() -> Vec<(String, String)> {
+pub(super) fn agent_env() -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = std::env::current_exe()
         .ok()
         .map(|e| ("GROVE_BIN".into(), e.to_string_lossy().into_owned()))

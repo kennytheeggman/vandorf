@@ -1,0 +1,413 @@
+// grove's agent interior: a chat with any agent that speaks ACP, the Agent
+// Client Protocol (https://agentclientprotocol.com): JSON-RPC, a message a
+// line, over the stdio of a process grove starts. One bridge for every
+// agent, declared in the manifests as [agent.<name>] acp = "<command>", and
+// one page for the chat (web/grove_agent.html, at /agent).
+//
+// One process per agent per idea, in its worktree, with grove's agent
+// variables, as per-worktree interiors are, kept as agent:<name>@<worktree>.
+// Each section is a session on it, its id kept in the section (Section's
+// session), so reopening it after a restart loads it (session/load), which
+// replays the chat. Discarding an idea stops its processes (Interiors.Stop).
+//
+// Every message passes the behaviours (behaviours.sys), in order, on one
+// pump per process (AcpPump): from the agent ("in") and to it ("out").
+// What they route to the page goes onto its session's stream, which the
+// page long-polls from an offset, as terminals are read; grove answers
+// fs/read_text_file and fs/write_text_file itself, inside the worktree
+// only, and turns down terminal/* and the other requests it doesn't serve.
+// Permission requests wait on the stream for the page's answer.
+//
+//   POST /api/acp/open {idea, agent, session}        the session (new if ""), its modes
+//   GET  /api/acp/read?idea=&agent=&session=&from=&epoch=   the stream from an offset
+//   POST /api/acp/prompt {idea, agent, session, text}
+//   POST /api/acp/cancel {idea, agent, session}      cancels the turn and its permission requests
+//   POST /api/acp/permission {idea, agent, session, id, option}   answers one ("" cancels it)
+//   POST /api/acp/mode {idea, agent, session, mode}
+
+// The next message for a process's pump: direction "in" (from the agent) or
+// "out" (queued for it), or "" once the process is gone and its messages
+// are through.
+type AcpMsg = { direction: string, msg: string };
+
+interface Acp {
+	// Starts cmd with the shell in dir, kept as key, unless a process kept as
+	// key runs: with grove's own directory first on the PATH and $GROVE_BIN,
+	// $GROVE_URL and $GROVE_TOKEN set, as in grove's terminals, its stdin and
+	// stdout for ACP and its stderr kept for errors. Gives the new process's
+	// epoch (from 1, counting every process started), for its pump, or 0 if
+	// one was running.
+	func Start(key: string, cmd: string, dir: string): Res<int> = "acp_io.rs:start";
+	// The next message for the pump of key's process of this epoch, waiting
+	// for one: a line from the agent ("in"), or one queued for it ("out").
+	// When the process exits, a last "in" {"method": "_grove/exited",
+	// "params": {"code", "stderr"}}, then direction "" (at once for a process
+	// that's gone or of another epoch).
+	func Next(key: string, epoch: int): AcpMsg = "acp_io.rs:next";
+	// Queues a request for key's agent, with an id of its own, and waits up to
+	// two minutes for the answer: its result as JSON text, or its error's
+	// message.
+	func Call(key: string, method: string, params: string): Res<string> = "acp_io.rs:call";
+	// Queues a request for key's agent, with an id of its own, without
+	// waiting: gives the id.
+	func Send(key: string, method: string, params: string): Res<int> = "acp_io.rs:send";
+	// Queues a message for key's pump as it is, going direction: out (an
+	// answer or a notification for the agent), or in (as if from it).
+	func Queue(key: string, direction: string, msg: string): Res<string> = "acp_io.rs:queue";
+	// Writes a message to key's agent, a line on its stdin, and keeps it on
+	// its session's stream.
+	func Write(key: string, msg: string): Res<string> = "acp_io.rs:write";
+	// Takes a message from key's agent for the page: the answer a Call waits
+	// for goes to it, and the message is kept on its session's stream (a
+	// request's or notification's sessionId, or an answer's request's; on
+	// every session's with none).
+	func Post(key: string, msg: string): Res<string> = "acp_io.rs:post";
+	// Marks key's process initialized, with initialize's result or why it
+	// failed, waking those waiting for it (Await).
+	func Ready(key: string, init: Res<string>): bool = "acp_io.rs:ready";
+	// Waits up to two minutes for key's process to be initialized: the
+	// result of initialize, as JSON text, or why there's none.
+	func Await(key: string): Res<string> = "acp_io.rs:await_init";
+	// Keeps a session as open in key's process, with its modes (JSON text).
+	func Opened(key: string, session: string, modes: string): bool = "acp_io.rs:opened";
+	// The modes kept for a session open in key's process, as JSON text, with
+	// the current mode as the agent last said; "" if it isn't open there.
+	func Modes(key: string, session: string): string = "acp_io.rs:modes";
+	// A session's stream from offset from, waiting up to 20 s for some, as
+	// JSON text: {"ok", "events": [{"dir", "msg"}], "next", "epoch",
+	// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
+	func Read(key: string, session: string, from: int, epoch: int): string = "acp_io.rs:read";
+	// The ids (as JSON text) of a session's permission requests still waiting
+	// for an answer.
+	func Asking(key: string, session: string): []string = "acp_io.rs:asking";
+	// Reads a text file at path, absolute and inside root once symlinks are
+	// resolved.
+	func ReadText(root: string, path: string): Res<string> = "acp_io.rs:read_text";
+	// Writes a text file at path, absolute and inside root once symlinks are
+	// resolved, making it and its directory if need be.
+	func WriteText(root: string, path: string, content: string): Res<string> = "acp_io.rs:write_text";
+}
+
+// The key an agent's process is kept by in a worktree.
+func AgentKey(name: string, worktree: string): string = "bridge_leaf.rs:agent_key";
+// What grove does with a message an agent sends it, by its kind: "read" and
+// "write" for fs/read_text_file and fs/write_text_file, "refuse" for any
+// other request but session/request_permission (terminal/*, elicitation,
+// extensions), "" for what goes on the stream (notifications, answers and
+// permission requests).
+func AcpServes(msg: string): string = "bridge_leaf.rs:acp_serves";
+// A message's method, or "".
+func RpcMethod(msg: string): string = "bridge_leaf.rs:rpc_method";
+// A string of a message's params, or "".
+func RpcParam(msg: string, key: string): string = "bridge_leaf.rs:rpc_param";
+// The answer to a request, with result (JSON text).
+func RpcResult(req: string, result: string): string = "bridge_leaf.rs:rpc_result";
+// The error answering a request, with a JSON-RPC code and a message.
+func RpcError(req: string, code: int, message: string): string = "bridge_leaf.rs:rpc_error";
+// A notification of method with params (JSON text).
+func RpcNotice(method: string, params: string): string = "bridge_leaf.rs:rpc_notice";
+// The result of fs/read_text_file: {"content"}, the lines of text that the
+// request's line (from 1) and limit ask for, all of them without.
+func ReadResult(req: string, text: string): string = "bridge_leaf.rs:read_result";
+// initialize's params: ACP version 1, and the client's capabilities: files
+// read and written (fs), no terminals.
+func InitializeParams(n: int): string = "bridge_leaf.rs:initialize_params";
+// Why initialize's result can't be worked with (another protocol version),
+// or "".
+func InitProblem(init: string): string = "bridge_leaf.rs:init_problem";
+// Whether initialize's result says the agent loads sessions (loadSession).
+func CanLoad(init: string): bool = "bridge_leaf.rs:can_load";
+// session/new's params: the worktree as cwd, no MCP servers.
+func NewSessionParams(cwd: string): string = "bridge_leaf.rs:new_session_params";
+// session/load's params: the session, the worktree as cwd, no MCP servers.
+func LoadSessionParams(cwd: string, session: string): string = "bridge_leaf.rs:load_session_params";
+// session/prompt's params: the session and text, as one text block.
+func PromptParams(session: string, text: string): string = "bridge_leaf.rs:prompt_params";
+// {"sessionId"}: session/cancel's params.
+func SessionParams(session: string): string = "bridge_leaf.rs:session_params";
+// session/set_mode's params.
+func ModeParams(session: string, mode: string): string = "bridge_leaf.rs:mode_params";
+// A session/update for the stream saying a session's mode is now mode.
+func ModeUpdate(session: string, mode: string): string = "bridge_leaf.rs:mode_update";
+// The answer to a permission request (its id as JSON text): the option
+// picked, or cancelled for "".
+func PermissionAnswer(id: string, option: string): string = "bridge_leaf.rs:permission_answer";
+// The sessionId of session/new's result, or "".
+func SessionOf(result: string): string = "bridge_leaf.rs:session_of";
+// The modes of a session/new or session/load result, as JSON text, null
+// without.
+func ModesOf(result: string): string = "bridge_leaf.rs:modes_of";
+// What opening a session answers: {"ok": true, "session", "modes",
+// "agent" (initialize's agentInfo), "load" (whether it loads sessions)}.
+func OpenAnswer(session: string, modes: string, init: string): string = "bridge_leaf.rs:open_answer";
+// Answers 200 with a JSON text as it is.
+func RawApi(body: string): HttpResponse = "bridge_leaf.rs:raw_api";
+
+// Pumps a process's messages, one at a time and in order, through the
+// behaviours (Behaviour.OnMessage), routing what they give back (AcpRouteAll),
+// until the process is gone. The behaviours' state is carried from one
+// message to the next.
+proc AcpPump(s: { key: string, epoch: int, root: string, idea: string, state: string }): void {
+	AcpPump -> Acp.Next(key = this.s.key, epoch = this.s.epoch);
+	Acp.Next switch {
+		(this.direction == "") -> Silent(n = 0),
+		else -> Behaviour.OnMessage(direction = this.direction, msg = this.msg, state = AcpPump.s.state)
+	};
+	Behaviour.OnMessage -> AcpRouteAll(s = { key = AcpPump.s.key, root = AcpPump.s.root, idea = AcpPump.s.idea, out = this.out, i = 0 });
+	AcpRouteAll -> AcpPump(s = { ..AcpPump.s, state = Behaviour.OnMessage.state });
+}
+
+// Routes each of a behaviour's messages in turn (AcpRoute).
+proc AcpRouteAll(s: { key: string, root: string, idea: string, out: []Routed, i: int }): int {
+	AcpRouteAll switch {
+		(this.s.i == this.s.out.len) -> id(this.s.i),
+		else -> AcpRoute(s = { key = this.s.key, root = this.s.root, idea = this.s.idea, r = this.s.out[this.s.i] })
+	};
+	AcpRoute -> AcpRouteAll(s = { ..AcpRouteAll.s, i = AcpRouteAll.s.i + 1 });
+}
+
+// Routes one message: to the agent (Acp.Write); a grove event (a status,
+// on the idea's node); or for the page, which grove answers itself for
+// fs/* (inside the worktree, root) and the requests it doesn't serve, and
+// otherwise keeps on the stream (Acp.Post). Gives what became of it, or
+// why it couldn't.
+proc AcpRoute(s: { key: string, root: string, idea: string, r: Routed }): Res<string> {
+	AcpRoute switch {
+		(this.s.r.to == "agent") -> Acp.Write(key = this.s.key, msg = this.s.r.msg),
+		(this.s.r.to == "grove") -> ParseJson(text = this.s.r.msg),
+		(AcpServes(msg = this.s.r.msg) == "read") -> Acp.ReadText(root = this.s.root, path = RpcParam(msg = this.s.r.msg, key = "path")),
+		(AcpServes(msg = this.s.r.msg) == "write") -> Acp.WriteText(root = this.s.root, path = RpcParam(msg = this.s.r.msg, key = "path"), content = RpcParam(msg = this.s.r.msg, key = "content")),
+		(AcpServes(msg = this.s.r.msg) == "refuse") -> Acp.Queue(key = this.s.key, direction = "out", msg = RpcError(req = this.s.r.msg, code = -32601, message = "grove doesn't offer " + RpcMethod(msg = this.s.r.msg))) as Refused,
+		else -> Acp.Post(key = this.s.key, msg = this.s.r.msg)
+	};
+	ParseJson switch {
+		Ok(j) -> switch {
+			(StrOr(j = j, key = "grove", d = "") == "status" && ValidState(state = StrOr(j = j, key = "state", d = "?"))) -> Grove.SetStatus(id = AcpRoute.s.idea, state = StrOr(j = j, key = "state", d = ""), message = StrOr(j = j, key = "message", d = "")),
+			else -> id(Ok("ignored"))
+		},
+		Err(e) -> id(Err(e))
+	};
+	Grove.SetStatus -> Grove.Changed(n = 0);
+	Grove.Changed -> id(Ok("status"));
+	Acp.ReadText switch {
+		Ok(text) -> Acp.Queue(key = AcpRoute.s.key, direction = "out", msg = RpcResult(req = AcpRoute.s.r.msg, result = ReadResult(req = AcpRoute.s.r.msg, text = text))) as Answered,
+		Err(e) -> Acp.Queue(key = AcpRoute.s.key, direction = "out", msg = RpcError(req = AcpRoute.s.r.msg, code = -32603, message = e.msg)) as Answered
+	};
+	Acp.WriteText switch {
+		Ok(_) -> Acp.Queue(key = AcpRoute.s.key, direction = "out", msg = RpcResult(req = AcpRoute.s.r.msg, result = "{}")) as Answered,
+		Err(e) -> Acp.Queue(key = AcpRoute.s.key, direction = "out", msg = RpcError(req = AcpRoute.s.r.msg, code = -32603, message = e.msg)) as Answered
+	};
+}
+
+// Opens a section's session on an agent in an idea's worktree: starts the
+// agent's process if none runs there (and initializes it, with its pump),
+// then a new session (session/new) for session "", or the one given,
+// loaded (session/load, which replays the chat onto the stream) unless
+// it's open already. Gives what the page needs (OpenAnswer).
+proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): Res<string> {
+	AcpOpen -> LoadInteriors(repo = this.s.repo);
+	LoadInteriors switch {
+		Ok(xs) -> id(FindInterior(xs = xs, name = AcpOpen.s.agent)) as Found,
+		Err(e) -> id(Err(e))
+	};
+	Found switch {
+		None() -> id(Err(GroveErr(msg = "no agent named " + AcpOpen.s.agent))),
+		Some(x) -> id(x) as It
+	};
+	It switch {
+		(this.mode != "agent") -> id(Err(GroveErr(msg = AcpOpen.s.agent + " isn't an agent"))),
+		else -> IdeaWorktree(s = { repo = AcpOpen.s.repo, id = AcpOpen.s.idea })
+	};
+	IdeaWorktree switch {
+		Ok(wt) -> id({ key = AgentKey(name = It.name, worktree = wt), wt = wt }) as At,
+		Err(e) -> id(Err(e))
+	};
+	At -> Acp.Start(key = this.key, cmd = It.start, dir = this.wt);
+	Acp.Start switch {
+		Ok(epoch) -> switch {
+			(epoch > 0) -> id(epoch) as Fresh,
+			else -> Acp.Await(key = At.key)
+		},
+		Err(e) -> id(Err(GroveErr(msg = "cannot start " + It.name + ": " + e.msg)))
+	};
+	Fresh -> spawn { detach AcpPump(s = { key = At.key, epoch = this, root = At.wt, idea = AcpOpen.s.idea, state = "" }) } join Acp.Call(key = At.key, method = "initialize", params = InitializeParams(n = 0)) as Init;
+	Init -> Acp.Ready(key = At.key, init = this);
+	Acp.Ready -> Acp.Await(key = At.key);
+	Acp.Await switch {
+		Ok(init) -> switch {
+			(InitProblem(init = init) != "") -> id(Err(GroveErr(msg = It.name + ": " + InitProblem(init = init)))),
+			(AcpOpen.s.session == "") -> Acp.Call(key = At.key, method = "session/new", params = NewSessionParams(cwd = At.wt)) as New,
+			else -> Acp.Modes(key = At.key, session = AcpOpen.s.session)
+		},
+		Err(e) -> id(Err(GroveErr(msg = "cannot start " + It.name + ": " + e.msg)))
+	};
+	New switch {
+		Ok(res) -> switch {
+			(SessionOf(result = res) == "") -> id(Err(GroveErr(msg = It.name + " gave no sessionId for a new session"))),
+			else -> id({ session = SessionOf(result = res), modes = ModesOf(result = res) }) as Got
+		},
+		Err(e) -> id(Err(GroveErr(msg = "cannot start a session: " + e.msg)))
+	};
+	Acp.Modes switch {
+		(this != "") -> id({ session = AcpOpen.s.session, modes = this }) as Got,
+		(!CanLoad(init = UnwrapR2(r = Acp.Await))) -> id(Err(GroveErr(msg = It.name + " can't load sessions: this chat can't be reopened"))),
+		else -> Acp.Call(key = At.key, method = "session/load", params = LoadSessionParams(cwd = At.wt, session = AcpOpen.s.session)) as Load
+	};
+	Load switch {
+		Ok(res) -> id({ session = AcpOpen.s.session, modes = ModesOf(result = res) }) as Got,
+		Err(e) -> id(Err(GroveErr(msg = "cannot load the session: " + e.msg)))
+	};
+	Got -> Acp.Opened(key = At.key, session = this.session, modes = this.modes);
+	Acp.Opened -> Acp.Modes(key = At.key, session = Got.session) as Now;
+	Now -> id(Ok(OpenAnswer(session = Got.session, modes = this, init = UnwrapR2(r = Acp.Await))));
+}
+
+// The key of an agent's process in an idea's worktree, whether or not it
+// runs.
+proc AcpKeyOf(s: { repo: Repo, idea: string, agent: string }): Res<string> {
+	AcpKeyOf -> IdeaWorktree(s = { repo = this.s.repo, id = this.s.idea });
+	IdeaWorktree switch {
+		Ok(wt) -> id(Ok(AgentKey(name = AcpKeyOf.s.agent, worktree = wt))),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// A request from the agent page, let through (TermGate, as it starts
+// processes, then GroveWrite) with its JSON body and the key of its agent's
+// process.
+type AcpLetIn = enum { Go({ repo: Repo, j: Json, key: string }), Stop(HttpResponse) };
+
+// Lets an agent page's write through: TermGate, GroveWrite, then the key of
+// the process of its idea and agent.
+proc AcpGate(req: HttpRequest): AcpLetIn {
+	AcpGate -> TermGate(req = this.req);
+	TermGate switch {
+		Shut(r) -> id(Stop(r)),
+		else -> GroveWrite(req = AcpGate.req)
+	};
+	GroveWrite switch {
+		Stop(r) -> id(Stop(r)),
+		Go(w) -> id(w) as W
+	};
+	W -> AcpKeyOf(s = { repo = this.repo, idea = StrOr(j = this.j, key = "idea", d = ""), agent = StrOr(j = this.j, key = "agent", d = "") });
+	AcpKeyOf switch {
+		Ok(k) -> id(Go({ repo = W.repo, j = W.j, key = k })),
+		Err(e) -> id(Stop(ApiErr(msg = e.msg)))
+	};
+}
+
+// Serves POST /api/acp/open {idea, agent, session}: opens the section's
+// session (AcpOpen), answering {ok, session, modes, agent, load}.
+proc AcpOpenRoute(req: HttpRequest): HttpResponse {
+	AcpOpenRoute -> TermGate(req = this.req);
+	TermGate switch {
+		Shut(r) -> id(r),
+		else -> GroveWrite(req = AcpOpenRoute.req)
+	};
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> AcpOpen(s = { repo = w.repo, idea = StrOr(j = w.j, key = "idea", d = ""), agent = StrOr(j = w.j, key = "agent", d = ""), session = StrOr(j = w.j, key = "session", d = "") })
+	};
+	AcpOpen switch {
+		Ok(body) -> id(RawApi(body = body)),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+}
+
+// Serves GET /api/acp/read?idea=&agent=&session=&from=&epoch=: the session's
+// stream from an offset, waiting a while for some (Acp.Read).
+proc AcpReadRoute(req: HttpRequest): HttpResponse {
+	AcpReadRoute -> TermGate(req = this.req);
+	TermGate switch {
+		Shut(r) -> id(r),
+		else -> Grove.Repo(n = 0)
+	};
+	Grove.Repo switch {
+		Ok(r) -> AcpKeyOf(s = { repo = r, idea = QueryOr(q = AcpReadRoute.req.query, k = "idea"), agent = QueryOr(q = AcpReadRoute.req.query, k = "agent") }),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	AcpKeyOf switch {
+		Ok(k) -> Acp.Read(key = k, session = QueryOr(q = AcpReadRoute.req.query, k = "session"), from = QueryInt(s = { q = AcpReadRoute.req.query, k = "from" }), epoch = QueryInt(s = { q = AcpReadRoute.req.query, k = "epoch" })),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Acp.Read -> id(RawApi(body = this));
+}
+
+// q[k], or "".
+func QueryOr(q: map[string]string, k: string): string = "bridge_leaf.rs:query_or";
+
+// Serves POST /api/acp/prompt {idea, agent, session, text}: sends the text
+// as a prompt turn (session/prompt), answering its request id; the turn's
+// end comes on the stream, as the answer to it.
+proc AcpPromptRoute(req: HttpRequest): HttpResponse {
+	AcpPromptRoute -> AcpGate(req = this.req);
+	AcpGate switch {
+		Stop(r) -> id(r),
+		Go(w) -> switch {
+			(StrOr(j = w.j, key = "session", d = "") == "") -> id(ApiErr(msg = "no session")),
+			else -> Acp.Send(key = w.key, method = "session/prompt", params = PromptParams(session = StrOr(j = w.j, key = "session", d = ""), text = StrOr(j = w.j, key = "text", d = "")))
+		}
+	};
+	Acp.Send switch {
+		Ok(n) -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "id", value = Num(n) }]))),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+}
+
+// Serves POST /api/acp/cancel {idea, agent, session}: cancels the session's
+// turn (session/cancel), and answers its permission requests still waiting
+// as cancelled, as ACP asks of a client.
+proc AcpCancelRoute(req: HttpRequest): HttpResponse {
+	AcpCancelRoute -> AcpGate(req = this.req);
+	AcpGate switch {
+		Stop(r) -> id(r),
+		Go(w) -> id(w) as W
+	};
+	W -> Acp.Queue(key = this.key, direction = "out", msg = RpcNotice(method = "session/cancel", params = SessionParams(session = StrOr(j = this.j, key = "session", d = ""))));
+	Acp.Queue switch {
+		Ok(_) -> Acp.Asking(key = W.key, session = StrOr(j = W.j, key = "session", d = "")),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Acp.Asking -> AcpCancelAsks(s = { key = W.key, ids = this, i = 0 });
+	AcpCancelAsks -> id(OkJson(n = 0));
+}
+
+// Answers each waiting permission request as cancelled, in turn.
+proc AcpCancelAsks(s: { key: string, ids: []string, i: int }): int {
+	AcpCancelAsks switch {
+		(this.s.i == this.s.ids.len) -> id(this.s.i),
+		else -> Acp.Queue(key = this.s.key, direction = "out", msg = PermissionAnswer(id = this.s.ids[this.s.i], option = ""))
+	};
+	Acp.Queue -> AcpCancelAsks(s = { ..AcpCancelAsks.s, i = AcpCancelAsks.s.i + 1 });
+}
+
+// Serves POST /api/acp/permission {idea, agent, session, id, option}:
+// answers the permission request with that id (its id as JSON text) with
+// the option picked, or as cancelled for "". The turn waits until then.
+proc AcpPermissionRoute(req: HttpRequest): HttpResponse {
+	AcpPermissionRoute -> AcpGate(req = this.req);
+	AcpGate switch {
+		Stop(r) -> id(r),
+		Go(w) -> switch {
+			(StrOr(j = w.j, key = "id", d = "") == "") -> id(ApiErr(msg = "no permission request id")),
+			else -> Acp.Queue(key = w.key, direction = "out", msg = PermissionAnswer(id = StrOr(j = w.j, key = "id", d = ""), option = StrOr(j = w.j, key = "option", d = "")))
+		}
+	};
+	Acp.Queue -> id(Answer(r = this, key = "sent"));
+}
+
+// Serves POST /api/acp/mode {idea, agent, session, mode}: sets the session's
+// mode (session/set_mode), and once the agent has, says so on the stream.
+proc AcpModeRoute(req: HttpRequest): HttpResponse {
+	AcpModeRoute -> AcpGate(req = this.req);
+	AcpGate switch {
+		Stop(r) -> id(r),
+		Go(w) -> id(w) as W
+	};
+	W -> Acp.Call(key = this.key, method = "session/set_mode", params = ModeParams(session = StrOr(j = this.j, key = "session", d = ""), mode = StrOr(j = this.j, key = "mode", d = "")));
+	Acp.Call switch {
+		Ok(_) -> Acp.Queue(key = W.key, direction = "in", msg = ModeUpdate(session = StrOr(j = W.j, key = "session", d = ""), mode = StrOr(j = W.j, key = "mode", d = ""))),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Acp.Queue -> id(Answer(r = this, key = "mode"));
+}
