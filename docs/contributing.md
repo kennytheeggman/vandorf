@@ -32,7 +32,7 @@ cd rs && cargo test
 | `manifest.rs` | Which manifests are accepted, and the errors for the rest. |
 | `cli.rs` | The command line on small projects: namespaces, errors naming their file, finding projects, implementation paths. |
 | `ide.rs` | The IDE's routes and their guards. |
-| `grove.rs` | grove's routes on a repository made for the test: HEAD and its ideas, branching, merging and rebasing, layouts, discarding, manifests and guards, moving pins over; viewing, opening and merging pull requests against a fake `gh` and a bare remote; and the `grove` commands, `--json` and agents' limits, against a running grove. |
+| `grove.rs` | grove's routes on a repository made for the test: HEAD and its ideas, branching, merging and rebasing, layouts, discarding, manifests and guards, moving pins over; viewing, opening and merging pull requests against a fake `gh` and a bare remote; the `grove` commands, `--json` and agents' limits, against a running grove; and agent sections over ACP, against a small fake agent (the test binary run again as one). |
 
 Also check the **fixed point** after any change to `src/`: vcc rebuilds
 itself identically.

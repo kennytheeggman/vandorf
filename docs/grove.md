@@ -12,9 +12,11 @@ grove                        # http://127.0.0.1:8090
 grove --addr 127.0.0.1:9000
 ```
 
-> **One-time setup for agents' status.** The working / needs-attention /
-> done marks on the map come from agents calling `grove status`. grove
-> can't make an agent do that itself: for Claude Code, add the hooks in
+> **One-time setup for agents' status.** An agent chatting in an agent
+> section ([Agents over ACP](#agents-over-acp)) needs none: grove sets its
+> node's status itself. For an agent in a terminal, the working /
+> needs-attention / done marks on the map come from it calling `grove
+> status`. grove can't make it do that itself: for Claude Code, add the hooks in
 > [Status from agents' hooks](#status-from-agents-hooks) to
 > `~/.claude/settings.json` (merge them into any `hooks` you have), then
 > restart Claude sessions (or open `/hooks`) so they load. Without them
@@ -177,8 +179,9 @@ top**.
   Alt+Shift+N, or right-click a node. The new idea gets its parent's
   sections, without their terminals.
 - **Discard** removes the idea's worktree, and those of every idea under
-  it, stops their terminals and the interiors started for them, and keeps
-  their branches, so each can be **restored**. If any of them has changes
+  it, stops their terminals and the interiors and agents started for them,
+  and keeps their branches, so each can be **restored**; an agent
+  section's chat loads again in a restored idea. If any of them has changes
   that aren't committed, nothing is discarded.
 - **Delete permanently** is in a discarded or merged node's right-click
   menu in the history view. It removes the branch, remaining worktree and sessions, and
@@ -202,7 +205,7 @@ grove/worktrees/<id>/     ideas' worktrees, and pull requests' that grove
                           made (pr@<number>)
 grove/prefs.toml          the picker's filters, the last merge method,
                           toast_off
-grove/interiors.toml      the repository's interiors (optional)
+grove/interiors.toml      the repository's interiors and agents (optional)
 grove/lock                held while a file is written
 ```
 
@@ -341,7 +344,7 @@ What each node's menu has:
 
 ## Interiors
 
-An interior renders one worktree in an iframe. Two are built in:
+An interior renders one worktree in an iframe. Three are built in:
 
 - **terminal**: a shell on a pty in the idea's worktree, served by grove
   itself, with grove's directory first on the `PATH` (see
@@ -354,6 +357,9 @@ An interior renders one worktree in an iframe. Two are built in:
   (`ide --addr 127.0.0.1:{port}`). Interiors are started with grove's own
   directory first on the `PATH`, so this finds the `ide` built next to
   `grove`.
+- **agent**: grove's page for a chat with an agent that speaks ACP, one
+  section a session, offered for each agent a manifest declares (see
+  [Agents over ACP](#agents-over-acp)).
 
 The others come from manifests, the user's (`$XDG_CONFIG_HOME/grove/interiors.toml`,
 else `~/.config/grove/interiors.toml`) and then the repository's
@@ -361,9 +367,14 @@ else `~/.config/grove/interiors.toml`) and then the repository's
 both have. A manifest can replace the `ide` entry, not the terminal's:
 
 ```toml
-[interior.vscode]
-mode  = "per-worktree"
-start = "code-server --auth none --bind-addr 127.0.0.1:{port} {worktree}"
+[agent.claude]
+acp = "npx -y @agentclientprotocol/claude-agent-acp"
+
+[agent.codex]
+acp = "npx -y @agentclientprotocol/codex-acp"
+
+[agent.opencode]
+acp = "opencode acp"
 
 [interior.notebook]
 mode  = "shared"               # one process for every idea
@@ -371,6 +382,10 @@ start = "jupyter lab --no-browser --port {port}"
 open  = "{url}/lab/tree/{idea}"
 ```
 
+- `[agent.<name>]` has just `acp`: the command that runs the agent speaking
+  ACP on its stdio, with the shell, in the idea's worktree. An agent is
+  listed with the interiors (mode `agent`) and opens in grove's agent page.
+  A name is an interior's or an agent's, not both.
 - `mode`: `per-worktree` (the default) starts a process for each idea, in
   its worktree; `shared` starts one, in the main worktree, for every idea.
 - `start` runs with the shell. With `{port}` in it, grove picks a free port
@@ -385,6 +400,90 @@ open  = "{url}/lab/tree/{idea}"
 An interior must allow framing by grove's origin (no `X-Frame-Options:
 deny` or `frame-ancestors` that leaves it out).
 
+### Agents over ACP
+
+An agent section is a chat with any agent that speaks
+[ACP](https://agentclientprotocol.com), the Agent Client Protocol:
+JSON-RPC, a message a line, over the stdio of a process grove starts. One
+bridge in grove serves every agent, and one page (`web/grove_agent.html`,
+at `/agent`) shows the chat: the agent's messages and thinking, its tool
+calls with their diffs and output, its plan, permission prompts, the
+session's mode, a **Stop** button that cancels the turn, and the box to
+type in, which stays open while a turn runs.
+
+- **One process per agent per idea**, in its worktree, with grove's
+  environment as interiors have it (`$GROVE_BIN`, `$GROVE_URL`,
+  `$GROVE_TOKEN`, grove's directory first on the `PATH`), started when a
+  section first needs it and initialized (ACP version 1; grove offers
+  `fs` and no terminals). **Each section is a session** on it: a new one
+  (`session/new`) when the section is opened from the picker, its id then
+  kept in the section, in the idea's metadata (`session` in its
+  `[[sections]]`). Opening the section again after grove restarts, or after
+  the agent exits, starts the agent and loads the session
+  (`session/load`), which replays the chat: the same for every agent, with
+  no session files to search and no resume command lines. An agent that
+  can't load sessions (no `loadSession`) says so instead. The process
+  stops when its idea is discarded or merged, or with grove: a turn cut off
+  mid tool call isn't carried on. An idea branched from one starts fresh
+  chats in its sections.
+- **The stream.** The page reads only the bridge's stream of its session,
+  by long polling from an offset as terminals are read: what the agent
+  sends (its `session/update`s, permission requests and answers) and what
+  was sent to it (prompts, answers). A reload reads it from the start, so
+  the chat, and a permission request still waiting, are there again. A new
+  process starts a new stream (its `epoch`).
+- **Permissions.** The agent decides what needs asking (for Claude, its
+  mode and its allow and deny rules); grove relays. A request shows in its
+  section with the agent's options (allow once, allow always, reject once,
+  reject always) and turns the node amber with what it wants to do; the
+  turn waits for the answer. Stopping the turn answers it as cancelled, as
+  ACP asks. A restart of grove cancels it, as the agent stops with grove.
+  The session's modes (for Claude: Manual, Accept edits, Plan, Auto) are
+  offered in a picker.
+- **Files.** grove answers `fs/read_text_file` and `fs/write_text_file`
+  itself, for absolute paths inside the idea's worktree only, once
+  symlinks are resolved; anything else is turned down. It offers no
+  terminals (`terminal/*`, turned down too, as are requests it doesn't
+  know): agents run commands themselves and the page shows their output
+  in the tool call. Otherwise grove enforces only what it does already:
+  the agent has `$GROVE_TOKEN`, so it can't merge, discard or `unview
+  --yes`.
+- **Status without hooks.** The bridge sets the node's status itself:
+  **working** while a turn runs, **attention** on a permission request, an
+  error, a refusal or the agent exiting mid-turn, **done** when the last
+  turn ends (its message the stop reason when that isn't the turn simply
+  ending, such as `cancelled`). No hooks to set up for ACP agents.
+
+**Behaviours.** The bridge is split so its logic can later be a wasm
+module or a plugin. The I/O is native (`src/grove/acp_io.rs`, behind the
+`Acp` interface in `acp.sys`): the processes, the framing, the long poll and
+the metadata. The behaviours are pure (`src/grove/acp_leaf.rs`, behind the
+`Behaviour` interface in `behaviours.sys`): one hook, `on_message(direction,
+msg, state) → (state, [msg])`, JSON in and out, the state passed in and
+given back, no I/O. Every message passes it, in order, on one pump per
+process, in (from the agent) and out (to it); it can pass a message on,
+drop or change it, answer it, or emit grove events such as `{"grove":
+"status", ...}`. There's one behaviour so far, built in: the status above.
+
+The page's routes, with the session's token, only where terminals are
+offered:
+
+- `POST /api/acp/open {idea, agent, session}`: the section's session (a new
+  one for `""`), started or loaded as above; answers `{session, modes,
+  agent, load}`.
+- `GET /api/acp/read?idea=&agent=&session=&from=&epoch=`: the stream from an
+  offset, waiting up to 20 s for something: `{events: [{dir, msg}], next,
+  epoch, closed}`.
+- `POST /api/acp/prompt {idea, agent, session, text}`, `/api/acp/cancel
+  {idea, agent, session}`, `/api/acp/permission {idea, agent, session, id,
+  option}` (`""` cancels it) and `/api/acp/mode {idea, agent, session,
+  mode}`.
+
+Not yet: continuing a session started elsewhere (a `claude` in a
+terminal), since nothing in ACP says whether another program has it open;
+terminals (`terminal/*`); agents that outlive grove; elicitation and ACP's
+unstable methods; more behaviours, and chaining them.
+
 ### Messages
 
 Interiors and grove may talk by `postMessage`, all optional, each message
@@ -395,7 +494,7 @@ carrying `grove: 1`:
   `focus`.
 - **interior → grove:** `ready`; `title` {title} for its header;
   `attention` {message}, a dot on its header and its idea's node until it's
-  looked at; `run` {cmd}, typed into one of the idea's terminals as
+  looked at; `session` {session}, from the agent page, kept in its section; `run` {cmd}, typed into one of the idea's terminals as
   `grove run` does (see below); `keys` {code, alt, shift, ctrl, meta} for the
   shortcuts it didn't use.
 
@@ -508,6 +607,8 @@ agent routes take, not grove's other writes.
 
 ### Status from agents' hooks
 
+An agent in an agent section needs no hooks (see
+[Agents over ACP](#agents-over-acp)); these are for one in a terminal.
 grove has nothing specific to any agent: `grove status` is a plain command.
 An agent tool with hooks can call it at the right moments, guarded by
 `$GROVE_URL` so it does nothing outside grove. For Claude Code, this has
@@ -588,7 +689,7 @@ Compare, merging into an idea rather than its top, ship, and restacking
 onto a tracked branch (#26); restoring terminals after a restart, resume
 rules for agent CLIs, and idle stops (#27); terminals that keep running
 across a restart (#31); and the inbox (#29). Terminals die with grove for
-now. There's no MCP server: agents work the tree with the commands above.
+now, and so do agents' processes, though their chats load again. There's no MCP server: agents work the tree with the commands above.
 
 Writes need the per-run token the page is served with. Terminals and
 interiors, which run commands, are offered only when grove listens on a
