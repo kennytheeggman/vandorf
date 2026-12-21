@@ -1493,3 +1493,36 @@ pub fn deleted_text(branch: Str, local: ResString, remote: ResString) -> Result<
     }
     Ok(out.into())
 }
+
+/// The pull requests of prs whose base is branch.
+pub fn stacked_on(prs: List<Pr>, branch: Str) -> Result<List<Pr>, String> {
+    Ok(prs.into_iter().filter(|p| p.base == branch).collect())
+}
+
+/// What moving the pull requests stacked on a merged one did: those moved
+/// from head now merge into base; any that couldn't be listed or moved, and
+/// that head is kept on the remote so they stay open. "" for none.
+pub fn retargeted_text(
+    head: Str,
+    base: Str,
+    moved: List<i64>,
+    failed: List<Str>,
+) -> Result<Str, String> {
+    let mut out = String::new();
+    if !moved.is_empty() {
+        let ns: Vec<String> = moved.iter().map(|n| format!("#{n}")).collect();
+        out.push_str(&format!(
+            "; {} now {} into {base}",
+            ns.join(", "),
+            if moved.len() == 1 { "merges" } else { "merge" }
+        ));
+    }
+    if !failed.is_empty() {
+        let why: Vec<&str> = failed.iter().map(|f| &**f).collect();
+        out.push_str(&format!(
+            "; couldn't move what's stacked on {head} ({}), so {head} is kept on the remote: deleting it would close them",
+            why.join("; ")
+        ));
+    }
+    Ok(out.into())
+}

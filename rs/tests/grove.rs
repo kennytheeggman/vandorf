@@ -928,6 +928,9 @@ fn opening_and_merging_pull_requests() {
     w("pr-view-9", &gh_pr(9, "try-a-cache", "main", "me", "OPEN"));
     // Merging on GitHub: the branch lands on main.
     w("pr-merge-9.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/try-a-cache\n", origin.display()));
+    // #10 is stacked on #9; asked for those into try-a-cache, gh gives it.
+    w("pr-list.sh", &format!("case \"$*\" in *'--base try-a-cache'*) echo '[{}]';; *) echo '[]';; esac\n", gh_pr(10, "on-cache", "try-a-cache", "me", "OPEN")));
+    w("pr-edit-10", "");
     let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
     let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
     let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
@@ -978,6 +981,10 @@ fn opening_and_merging_pull_requests() {
     let r = post("/api/prs/merge", r#"{"id": "pr@9", "method": "rebase"}"#);
     assert!(r.contains("merged #9 (rebase) on GitHub: #9 (PR 9) was merged into main; its idea moved to main"), "{r}");
     assert!(!r.contains("kept here") && !r.contains("wasn't deleted"), "{r}");
+    // The pull request stacked on it moved onto main before its base went.
+    assert!(r.contains("; #10 now merges into main"), "{r}");
+    let log = std::fs::read_to_string(gh.join("log")).unwrap();
+    assert!(log.contains("pr list --base try-a-cache --state open") && log.contains("\npr-edit-10 pr edit 10 --base main\n"), "{log}");
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
     assert!(git(&dir, &["ls-remote", "--heads", "origin", "try-a-cache"]).is_empty());
     assert!(!wa.exists() && !common.join("grove/prs/9.toml").exists());
@@ -1008,7 +1015,8 @@ fn pull_requests_from_the_command_line() {
     let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
     w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
     w("api-user", "me\n");
-    w("pr-list", &format!("[{}]", gh_pr(7, "feat", "main", "alice", "OPEN")));
+    // #8 is stacked on #7, and gh can't move it (no pr-edit-8).
+    w("pr-list.sh", &format!("case \"$*\" in *'--base feat'*) echo '[{}]';; *) echo '[{}]';; esac\n", gh_pr(8, "feat2", "feat", "me", "OPEN"), gh_pr(7, "feat", "main", "alice", "OPEN")));
     w("pr-view-7", &gh_pr(7, "feat", "main", "alice", "OPEN"));
     w("pr-checkout-7.sh", "git fetch -q origin feat && git checkout -q feat && git branch -q -u origin/feat\n");
     w("pr-merge-7.sh", &format!("git --git-dir={} update-ref refs/heads/main refs/heads/feat\n", origin.display()));
@@ -1063,6 +1071,12 @@ fn pull_requests_from_the_command_line() {
     assert!(!ok && out.contains("merging is left to people"), "{out}");
     let (ok, out) = grove(&dir, &env, &["merge", "#7", "--method", "squash"]);
     assert!(ok && out.starts_with("merged #7 (squash) on GitHub: #7 (PR 7) was merged into main; its idea moved to main"), "{out}");
+    // #8 couldn't move onto main, so feat stays, here and on the remote:
+    // deleting it would close #8.
+    assert!(out.contains("couldn't move what's stacked on feat (#8: fake gh: nothing for pr-edit-8), so feat is kept on the remote"), "{out}");
+    assert!(std::fs::read_to_string(gh.join("log")).unwrap().contains("\npr-edit-8 pr edit 8 --base main\n"));
+    assert!(!git(&dir, &["ls-remote", "--heads", "origin", "feat"]).is_empty());
+    assert!(!git(&dir, &["rev-parse", "--verify", "--quiet", "refs/heads/feat"]).is_empty());
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "origin/main"]));
     let (ok, out) = grove(&dir, &env, &["list"]);
     assert!(ok && out.starts_with("* HEAD        main  (main)\n    ") && out.contains(" kid") && !out.contains("#7"), "{out}");
