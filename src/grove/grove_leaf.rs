@@ -185,6 +185,11 @@ pub(super) fn sections_of(t: &toml::Table) -> List<Section> {
                 interior: x.get("interior")?.as_str()?.into(),
                 expanded: x.get("expanded").and_then(|v| v.as_bool()).unwrap_or(true),
                 term: x.get("term").and_then(|v| v.as_integer()).unwrap_or(0),
+                session: x
+                    .get("session")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
             })
         })
         .collect()
@@ -200,6 +205,9 @@ pub(super) fn sections_toml(xs: &List<Section>) -> String {
             x.expanded,
             x.term
         ));
+        if !x.session.is_empty() {
+            out.push_str(&format!("session = {}\n", quoted(&x.session)));
+        }
     }
     out
 }
@@ -279,7 +287,7 @@ pub fn str_or(j: Json, key: Str, d: Str) -> Result<Str, String> {
 }
 
 /// Reads the "sections" array of a request: each an object with "interior",
-/// and optionally "expanded" and "term".
+/// and optionally "expanded", "term" and "session".
 pub fn parse_sections(j: Json) -> Result<ResSectionList, String> {
     let bad = |msg: &str| Ok(ResSectionList::Err(no_span(msg.into())));
     let Some(Json::Arr(xs)) = field(&j, "sections") else {
@@ -300,18 +308,37 @@ pub fn parse_sections(j: Json) -> Result<ResSectionList, String> {
             Some(Json::Num(n)) => *n,
             Some(_) => return bad(&format!("sections[{i}]: term isn't an integer")),
         };
+        let session = match field(x, "session") {
+            None | Some(Json::Null) => s(""),
+            Some(Json::Str(x)) => x.clone(),
+            Some(_) => return bad(&format!("sections[{i}]: session isn't a string")),
+        };
         out.push(Section {
             interior: interior.clone(),
             expanded,
             term,
+            session,
         });
     }
     Ok(ResSectionList::Ok(out.into()))
 }
 
 /// Sections for a new idea branched from one with these: the same interiors,
-/// expanded as they were, with no terminals yet.
+/// expanded as they were, with no terminals or agent sessions yet.
 pub fn fresh_sections(xs: List<Section>) -> Result<List<Section>, String> {
+    Ok(xs
+        .iter()
+        .map(|x| Section {
+            term: 0,
+            session: s(""),
+            ..x.clone()
+        })
+        .collect())
+}
+
+/// Sections once their terminals have stopped: the same, with no terminals,
+/// keeping agents' sessions, which load again when the idea is restored.
+pub fn stopped_sections(xs: List<Section>) -> Result<List<Section>, String> {
     Ok(xs
         .iter()
         .map(|x| Section {
@@ -322,11 +349,12 @@ pub fn fresh_sections(xs: List<Section>) -> Result<List<Section>, String> {
 }
 
 /// Maps a path to the grove page served there: "grove" for /, "grove-term"
-/// for /terminal, "" for any other.
+/// for /terminal, "grove-agent" for /agent, "" for any other.
 pub fn grove_page(path: Str) -> Result<Str, String> {
     Ok(s(match &*path {
         "/" => "grove",
         "/terminal" => "grove-term",
+        "/agent" => "grove-agent",
         _ => "",
     }))
 }
@@ -335,11 +363,15 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
     Json::Arr(
         xs.iter()
             .map(|x| {
-                obj(vec![
+                let mut fs = vec![
                     ("interior", Json::Str(x.interior.clone())),
                     ("expanded", Json::Bool(x.expanded)),
                     ("term", Json::Num(x.term)),
-                ])
+                ];
+                if !x.session.is_empty() {
+                    fs.push(("session", Json::Str(x.session.clone())));
+                }
+                obj(fs)
             })
             .collect(),
     )
@@ -585,34 +617,63 @@ pub fn built_ins(_n: i64) -> Result<List<Interior>, String> {
     .into())
 }
 
-/// Reads a manifest's [interior.<name>] tables; an error names the file.
+/// Reads a manifest's [interior.<name>] and [agent.<name>] tables; an error
+/// names the file. An agent is an interior of mode agent, its start the
+/// command that runs it speaking ACP on its stdio, shown by grove's agent
+/// page.
 pub fn parse_interiors(text: Str, file: Str) -> Result<ResInteriorList, String> {
     let bad = |msg: String| Ok(ResInteriorList::Err(no_span(format!("{file}: {msg}"))));
     let t: toml::Table = match text.parse() {
         Ok(t) => t,
         Err(e) => return bad(e.to_string()),
     };
-    let mut out = vec![];
+    let mut out: Vec<Interior> = vec![];
     for (k, v) in &t {
-        if k != "interior" {
-            return bad(format!("unknown table `{k}`, expected `interior`"));
+        if k != "interior" && k != "agent" {
+            return bad(format!(
+                "unknown table `{k}`, expected `interior` or `agent`"
+            ));
         }
         let Some(tables) = v.as_table() else {
-            return bad("`interior` must be a table of interiors, [interior.<name>]".into());
+            return bad(format!("`{k}` must be a table of {k}s, [{k}.<name>]"));
         };
         for (name, x) in tables {
             let Some(x) = x.as_table() else {
-                return bad(format!("interior.{name} must be a table"));
+                return bad(format!("{k}.{name} must be a table"));
             };
+            if out.iter().any(|y| *y.name == **name) {
+                return bad(format!("`{name}` is both an interior and an agent"));
+            }
             let get = |key: &str| -> Result<Option<&str>, String> {
                 match x.get(key) {
                     None => Ok(None),
                     Some(v) => v
                         .as_str()
                         .map(Some)
-                        .ok_or_else(|| format!("interior.{name}.{key} must be a string")),
+                        .ok_or_else(|| format!("{k}.{name}.{key} must be a string")),
                 }
             };
+            if k == "agent" {
+                if let Some(key) = x.keys().find(|key| key.as_str() != "acp") {
+                    return bad(format!("agent.{name}: unknown key `{key}`, expected `acp`"));
+                }
+                let acp = match get("acp") {
+                    Ok(Some(a)) if !a.trim().is_empty() => a,
+                    Ok(_) => {
+                        return bad(format!(
+                            "agent.{name} needs `acp`, the command that runs it speaking ACP"
+                        ));
+                    }
+                    Err(e) => return bad(e),
+                };
+                out.push(Interior {
+                    name: s(name),
+                    mode: s("agent"),
+                    start: s(acp),
+                    open: format!("/agent?idea={{idea}}&agent={}", url_encode(name)).into(),
+                });
+                continue;
+            }
             for key in x.keys() {
                 if !matches!(key.as_str(), "mode" | "start" | "open") {
                     return bad(format!(
@@ -1311,6 +1372,7 @@ pub fn with_terminal(xs: List<Section>, term: i64) -> Result<List<Section>, Stri
             interior: s("terminal"),
             expanded: true,
             term,
+            session: s(""),
         }),
     }
     Ok(v.into())

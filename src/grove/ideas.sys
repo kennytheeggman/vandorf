@@ -257,7 +257,7 @@ proc DiscardIdea(s: { repo: Repo, id: string }): Res<string> {
 		Err(e) -> id(Err(GroveErr(msg = "cannot discard " + DiscardIdea.s.id + ": " + e.msg)))
 	};
 	Interiors.Stop for each (I.sections) -> Term.Kill(id = this.term) as Killed;
-	Killed collect each (Killed) -> SaveIdea(s = { repo = DiscardIdea.s.repo, idea = { ..I, status = "discarded", sections = FreshSections(xs = I.sections) } });
+	Killed collect each (Killed) -> SaveIdea(s = { repo = DiscardIdea.s.repo, idea = { ..I, status = "discarded", sections = StoppedSections(xs = I.sections) } });
 }
 
 // Restores a discarded idea, or one whose worktree was removed outside
