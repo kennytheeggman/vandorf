@@ -1208,6 +1208,30 @@ fn map_layout() {
     );
 }
 
+/// What the page adopts into a view built before grove added to the idea's
+/// sections: an agent's session `grove acp` started there, so the view's
+/// next save doesn't delete it on the server, unless the view has it or it
+/// was closed there. grove_adopt.js checks it with node; without node the
+/// test says so and passes.
+#[test]
+fn adopt_sections() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let page = here.join("../web/grove.html");
+    let out = match Command::new("node").arg(here.join("tests/grove_adopt.js")).arg(&page).output() {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("adopt_sections: skipped, no node ({e})");
+            return;
+        }
+    };
+    assert!(
+        out.status.success(),
+        "grove_adopt.js:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// A terminal is its worktree's: /api/term/mine lists the terminals grove
 /// opened in a node's worktree, and no other node's, so a section's id kept
 /// from before grove restarted (ids start again) never reattaches it to
