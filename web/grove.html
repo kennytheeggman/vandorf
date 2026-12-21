@@ -29,7 +29,12 @@ body{ background:var(--app) }
 #map{ position:absolute; inset:0; width:100%; height:100%; display:block }
 .e{ fill:none; stroke:var(--mut); stroke-opacity:.42; stroke-width:1.4; stroke-linecap:round }
 .e.path{ stroke:var(--accent); stroke-opacity:.9; stroke-width:2 }
+/* How an idea follows its parent: behind and in the queue, dotted; behind
+   and waiting for it to be idle, yellow and broken; behind with a conflict,
+   red and broken. */
 .e.behind{ stroke-dasharray:2 4 }
+.e.waiting{ stroke:var(--dirty); stroke-opacity:.85; stroke-dasharray:7 5 }
+.e.conflict{ stroke:var(--err); stroke-opacity:.85; stroke-dasharray:7 5 }
 .e.gone{ stroke-opacity:.18 }
 /* A pull request whose base is neither HEAD's branch nor a viewed one's
    hangs from HEAD loosely. */
@@ -62,12 +67,20 @@ body{ background:var(--app) }
 .n.seen .dot{ fill:var(--seen); stroke:var(--seen) }
 .n.att .dot{ fill:var(--dirty); stroke:var(--dirty) }
 .n.att .halo{ fill:var(--dirty); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
+/* A conflict with its parent (or HEAD diverged from its upstream): red, a
+   quieter red once someone has shown it. HEAD waiting to fast-forward: a
+   yellow ring. */
+.n.conflict .dot, .n.head.conflict .dot{ fill:var(--err); stroke:var(--err) }
+.n.conflict .halo{ fill:var(--err); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
+.n.conflict.quiet .dot{ opacity:.55 }
+.n.conflict.quiet .halo{ animation:none; opacity:0 }
+.n.head.waiting .crown{ stroke:var(--dirty); opacity:1 }
 .n.working .spin{ opacity:1; animation:spin 1.1s linear infinite }
 .n.gone .dot{ fill:var(--bar); stroke-dasharray:2 2; opacity:.45 }
 .n.merged .dot{ fill:var(--bar); stroke:var(--ok); opacity:.7 }
 @keyframes spin{ to{ transform:rotate(360deg) } }
 @keyframes pulse{ 0%{ opacity:.5; transform:scale(.55) } 100%{ opacity:0; transform:scale(1.7) } }
-@media (prefers-reduced-motion: reduce){ .n.working .spin{ animation-duration:4s } .n.att .halo{ animation:none; opacity:.25 } }
+@media (prefers-reduced-motion: reduce){ .n.working .spin{ animation-duration:4s } .n.att .halo, .n.conflict .halo{ animation:none; opacity:.25 } }
 #foot{ border-top:1px solid var(--line); padding:6px 10px; font-size:12px; color:var(--mut); flex:none; overflow:hidden }
 #foot b{ color:var(--ink); font-weight:600; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #foot code{ font:11px var(--mono) }
@@ -79,6 +92,7 @@ body{ background:var(--app) }
 #tip .pill{ font:600 10px/1 var(--mono); letter-spacing:.06em; padding:3px 5px; border-radius:3px; background:var(--accent); color:var(--accent-ink) }
 #tip .t-state{ margin-top:3px; display:flex; align-items:center; gap:6px }
 #tip .t-state i{ width:7px; height:7px; border-radius:50%; flex:none; background:var(--mut) }
+#tip .t-state.conflict i{ background:var(--err) } #tip .t-state.waiting i{ background:var(--dirty) }
 #tip .t-state.working i{ background:var(--accent) } #tip .t-state.att i{ background:var(--dirty) } #tip .t-state.done i{ background:var(--ok) } #tip .t-state.seen i{ background:var(--seen) }
 #tip .t-state.merged i{ background:none; border:1.5px solid var(--ok) } #tip .t-state.gone i{ background:none; border:1.5px dashed var(--mut) }
 #tip .t-msg{ color:var(--ink); margin-top:2px; white-space:pre-wrap }
@@ -509,7 +523,10 @@ function onPath(id){ for (var p = byId[cur]; p && p.id !== ''; p = byId[parentOf
 function stateOf(i){
   if (i.status === 'merged') return 'merged';
   if (i.status === 'discarded') return 'gone';
-  if (i.rebasing || i.rebaseFailure || attention[i.id]) return 'att';
+  // A conflict counts as attention, but is red: amber is only an agent (or
+  // an interior) asking for it.
+  if (i.follow && i.follow.state === 'conflict') return i.follow.seen ? 'conflict quiet' : 'conflict';
+  if (attention[i.id]) return 'att';
   if (i.agent && i.agent.state === 'working') return 'working';
   // A done report once seen looks idle: 'cleared' has no style of its own.
   if (i.agent && i.agent.state === 'done') return i.agent.seen ? 'cleared' : 'done';
@@ -563,7 +580,9 @@ function drawTree(){
     var st = stateOf(i);
     x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : '') + (id === cur ? ' on' : '') + (st ? ' ' + st : ''));
     var arc = x.g.querySelector('.arc'); if (arc) arc.setAttribute('class', 'arc' + (i.checks ? ' ' + i.checks : ''));
-    if (x.e) x.e.setAttribute('class', 'e' + (onPath(id) ? ' path' : '') + (i.behind ? ' behind' : '') + (i.loose ? ' loose' : '') + (st === 'gone' || st === 'merged' ? ' gone' : ''));
+    var fs = i.follow ? i.follow.state : '';
+    if (x.e) x.e.setAttribute('class', 'e' + (onPath(id) ? ' path' : '') + (fs === 'conflict' || fs === 'waiting' ? ' ' + fs : i.behind ? ' behind' : '') + (i.loose ? ' loose' : '') + (st === 'gone' || st === 'merged' ? ' gone' : ''));
+    if (isHead(i)) x.g.classList.toggle('waiting', fs === 'waiting');
     x.parent = parentOf(i);
   });
   if (hovered !== null){
@@ -677,20 +696,29 @@ function tip(e, i){
   if (isPr(i)) name.appendChild(el('span', 't-num', '#' + i.number));
   name.appendChild(el('span', '', isPr(i) ? i.title : i.name));
   t.appendChild(name);
-  var st = stateOf(i), parent = byId[parentOf(i)], top = topOf(i);
+  var st = stateOf(i), parent = byId[parentOf(i)], top = topOf(i), f = i.follow;
+  var onto = parent ? labelOf(parent) : 'its parent';
   var what = {
     merged: 'Merged into ' + (top ? labelOf(top) : 'HEAD'),
     gone: 'Discarded',
-    att: i.rebasing ? 'Rebase stopped on a conflict' : i.rebaseFailure ? 'Rebase failed' : 'Needs attention',
+    conflict: isHead(i) ? 'Not following its upstream' : i.rebasing ? 'Rebase stopped on a conflict' : 'Conflicts with ' + onto,
+    'conflict quiet': isHead(i) ? 'Not following its upstream (seen)' : i.rebasing ? 'Rebase stopped on a conflict (seen)' : 'Conflicts with ' + onto + ' (seen)',
+    att: 'Needs attention',
     working: 'Working',
     done: 'Done',
     seen: 'Attention (seen)',
     cleared: 'Done (seen)'
   }[st] || (isHead(i) ? (i.branch ? 'HEAD: ideas branch from it and merge into it' : 'HEAD is detached: ideas branch from it, but nothing merges into it') :
     isPr(i) ? (i.draft ? 'Draft pull request' : 'Pull request') + (i.name !== i.title ? ' “' + i.name + '” here' : '') :
-    i.behind ? 'Behind ' + (parent ? labelOf(parent) : 'its parent') + ': rebase it' : 'Idle');
-  var line = el('div', 't-state ' + st); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
-  var msg = i.rebaseFailure || attention[i.id] || (i.agent && i.agent.message) || '';
+    f && f.state === 'waiting' ? 'Behind ' + onto + ': waiting' :
+    f && f.state === 'queued' ? 'Behind ' + onto + ': in the queue' :
+    i.behind ? 'Behind ' + onto + ': rebase it' : 'Idle');
+  if (isHead(i) && f && f.state === 'waiting') what = 'Not fast-forwarded to its upstream yet';
+  var line = el('div', 't-state ' + (st || (f && f.state === 'waiting' ? 'waiting' : ''))); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
+  // Why it's behind, in words: waiting for the agent to finish, waiting for
+  // uncommitted changes, conflicts in: a.rs, b.rs, HEAD has diverged from ...
+  if (f && f.state !== 'queued' && f.state !== 'behind') t.appendChild(el('div', 't-msg', f.why));
+  var msg = attention[i.id] || (i.agent && i.agent.message) || '';
   if (msg) t.appendChild(el('div', 't-msg', msg));
   if (isPr(i)){
     var row = function(k, v, cls){ var d = el('div', 't-row'); if (cls !== undefined){ d.appendChild(el('i', 'chk ' + cls)); } d.appendChild(el('b', '', k)); d.appendChild(el('span', '', v)); t.appendChild(d); };
@@ -1089,10 +1117,16 @@ function show(id){
    reloads, until its agent says something new. */
 function see(id){
   var i = byId[id];
-  if (!i || !i.agent || (i.agent.state !== 'done' && i.agent.state !== 'attention') || i.agent.seen) return;
-  i.agent.seen = true;
-  api('/api/ideas/seen', { id: id, report: i.agent.report }).catch(function(e){
-    i.agent.seen = false;
+  if (!i) return;
+  var report = !!i.agent && (i.agent.state === 'done' || i.agent.state === 'attention') && !i.agent.seen;
+  // A conflict, too, turns quieter once shown.
+  var conflict = !!i.follow && i.follow.state === 'conflict' && !i.follow.seen;
+  if (!report && !conflict) return;
+  if (report) i.agent.seen = true;
+  if (conflict) i.follow.seen = true;
+  api('/api/ideas/seen', { id: id, report: report ? i.agent.report : -1 }).catch(function(e){
+    if (report) i.agent.seen = false;
+    if (conflict) i.follow.seen = false;
     drawTree();
     toast(String(e.message || e));
   });
