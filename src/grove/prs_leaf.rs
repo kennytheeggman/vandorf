@@ -422,6 +422,14 @@ pub fn pr_fields(_n: i64) -> Result<Str, String> {
     ))
 }
 
+/// The number of the open pull request (in open) whose branch base is, for
+/// the pull request number, which isn't its own base; 0 if none's is.
+fn base_pr_of(open: &List<Pr>, base: &str, number: i64) -> i64 {
+    open.iter()
+        .find(|q| *q.head == *base && !q.cross && q.number != number)
+        .map_or(0, |q| q.number)
+}
+
 /// A viewed pull request with fresh details from gh (its title, base, checks
 /// and the rest), keeping its name (unless that was its old title), sections
 /// and local branch; base_pr is the number of the open pull request (in open)
@@ -432,10 +440,7 @@ pub fn refreshed(p: Pr, fresh: Pr, open: List<Pr>) -> Result<Pr, String> {
     } else {
         p.name.clone()
     };
-    let base_pr = open
-        .iter()
-        .find(|q| q.head == fresh.base && !q.cross && q.number != p.number)
-        .map_or(0, |q| q.number);
+    let base_pr = base_pr_of(&open, &fresh.base, p.number);
     Ok(Pr {
         id: p.id,
         number: p.number,
@@ -1492,6 +1497,30 @@ pub fn deleted_text(branch: Str, local: ResString, remote: ResString) -> Result<
         ));
     }
     Ok(out.into())
+}
+
+/// Those of the viewed pull requests prs whose numbers are in moved, with
+/// base as their base, and base_pr the number of the open pull request (in
+/// open) whose branch that is, 0 if none's is or open is an error.
+pub fn onto_base(
+    prs: List<Pr>,
+    moved: List<i64>,
+    base: Str,
+    open: ResPrList,
+) -> Result<List<Pr>, String> {
+    let open = match open {
+        ResPrList::Ok(xs) => xs,
+        ResPrList::Err(_) => List::default(),
+    };
+    Ok(prs
+        .iter()
+        .filter(|p| moved.contains(&p.number))
+        .map(|p| Pr {
+            base: base.clone(),
+            base_pr: base_pr_of(&open, &base, p.number),
+            ..p.clone()
+        })
+        .collect())
 }
 
 /// The pull requests of prs whose base is branch.

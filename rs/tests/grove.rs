@@ -1181,6 +1181,89 @@ fn opening_and_merging_pull_requests() {
     let _ = std::fs::remove_dir_all(&gh);
 }
 
+/// Merging a pull request through grove, from the page and from the command
+/// line, hangs the viewed ones stacked on it from their new base at once,
+/// with no refresh in between.
+#[test]
+fn merging_rehangs_the_pull_requests_stacked_on_it() {
+    let dir = repo_named("grove-rehang-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-rehang-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    // main <- low (#5) <- feat (#7) <- feat2 (#8), feat3 (#9) and feat4
+    // (#10); all but #10 are viewed.
+    let push = |branch: &str, from: &str| {
+        git(&dir, &["checkout", "-qb", branch, from]);
+        std::fs::write(dir.join(format!("{branch}.txt")), "x\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", branch]);
+        git(&dir, &["push", "-q", "origin", branch]);
+    };
+    push("low", "main");
+    push("feat", "low");
+    push("feat2", "feat");
+    push("feat3", "feat");
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "low", "feat", "feat2", "feat3"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    let open = |n: i64, head: &str, base: &str| gh_pr(n, head, base, "me", "OPEN");
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    for (n, head, base) in [(5, "low", "main"), (7, "feat", "low"), (8, "feat2", "feat"), (9, "feat3", "feat")] {
+        w(&format!("pr-view-{n}"), &open(n, head, base));
+    }
+    w("pr-list.sh", &format!(
+        "case \"$*\" in\n*'--base feat '*) echo '[{},{},{}]';;\n*'--base low '*) echo '[{}]';;\n*'--head low '*) echo '[{}]';;\n*) echo '[]';;\nesac\n",
+        open(8, "feat2", "feat"), open(9, "feat3", "feat"), open(10, "feat4", "feat"), open(8, "feat2", "low"), open(5, "low", "main"),
+    ));
+    let land = |from: &str, to: &str| format!("git --git-dir={} update-ref refs/heads/{to} refs/heads/{from}\n", origin.display());
+    w("pr-merge-7.sh", &land("feat", "low"));
+    w("pr-merge-5.sh", &land("low", "main"));
+    // gh can't move #9: there's no pr-edit-9.
+    w("pr-edit-8", "");
+    w("pr-edit-10", "");
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let post = |path: &str, body: &str| call(port, "POST", path, &token, body).1;
+    // A pull request's name, base, basePr, parent and whether it's loose, as
+    // the map has them; None if it isn't on the map.
+    let node = |id: &str| {
+        let tree: serde_json::Value = serde_json::from_str(&call(port, "GET", "/api/ideas", "", "").1).unwrap();
+        let n = tree["ideas"].as_array().unwrap().iter().find(|n| n["id"] == id)?.clone();
+        let s = |k: &str| n[k].as_str().unwrap().to_string();
+        Some((s("name"), s("base"), n["basePr"].as_i64().unwrap(), s("parent"), n["loose"].as_bool().unwrap()))
+    };
+    let at = |name: &str, base: &str, base_pr: i64, parent: &str, loose: bool| Some((name.to_string(), base.to_string(), base_pr, parent.to_string(), loose));
+    for n in [5, 7, 8, 9] {
+        assert_eq!(post("/api/prs/view", &format!(r#"{{"number": {n}}}"#)), format!(r#"{{"id":"pr@{n}","ok":true}}"#));
+    }
+    assert!(post("/api/ideas/rename", r#"{"id": "pr@8", "name": "mine"}"#).contains(r#""ok":true"#));
+    assert_eq!(node("pr@8"), at("mine", "feat", 0, "pr@7", false));
+
+    // From the page: #8 hangs from #5, keeping its name here. #9 couldn't be
+    // moved, so it keeps its base, and #10 doesn't become viewed.
+    let r = post("/api/prs/merge", r#"{"id": "pr@7", "method": "squash"}"#);
+    assert!(r.contains("merged #7 (squash)") && r.contains("; #8, #10 now merge into low") && r.contains("(#9: fake gh"), "{r}");
+    assert_eq!(node("pr@7"), None);
+    assert_eq!(node("pr@8"), at("mine", "low", 5, "pr@5", false));
+    assert_eq!(node("pr@9"), at("PR 9", "feat", 0, "", true));
+    assert_eq!(node("pr@10"), None);
+    assert!(!common.join("grove/prs/10.toml").exists());
+
+    // From the command line: #8 hangs from HEAD.
+    let env = [("PATH", path.as_str()), ("FAKE_GH", gh.to_str().unwrap())];
+    let (ok, out) = grove(&dir, &env, &["merge", "#5", "--method", "squash"]);
+    assert!(ok && out.contains("; #8 now merges into main"), "{out}");
+    assert_eq!(node("pr@5"), None);
+    assert_eq!(node("pr@8"), at("mine", "main", 0, "", false));
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
 #[test]
 fn pull_requests_from_the_command_line() {
     let dir = repo_named("grove-prcli-test");
