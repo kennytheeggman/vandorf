@@ -535,7 +535,7 @@ agent's name.
   environment as interiors have it (`$GROVE_BIN`, `$GROVE_URL`,
   `$GROVE_TOKEN`, grove's directory first on the `PATH`), started when a
   section first needs it and initialized (ACP version 1; grove offers
-  `fs` and no terminals). **Each section is a session** on it: a new one
+  `fs`, no terminals, and `session.compaction`). **Each section is a session** on it: a new one
   (`session/new`) when the section is opened from the picker, its id then
   kept in the section, in the idea's metadata (`session` in its
   `[[sections]]`). Opening the section again after grove restarts, or after
@@ -583,6 +583,11 @@ agent's name.
   was sent to it (prompts, answers). A reload reads it from the start, so
   the chat, and a permission request still waiting, are there again. A new
   process starts a new stream (its `epoch`).
+- **Compactions.** Where the agent summarized its context, the chat has a
+  line across it, "Conversation compacted", that opens to show the summary.
+  grove asks for these as updates of their own (`session.compaction`, then
+  `compaction_update` and `compaction_summary_chunk`); without that,
+  Claude's agent replays the summary as a message of yours.
 - **Permissions.** The agent decides what needs asking (for Claude, its
   mode and its allow and deny rules); grove relays. A request shows in its
   section with the agent's options (allow once, allow always, reject once,

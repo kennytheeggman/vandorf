@@ -151,13 +151,15 @@ pub fn read_result(req: Str, text: Str) -> Result<Str, String> {
 }
 
 /// initialize's params: ACP version 1, and the client's capabilities: files
-/// read and written (fs), no terminals.
+/// read and written (fs), no terminals, and compactions told as updates of
+/// their own (session.compaction), not as messages.
 pub fn initialize_params(_n: i64) -> Result<Str, String> {
     to_text(json!({
         "protocolVersion": 1,
         "clientCapabilities": {
             "fs": { "readTextFile": true, "writeTextFile": true },
-            "terminal": false
+            "terminal": false,
+            "session": { "compaction": {} }
         },
         "clientInfo": { "name": "grove", "title": "grove", "version": env!("CARGO_PKG_VERSION") }
     }))
