@@ -38,4 +38,23 @@ stand on its own:
 Without `$GROVE_BIN`, use `grove` if it's on the PATH. If there's neither,
 or grove isn't running (`acp` needs it), ask before changing anything.
 
+## Opening a pull request
+
+Open an idea's pull request with grove, never with `gh pr create` or on
+GitHub's site. From the idea's worktree, with everything committed:
+
+`"$GROVE_BIN" open-pr --title "<title>" --body-file <file>`
+
+- It does what the map's **Open PR** button does: renames the idea's branch
+  (to a slug of its name, or `--branch <name>`), pushes it, opens the pull
+  request into its parent's branch, and turns the idea's node into the pull
+  request's. One opened any other way leaves the node an idea.
+- Don't push the branch first: grove refuses a name that's already on the
+  remote.
+- The worktree stays where it is. Push later commits from it with
+  `"$GROVE_BIN" push`, not `git push`.
+- If `$GROVE_BIN` names a file that's gone, use `grove` from the PATH, or
+  the one built in your worktree (`rs/target/debug/grove`). If `open-pr`
+  fails, tell the user why; don't fall back to `gh`.
+
 Questions and reading need no idea. Merging an idea is left to people.
