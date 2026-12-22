@@ -26,9 +26,10 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // own (its head isn't its fork, or with no fork, its top's head) and
 // they're all in its top (merged: by top, `git for-each-ref --merged
 // <head>` lines). It's behind when it's active and its fork isn't its
-// parent's head. agents: what agents said of each node. follow: how a node
-// follows its parent (follows, from the queue: follow.sys), null when it's
-// up to date: state queued, waiting, conflict (also while a rebase is
+// parent's head. own: whether it has commits its parent doesn't (commits of
+// its own, and its head isn't its parent's). agents: what agents said of
+// each node. follow: how a node follows its parent (follows, from the
+// queue: follow.sys), null when it's up to date: state queued, waiting, conflict (also while a rebase is
 // stopped in its worktree) or behind (not in the queue), why in words, and
 // whether a person has seen it; HEAD's says why it can't fast-forward; a
 // pull request's, never moved, whether it's behind its parent or would

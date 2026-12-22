@@ -102,7 +102,7 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(lay.body, format!(r#"{{"id":"{a}","ok":true}}"#));
     let b = id_of(&req("POST", "/api/ideas/branch", "", &token, &format!(r#"{{"from": "{a}"}}"#)).body);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[],"status":"active","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","own":false,"parent":"{a}","rebasing":false,"sections":[],"status":"active","top":"""#)), "{tree}");
     for (body, err) in [
         (r#"{"id": "../x", "sections": []}"#, "invalid idea id: ../x"),
         (r#"{"id": "nobranch", "sections": []}"#, "no such idea: nobranch"),
@@ -122,9 +122,9 @@ fn ideas_are_branches_with_worktrees() {
     assert!(!wt.exists());
     assert_eq!(git(&dir, &["rev-parse", &format!("idea/{a}")]), head);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","own":false,"parent":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
     // Its child went with it, and still hangs from it.
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[],"status":"discarded","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","own":false,"parent":"{a}","rebasing":false,"sections":[],"status":"discarded","top":"""#)), "{tree}");
     let again = req("POST", "/api/ideas/discard", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.body.contains("has no worktree"), "{}", again.body);
     assert_eq!(req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#)).status, 200);
@@ -155,7 +155,7 @@ fn ideas_are_branches_with_worktrees() {
     // forks from: here HEAD.
     git(&dir, &["branch", "idea/byhand"]);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","parent":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
+    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","own":false,"parent":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
 
     // Interiors from the repository's manifest: they can replace the IDE's
     // entry, not the terminal's, and add their own after.
@@ -518,6 +518,13 @@ fn idea_in(port: u16, name: &str) -> (String, bool, bool, String, String) {
     (field("status"), field("behind") == "true", field("rebasing") == "true", state, field("parent"))
 }
 
+/// Whether the idea named name has commits its parent doesn't, from the tree.
+fn own_in(port: u16, name: &str) -> bool {
+    let tree = call(port, "GET", "/api/ideas", "", "").1;
+    let v = tree.split(&format!(r#""name":"{name}","own":"#)).nth(1).unwrap_or_else(|| panic!("no own of {name} in {tree}"));
+    v.starts_with("true")
+}
+
 /// The commit a ref names in dir.
 fn head_of(dir: &Path, r: &str) -> String {
     git(dir, &["rev-parse", r])
@@ -535,6 +542,58 @@ fn follow_in(port: u16, name: &str) -> (String, String, bool) {
     }
     let field = |k: &str| f.split(&format!(r#""{k}":""#)).nth(1).unwrap().split('"').next().unwrap().to_string();
     (field("state"), field("why"), f.starts_with(r#"{"seen":true"#))
+}
+
+#[test]
+fn ideas_with_commits_of_their_own() {
+    let dir = repo_named("grove-own-test");
+    let branch = |name: &str, from: &str| -> PathBuf {
+        let (ok, out) = grove(&dir, &[], &["branch", name, "--from", from]);
+        assert!(ok, "{out}");
+        dir.join(".git/grove/worktrees").join(out["branched idea ".len()..].split(' ').next().unwrap())
+    };
+    let commit = |wt: &Path, file: &str| {
+        std::fs::write(wt.join(file), "x\n").unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", file]);
+    };
+    let a = branch("A", "HEAD");
+    let (_server, port, token) = serve(&dir, &[]);
+    let id = |wt: &Path| wt.file_name().unwrap().to_str().unwrap().to_string();
+    let rebase = |wt: &Path| {
+        let (status, out) = call(port, "POST", "/api/ideas/rebase", &token, &format!(r#"{{"id": "{}"}}"#, id(wt)));
+        assert_eq!(status, 200, "{out}");
+    };
+
+    // None in a new idea, nor with changes not committed; then a commit.
+    assert!(!own_in(port, "A"));
+    std::fs::write(a.join("a1"), "x\n").unwrap();
+    assert!(!own_in(port, "A"));
+    commit(&a, "a1");
+    assert!(own_in(port, "A"));
+
+    // An idea on it has none of its own, though it's ahead of HEAD, nor
+    // when its parent moves on, nor rebased or fast-forwarded by hand.
+    let b = branch("B", &id(&a));
+    assert!(!own_in(port, "B"));
+    commit(&a, "a2");
+    assert!(!own_in(port, "B"));
+    rebase(&b);
+    assert_eq!(head_of(&b, "HEAD"), head_of(&a, "HEAD"));
+    assert!(!own_in(port, "B"));
+    commit(&a, "a3");
+    git(&b, &["merge", "-q", "--ff-only", &head_of(&a, "HEAD")]);
+    assert!(!own_in(port, "B"));
+
+    // With one, it still has it after its parent moves on and a rebase.
+    commit(&b, "b1");
+    assert!(own_in(port, "B"));
+    commit(&a, "a4");
+    assert!(own_in(port, "B"));
+    rebase(&b);
+    assert_eq!(head_of(&b, "HEAD~1"), head_of(&a, "HEAD"));
+    assert!(own_in(port, "B"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
