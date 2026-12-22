@@ -1,6 +1,6 @@
 // Behaviours on the ACP bridge's message stream (acp.sys): pure functions
-// that see every message between an agent and grove, in order, one agent
-// process at a time. One hook, rather than one per kind of message, since
+// that see every message between an agent and grove, in order, with a state
+// for each idea's sessions on an agent process. One hook, rather than one per kind of message, since
 // ACP has many: a score of methods each way, the kinds of session/update,
 // and `_`-prefixed extensions. JSON in and out, the state passed in and
 // given back, no I/O, so a behaviour can later be a wasm module or a plugin.

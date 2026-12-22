@@ -456,7 +456,7 @@ An interior renders one worktree in an iframe. Three are built in:
   `grove`.
 - **claude**: a chat with Claude on grove's agent page, over ACP
   (`npx -y @agentclientprotocol/claude-agent-acp`, so it needs Node), one
-  section a session. Other agents come from manifests, each offered beside
+  section a session, one process for every idea. Other agents come from manifests, each offered beside
   it (see [Agents over ACP](#agents-over-acp)).
 
 The others come from manifests, the user's (`$XDG_CONFIG_HOME/grove/interiors.toml`,
@@ -471,6 +471,7 @@ acp = "npx -y @agentclientprotocol/codex-acp"
 
 [agent.opencode]
 acp = "opencode acp"
+shared = true                 # one process for every idea, a session each
 
 [interior.notebook]
 mode  = "shared"               # one process for every idea
@@ -478,8 +479,12 @@ start = "jupyter lab --no-browser --port {port}"
 open  = "{url}/lab/tree/{idea}"
 ```
 
-- `[agent.<name>]` has just `acp`: the command that runs the agent speaking
-  ACP on its stdio, with the shell, in the idea's worktree. An agent is
+- `[agent.<name>]` has `acp`, the command that runs the agent speaking
+  ACP on its stdio, with the shell, in the idea's worktree; and `shared`
+  (`false` by default, also for a manifest's own `claude`), whether one
+  process serves every idea. Share only an agent that works in each
+  session's `cwd`: one that works where it was started would edit the wrong
+  files. It must close sessions (`session/close`), or it's turned away. An agent is
   listed with the interiors (mode `agent`) and opens in grove's agent page.
   A name is an interior's or an agent's, not both.
 - `mode`: `per-worktree` (the default) starts a process for each idea, in
@@ -530,7 +535,9 @@ shows what it carried. The section's title
 is the session's as the agent names it (`session_info_update`), else the
 agent's name.
 
-- **One process per agent per idea**, in its worktree, with grove's
+- **One process per agent per idea**, in its worktree, or **one for every
+  idea** for an agent that's shared (Claude, and those whose manifest says
+  so), in the common git directory, which is no idea's; with grove's
   environment as interiors have it (`$GROVE_BIN`, `$GROVE_URL`,
   `$GROVE_TOKEN`, grove's directory first on the `PATH`), started when a
   section first needs it and initialized (ACP version 1; grove offers
@@ -541,8 +548,12 @@ agent's name.
   the agent exits, starts the agent and loads the session
   (`session/load`), which replays the chat: the same for every agent, with
   no session files to search and no resume command lines. An agent that
-  can't load sessions (no `loadSession`) says so instead. The process
-  stops when its idea is discarded or merged, or with grove: a turn cut off
+  can't load sessions (no `loadSession`) says so instead. An idea's own
+  process stops when the idea is discarded or merged, or with grove; on a
+  shared one, just the idea's sessions are closed (`session/close`, which for
+  Claude ends the session's `claude` and the commands it was running), and
+  the others go on. If a shared process exits, every idea's chats on it
+  stop, and each opens again as above, on one new process. A turn cut off
   mid tool call isn't carried on. Each agent runs in a process group of
   its own, so stopping it stops what it started, which puts it out of reach
   of the terminal's Ctrl+C. So on SIGINT, SIGTERM or SIGHUP grove kills
@@ -553,6 +564,25 @@ agent's name.
   SIGKILL, grove can't do this: its agents see their stdin close instead,
   which asks them to exit. An idea branched from one starts fresh
   chats in its sections.
+- **Whose a session is.** grove keeps each session's idea and worktree
+  from the moment the agent names it (or before loading it). What a message
+  may have grove read or write, and the node its status shows on, come from
+  its session; one about a session grove doesn't have open gets no file and
+  sets no status, and an idea's page can't reach another idea's session.
+  That covers what an agent asks of grove. What it does itself, its shell
+  and its edits, is bounded by its own permission prompts, shared or not.
+- **Without npx.** npx asks the registry before each start. So for an agent
+  run as `npx -y <package>` (named plainly, or at an exact version), grove
+  keeps a copy of the package, and starts that. The first start is still
+  npx's; behind each opened chat, at most once an hour, grove asks npm for
+  the latest version and installs it for the next start, so a process
+  that's running keeps its version until it exits or grove restarts. The
+  copies are in `$XDG_CACHE_HOME/grove/agents` (`~/.cache/grove/agents`), a
+  directory a version, since an agent may start programs from its package at
+  any time; a version no grove runs any more is removed when a newer one
+  comes. Claude's takes about 400 MB. They can be deleted: npx runs the
+  agent until there's one again. Any other command, and every one on
+  Windows, runs as it's written.
 - **The stream.** The page reads only the bridge's stream of its session,
   by long polling from an offset as terminals are read: what the agent
   sends (its `session/update`s, permission requests and answers) and what
@@ -568,7 +598,7 @@ agent's name.
   The session's modes (for Claude: Manual, Accept edits, Plan, Auto) are
   offered in a picker.
 - **Files.** grove answers `fs/read_text_file` and `fs/write_text_file`
-  itself, for absolute paths inside the idea's worktree only, once
+  itself, for absolute paths inside the session's idea's worktree only, once
   symlinks are resolved; anything else is turned down. It offers no
   terminals (`terminal/*`, turned down too, as are requests it doesn't
   know): agents run commands themselves and the page shows their output
@@ -588,7 +618,7 @@ the metadata. The behaviours are pure (`src/grove/acp_leaf.rs`, behind the
 `Behaviour` interface in `behaviours.sys`): one hook, `on_message(direction,
 msg, state) → (state, [msg])`, JSON in and out, the state passed in and
 given back, no I/O. Every message passes it, in order, on one pump per
-process, in (from the agent) and out (to it); it can pass a message on,
+process, with a state for each idea on it, in (from the agent) and out (to it); it can pass a message on,
 drop or change it, answer it, or emit grove events such as `{"grove":
 "status", ...}`. There's one behaviour so far, built in: the status above.
 

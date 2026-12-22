@@ -79,10 +79,62 @@ struct State {
     /// Requests seen, by ("in" | "out", id as JSON text).
     asked: HashMap<(&'static str, String), Asked>,
     log: Vec<Logged>,
-    /// Open sessions' state: {"modes", "configOptions"}.
-    sessions: HashMap<String, Value>,
+    /// The sessions grove has on this process, each an idea's.
+    sessions: HashMap<String, Held>,
+    /// session/new requests under way, by id: the root and idea they're for.
+    making: HashMap<i64, (String, String)>,
     /// Permission requests waiting for an answer, by session.
     asks: HashMap<String, Vec<String>>,
+}
+
+/// A session on a process, and whose it is.
+struct Held {
+    /// Its idea's worktree: its cwd, and all it may have grove read or write.
+    root: String,
+    idea: String,
+    /// What the behaviours' state is kept by (AcpMsg's owner).
+    owner: String,
+    /// {"modes", "configOptions"} once it's open, None while it loads.
+    state: Option<Value>,
+}
+
+impl State {
+    /// Keeps session as an idea's. Sessions of one root share an owner, a
+    /// new one once they've all been released.
+    fn hold(&mut self, session: &str, root: &str, idea: &str) {
+        static OWNERS: AtomicI64 = AtomicI64::new(1);
+        if self.sessions.contains_key(session) {
+            return;
+        }
+        let owner = self
+            .sessions
+            .values()
+            .find(|h| h.root == root)
+            .map(|h| h.owner.clone())
+            .unwrap_or_else(|| OWNERS.fetch_add(1, Ordering::Relaxed).to_string());
+        self.sessions.insert(
+            session.to_string(),
+            Held {
+                root: root.to_string(),
+                idea: idea.to_string(),
+                owner,
+                state: None,
+            },
+        );
+    }
+
+    /// The session a message going dir is about: its own sessionId, or for
+    /// an answer its request's; "" for none.
+    fn session_of(&self, dir: &'static str, m: &Value) -> String {
+        let other = if dir == "in" { "out" } else { "in" };
+        match (m.get("method"), id_of(m)) {
+            (None, Some(id)) => self
+                .asked
+                .get(&(other, id))
+                .map_or_else(String::new, |a| a.session.clone()),
+            _ => session_in(m),
+        }
+    }
 }
 
 struct Bridge {
@@ -286,6 +338,7 @@ pub fn start(key: Str, cmd: Str, dir: Str) -> Result<ResInt, String> {
             asked: HashMap::new(),
             log: vec![],
             sessions: HashMap::new(),
+            making: HashMap::new(),
             asks: HashMap::new(),
         }),
         cv: Condvar::new(),
@@ -338,12 +391,17 @@ fn read_agent(
     };
     untrack(st.child.id());
     let tail: Vec<String> = stderr.lock().unwrap().iter().cloned().collect();
-    let exit = json!({
-        "jsonrpc": "2.0",
-        "method": "_grove/exited",
-        "params": { "code": code, "stderr": tail.join("\n") }
-    });
-    st.queue.push_back(("in", exit.to_string()));
+    // One for each session, so each idea on the process hears of it.
+    let mut held: Vec<String> = st.sessions.keys().cloned().collect();
+    held.sort();
+    for session in held {
+        let exit = json!({
+            "jsonrpc": "2.0",
+            "method": "_grove/exited",
+            "params": { "sessionId": session, "code": code, "stderr": tail.join("\n") }
+        });
+        st.queue.push_back(("in", exit.to_string()));
+    }
     st.exited = true;
     st.stdin = None;
     let why = if tail.is_empty() {
@@ -364,14 +422,18 @@ fn read_agent(
 }
 
 /// The next message for the pump of key's process of this epoch, waiting
-/// for one: a line from the agent ("in"), or one queued for it ("out").
-/// When the process exits, a last "in" {"method": "_grove/exited",
-/// "params": {"code", "stderr"}}, then direction "" (at once for a process
-/// that's gone or of another epoch).
+/// for one: a line from the agent ("in"), or one queued for it ("out"),
+/// with whose session it's about. When the process exits, a last "in" for
+/// each session, {"method": "_grove/exited", "params": {"sessionId",
+/// "code", "stderr"}}, then direction "" (at once for a process that's gone
+/// or of another epoch).
 pub fn next(key: Str, epoch: i64) -> Result<AcpMsg, String> {
     let gone = AcpMsg {
         direction: "".into(),
         msg: "".into(),
+        root: "".into(),
+        idea: "".into(),
+        owner: "".into(),
     };
     let Some(b) = bridge(&key) else {
         return Ok(gone);
@@ -382,8 +444,14 @@ pub fn next(key: Str, epoch: i64) -> Result<AcpMsg, String> {
             return Ok(gone);
         }
         if let Some((dir, msg)) = st.queue.pop_front() {
+            let session = st.session_of(dir, &parse(&msg));
+            let held = st.sessions.get(&session);
+            let of = |f: fn(&Held) -> &String| Str::from(held.map_or("", |h| f(h).as_str()));
             return Ok(AcpMsg {
                 direction: dir.into(),
+                root: of(|h| &h.root),
+                idea: of(|h| &h.idea),
+                owner: of(|h| &h.owner),
                 msg: msg.into(),
             });
         }
@@ -413,6 +481,23 @@ fn request(st: &mut State, method: &str, params: &str) -> i64 {
 /// two minutes for the answer: its result as JSON text, or its error's
 /// message.
 pub fn call(key: Str, method: Str, params: Str) -> Result<ResString, String> {
+    call_for(key, method, params, None)
+}
+
+/// Asks key's agent for a new session (session/new, with params), as Call
+/// does, for an idea: the session is the idea's, rooted at root, from the
+/// moment the answer is taken, before any message after it.
+pub fn new_session(key: Str, params: Str, root: Str, idea: Str) -> Result<ResString, String> {
+    let whose = (root.to_string(), idea.to_string());
+    call_for(key, "session/new".into(), params, Some(whose))
+}
+
+fn call_for(
+    key: Str,
+    method: Str,
+    params: Str,
+    making: Option<(String, String)>,
+) -> Result<ResString, String> {
     let Some(b) = bridge(&key) else {
         return Ok(err_str(not_running()));
     };
@@ -422,6 +507,9 @@ pub fn call(key: Str, method: Str, params: Str) -> Result<ResString, String> {
     }
     let id = request(&mut st, &method, &params);
     st.waiting.insert(id, None);
+    if let Some(whose) = making {
+        st.making.insert(id, whose);
+    }
     b.cv.notify_all();
     let deadline = Instant::now() + CALL_WAIT;
     loop {
@@ -501,7 +589,7 @@ fn note(st: &mut State, dir: &'static str, m: &Value) -> Option<String> {
             // gave them.
             if method == "session/update" {
                 let u = &m["params"]["update"];
-                if let Some(state) = st.sessions.get_mut(&session) {
+                if let Some(state) = st.sessions.get_mut(&session).and_then(|h| h.state.as_mut()) {
                     match u["sessionUpdate"].as_str() {
                         Some("current_mode_update") if state["modes"].is_object() => {
                             state["modes"]["currentModeId"] = u["currentModeId"].clone();
@@ -577,6 +665,11 @@ pub fn post(key: Str, msg: Str) -> Result<ResString, String> {
     let mut st = b.lock();
     if m.get("method").is_none() {
         if let Some(n) = m.get("id").and_then(Value::as_i64) {
+            if let Some((root, idea)) = st.making.remove(&n) {
+                if let Some(session) = m["result"]["sessionId"].as_str() {
+                    st.hold(session, &root, &idea);
+                }
+            }
             if let Some(slot) = st.waiting.get_mut(&n) {
                 *slot = Some(match m.get("error") {
                     Some(e) => Err(e["message"]
@@ -639,24 +732,122 @@ pub fn await_init(key: Str) -> Result<ResString, String> {
     }
 }
 
+/// Keeps a session about to be loaded in key's process as an idea's, rooted
+/// at root, so what the agent says while it loads is the idea's; an error
+/// if another idea has it there.
+pub fn claim(key: Str, session: Str, root: Str, idea: Str) -> Result<ResString, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(err_str(not_running()));
+    };
+    let mut st = b.lock();
+    st.hold(&session, &root, &idea);
+    Ok(if st.sessions[&*session].root == *root {
+        ResString::Ok(session)
+    } else {
+        err_str("it's open in another idea".into())
+    })
+}
+
+/// Lets go of a session claimed in key's process that didn't load.
+pub fn unclaim(key: Str, session: Str) -> Result<bool, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(false);
+    };
+    let mut st = b.lock();
+    let loading = st
+        .sessions
+        .get(&*session)
+        .is_some_and(|h| h.state.is_none());
+    if loading {
+        st.sessions.remove(&*session);
+    }
+    Ok(loading)
+}
+
 /// Keeps a session as open in key's process, with its state (JSON text,
-/// StateOf).
+/// StateOf). False if it's no one's there any more, or its root is gone:
+/// its idea was stopped while it opened.
 pub fn opened(key: Str, session: Str, state: Str) -> Result<bool, String> {
     let Some(b) = bridge(&key) else {
         return Ok(false);
     };
-    b.lock().sessions.insert(session.to_string(), parse(&state));
-    Ok(true)
+    let mut st = b.lock();
+    // Release comes after the worktree is removed: one that's still here
+    // now has its Release to come, which finds the session.
+    match st.sessions.get_mut(&*session) {
+        Some(h) if Path::new(&h.root).is_dir() => {
+            h.state = Some(parse(&state));
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
-/// The state kept for a session open in key's process, as JSON text
-/// ({"modes", "configOptions"}, current as the agent last said); "" if it
-/// isn't open there.
-pub fn state(key: Str, session: Str) -> Result<Str, String> {
+/// The state kept for a session of root's open in key's process, as JSON
+/// text ({"modes", "configOptions"}, current as the agent last said); "" if
+/// it isn't open there.
+pub fn state(key: Str, session: Str, root: Str) -> Result<Str, String> {
     Ok(bridge(&key)
-        .and_then(|b| b.lock().sessions.get(&*session).map(Value::to_string))
+        .and_then(|b| {
+            let st = b.lock();
+            let held = st.sessions.get(&*session).filter(|h| h.root == *root)?;
+            held.state.as_ref().map(Value::to_string)
+        })
         .unwrap_or_default()
         .into())
+}
+
+/// Which of keys' processes has a session of root's, one still running
+/// first; "" for none.
+pub fn holder(keys: List<Str>, session: Str, root: Str) -> Result<Str, String> {
+    let mut found: Option<(bool, &Str)> = None;
+    for key in keys.iter() {
+        let Some(b) = bridge(key) else { continue };
+        let st = b.lock();
+        if st.sessions.get(&*session).is_some_and(|h| h.root == *root)
+            && found.is_none_or(|(exited, _)| exited && !st.exited)
+        {
+            found = Some((st.exited, key));
+        }
+    }
+    Ok(found.map_or_else(Str::default, |(_, k)| k.clone()))
+}
+
+/// Lets go of root's sessions on every process, their streams dropped:
+/// from here on nothing they ask is served. Gives them, for the agents to
+/// be told.
+pub fn release(root: Str) -> Result<List<AcpAt>, String> {
+    let all: Vec<(String, Arc<Bridge>)> = bridges()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, b)| (k.clone(), b.clone()))
+        .collect();
+    let mut out = vec![];
+    for (key, b) in all {
+        let mut st = b.lock();
+        let gone: Vec<String> = st
+            .sessions
+            .iter()
+            .filter(|(_, h)| h.root == *root)
+            .map(|(s, _)| s.clone())
+            .collect();
+        for session in gone {
+            st.sessions.remove(&session);
+            // Offsets into the log must stay, so entries are emptied.
+            for e in st.log.iter_mut().filter(|e| e.session == session) {
+                e.msg = Value::Null;
+                e.session = "-".into();
+            }
+            out.push(AcpAt {
+                key: key.as_str().into(),
+                session: session.into(),
+            });
+        }
+        drop(st);
+        b.cv.notify_all();
+    }
+    Ok(out.into())
 }
 
 /// A session's stream from offset from, waiting up to 20 s for some, as
@@ -716,7 +907,8 @@ pub fn asking(key: Str, session: Str) -> Result<List<Str>, String> {
 }
 
 /// Stops the agents' processes started in a worktree (kept as
-/// agent:<name>@<worktree>), giving how many there were.
+/// agent:<name>@<worktree>), giving how many there were. One shared between
+/// ideas (agent:<name>) isn't any worktree's: its sessions are released.
 pub(super) fn stop(worktree: &str) -> i64 {
     let suffix = format!("@{worktree}");
     let mut all = bridges().lock().unwrap();

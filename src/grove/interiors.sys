@@ -6,7 +6,8 @@
 // page (acp.sys):
 //
 //   [agent.claude]
-//   acp   = "npx -y @agentclientprotocol/claude-agent-acp"
+//   acp    = "npx -y @agentclientprotocol/claude-agent-acp"
+//   shared = true                          # one process for all, a session each; false (default): one per idea
 //
 //   [interior.notebook]
 //   mode  = "shared"                       # one process for all; "per-worktree" (default): one per idea
@@ -25,8 +26,8 @@
 
 // An interior that can be opened. mode: builtin, shared, per-worktree, or
 // agent (an [agent.<name>]: start is its ACP command, open grove's agent
-// page).
-type Interior = { name: string, mode: string, start: string, open: string };
+// page). shared: whether one process serves every idea.
+type Interior = { name: string, mode: string, start: string, open: string, shared: bool };
 type MaybeInterior = enum { None, Some(Interior) };
 
 interface Interiors {
@@ -45,18 +46,20 @@ interface Interiors {
 	// it prints. Waits up to 30 s.
 	func Ensure(key: string, cmd: string, dir: string, port: int): Res<string> = "grove_io.rs:ensure";
 	// Stops the processes started for a worktree (kept as <name>@<worktree>),
-	// agents' included, giving how many there were.
+	// agents' included, giving how many there were. What ideas share runs on
+	// (StopIn ends an idea's sessions there).
 	func Stop(worktree: string): int = "grove_io.rs:stop";
 }
 
 // The interiors grove has itself: the terminal, served by grove,
 // vandorf's IDE (`ide`), one per idea, and Claude (`claude`), an agent over
-// ACP on grove's agent page. A manifest can replace the last two.
+// ACP on grove's agent page, one process for every idea. A manifest can
+// replace the last two.
 func BuiltIns(n: int): []Interior = "grove_leaf.rs:built_ins";
 // Reads a manifest's [interior.<name>] and [agent.<name>] tables; an error
 // names the file. An agent is an interior of mode agent, its start the
 // command that runs it speaking ACP on its stdio, shown by grove's agent
-// page.
+// page, and shared between ideas only if it says so.
 func ParseInteriors(text: string, file: string): Res<[]Interior> = "grove_leaf.rs:parse_interiors";
 // The interiors of a, with b's replacing a's of the same name, and b's
 // others after them. The terminal can't be replaced.

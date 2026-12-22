@@ -473,7 +473,8 @@ pub fn ensure(key: Str, cmd: Str, dir: Str, port: i64) -> Result<ResString, Stri
 }
 
 /// Stops the processes started for a worktree (kept as <name>@<worktree>),
-/// agents' included, giving how many there were.
+/// agents' included, giving how many there were. What ideas share runs on
+/// (StopIn ends an idea's sessions there).
 pub fn stop(worktree: Str) -> Result<i64, String> {
     let agents = super::acp_io::stop(&worktree);
     let suffix = format!("@{worktree}");
