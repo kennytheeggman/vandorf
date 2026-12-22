@@ -197,10 +197,10 @@ proc Reparent(s: { repo: Repo, xs: []Idea, to: string, i: int }): Res<string> {
 proc Retire(s: { repo: Repo, idea: Idea, dir: string }): Res<string> {
 	Retire -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "remove", this.s.dir]);
 	Grove.Git switch {
-		Ok(_) -> Interiors.Stop(worktree = Retire.s.dir),
+		Ok(_) -> StopIn(worktree = Retire.s.dir),
 		Err(e) -> id(Err(GroveErr(msg = "merged, but its worktree stays: " + e.msg)))
 	};
-	Interiors.Stop for each (Retire.s.idea.sections) -> Term.Kill(id = this.term) as Killed;
+	StopIn for each (Retire.s.idea.sections) -> Term.Kill(id = this.term) as Killed;
 	Killed collect each (Killed) -> Grove.SetStatus(id = Retire.s.idea.id, state = "", message = "");
 	Grove.SetStatus -> SaveIdea(s = { repo = Retire.s.repo, idea = { ..Retire.s.idea, status = "merged", sections = FreshSections(xs = Retire.s.idea.sections) } });
 }

@@ -342,7 +342,7 @@ proc AcpIn(s: { repo: Repo, id: string, agent: string, prompt: string }): Res<st
 	SaveNode switch {
 		Ok(_) -> switch {
 			(AcpIn.s.prompt == "") -> id(Ok(Sid)),
-			else -> AcpKeyOf(s = { repo = AcpIn.s.repo, idea = AcpIn.s.id, agent = AcpIn.s.agent })
+			else -> AcpKeyOf(s = { repo = AcpIn.s.repo, idea = AcpIn.s.id, agent = AcpIn.s.agent, session = Sid })
 		},
 		Err(e) -> id(Err(e))
 	};

@@ -235,8 +235,8 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 		Ok(_) -> id(Wt) as Closed,
 		Err(e) -> id(Err(GroveErr(msg = "cannot close #" + Itoa(i = P.number) + "'s worktree: " + e.msg)))
 	};
-	Closed -> Interiors.Stop(worktree = this);
-	Interiors.Stop for each (P.sections) -> Term.Kill(id = this.term) as Killed;
+	Closed -> StopIn(worktree = this);
+	StopIn for each (P.sections) -> Term.Kill(id = this.term) as Killed;
 	Killed collect each (Killed) -> Grove.SetStatus(id = RetirePr.s.id, state = "", message = "");
 	Grove.SetStatus -> Grove.Remove(common = RetirePr.s.repo.common, path = PrPath(common = RetirePr.s.repo.common, id = RetirePr.s.id));
 	Grove.Remove switch {
@@ -418,8 +418,8 @@ proc UnviewPr(s: { repo: Repo, id: string, yes: bool }): Res<string> {
 		Ok(_) -> id(Wt) as Closed,
 		Err(e) -> id(Err(GroveErr(msg = "cannot stop viewing #" + Itoa(i = P.number) + ": its ideas are discarded, but its worktree stays: " + e.msg)))
 	};
-	Closed -> Interiors.Stop(worktree = this);
-	Interiors.Stop for each (P.sections) -> Term.Kill(id = this.term) as Killed;
+	Closed -> StopIn(worktree = this);
+	StopIn for each (P.sections) -> Term.Kill(id = this.term) as Killed;
 	Killed collect each (Killed) -> Grove.SetStatus(id = P.id, state = "", message = "");
 	Grove.SetStatus -> Grove.Remove(common = UnviewPr.s.repo.common, path = PrPath(common = UnviewPr.s.repo.common, id = P.id));
 	Grove.Remove switch {

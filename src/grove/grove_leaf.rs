@@ -643,7 +643,8 @@ pub fn unwrap_sections(r: ResSectionList) -> Result<List<Section>, String> {
 
 /// The interiors grove has itself: the terminal, served by grove,
 /// vandorf's IDE (`ide`), one per idea, and Claude (`claude`), an agent over
-/// ACP on grove's agent page. A manifest can replace the last two.
+/// ACP on grove's agent page, one process for every idea. A manifest can
+/// replace the last two.
 pub fn built_ins(_n: i64) -> Result<List<Interior>, String> {
     Ok(vec![
         Interior {
@@ -651,18 +652,21 @@ pub fn built_ins(_n: i64) -> Result<List<Interior>, String> {
             mode: s("builtin"),
             start: s(""),
             open: s("/terminal?idea={idea}"),
+            shared: false,
         },
         Interior {
             name: s("ide"),
             mode: s("per-worktree"),
             start: s("ide --addr 127.0.0.1:{port}"),
             open: s("{url}"),
+            shared: false,
         },
         Interior {
             name: s("claude"),
             mode: s("agent"),
             start: s("npx -y @agentclientprotocol/claude-agent-acp"),
             open: s("/agent?idea={idea}&agent=claude"),
+            shared: true,
         },
     ]
     .into())
@@ -671,7 +675,7 @@ pub fn built_ins(_n: i64) -> Result<List<Interior>, String> {
 /// Reads a manifest's [interior.<name>] and [agent.<name>] tables; an error
 /// names the file. An agent is an interior of mode agent, its start the
 /// command that runs it speaking ACP on its stdio, shown by grove's agent
-/// page.
+/// page, and shared between ideas only if it says so.
 pub fn parse_interiors(text: Str, file: Str) -> Result<ResInteriorList, String> {
     let bad = |msg: String| Ok(ResInteriorList::Err(no_span(format!("{file}: {msg}"))));
     let t: toml::Table = match text.parse() {
@@ -705,9 +709,21 @@ pub fn parse_interiors(text: Str, file: Str) -> Result<ResInteriorList, String> 
                 }
             };
             if k == "agent" {
-                if let Some(key) = x.keys().find(|key| key.as_str() != "acp") {
-                    return bad(format!("agent.{name}: unknown key `{key}`, expected `acp`"));
+                if let Some(key) = x
+                    .keys()
+                    .find(|key| !matches!(key.as_str(), "acp" | "shared"))
+                {
+                    return bad(format!(
+                        "agent.{name}: unknown key `{key}`, expected `acp` or `shared`"
+                    ));
                 }
+                let shared = match x.get("shared") {
+                    None => false,
+                    Some(toml::Value::Boolean(b)) => *b,
+                    Some(_) => {
+                        return bad(format!("agent.{name}.shared must be true or false"));
+                    }
+                };
                 let acp = match get("acp") {
                     Ok(Some(a)) if !a.trim().is_empty() => a,
                     Ok(_) => {
@@ -722,6 +738,7 @@ pub fn parse_interiors(text: Str, file: Str) -> Result<ResInteriorList, String> 
                     mode: s("agent"),
                     start: s(acp),
                     open: format!("/agent?idea={{idea}}&agent={}", url_encode(name)).into(),
+                    shared,
                 });
                 continue;
             }
@@ -751,6 +768,7 @@ pub fn parse_interiors(text: Str, file: Str) -> Result<ResInteriorList, String> 
                 mode: s(mode),
                 start: s(start),
                 open: s(open),
+                shared: mode == "shared",
             });
         }
     }

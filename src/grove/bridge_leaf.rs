@@ -18,6 +18,73 @@ pub fn agent_key(name: Str, worktree: Str) -> Result<Str, String> {
     Ok(format!("agent:{name}@{worktree}").into())
 }
 
+/// The key an agent's process is kept by when every idea shares it.
+pub fn shared_key(name: Str) -> Result<Str, String> {
+    Ok(format!("agent:{name}").into())
+}
+
+/// The first three words of `npx -y <package> ...`, and what's after them,
+/// if a command is that.
+fn npx_words(cmd: &str) -> Option<(&str, &str)> {
+    let mut rest = cmd.trim_start();
+    let mut words = [""; 3];
+    for w in &mut words {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        *w = &rest[..end];
+        rest = rest[end..].trim_start();
+    }
+    let [npx, yes, package] = words;
+    (npx == "npx" && matches!(yes, "-y" | "--yes")).then_some((package, rest))
+}
+
+/// The npm package a command runs with npx (`npx -y <package> ...`), if
+/// it's one grove keeps a copy of: named plainly (its latest version) or
+/// at an exact version. "" for any other command, tag or range.
+pub fn npx_package(cmd: Str) -> Result<Str, String> {
+    let Some((package, _)) = npx_words(&cmd) else {
+        return Ok(s(""));
+    };
+    let word = |x: &str| {
+        !x.is_empty()
+            && !x.starts_with(['.', '-'])
+            && x.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let (scope, rest) = match package.strip_prefix('@') {
+        Some(p) => p.split_once('/').unwrap_or(("", "")),
+        None => ("none", package),
+    };
+    let (name, version) = rest
+        .split_once('@')
+        .map_or((rest, None), |(n, v)| (n, Some(v)));
+    let exact = version.is_none_or(|v| {
+        let core = v.split(['-', '+']).next().unwrap_or("");
+        core.split('.').count() == 3
+            && core
+                .split('.')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            && v.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '+'))
+    });
+    Ok(if word(scope) && word(name) && exact {
+        package.into()
+    } else {
+        s("")
+    })
+}
+
+/// The command `npx -y <package> ...` with program, a path, in place of
+/// npx and the package; as it is for program "".
+pub fn without_npx(cmd: Str, program: Str) -> Result<Str, String> {
+    Ok(match npx_words(&cmd) {
+        Some((_, rest)) if !program.is_empty() => {
+            let quoted = format!("'{}'", program.replace('\'', "'\\''"));
+            format!("{quoted} {rest}").trim_end().into()
+        }
+        _ => cmd,
+    })
+}
+
 /// What grove does with a message an agent sends it, by its kind: "read" and
 /// "write" for fs/read_text_file and fs/write_text_file, "refuse" for any
 /// other request but session/request_permission (terminal/*, elicitation,
@@ -123,6 +190,12 @@ pub fn can_list(init: Str) -> Result<bool, String> {
     Ok(parse(&init)["agentCapabilities"]["sessionCapabilities"]["list"].is_object())
 }
 
+/// Whether initialize's result says the agent closes a session on its own
+/// (sessionCapabilities.close), leaving its others.
+pub fn can_close(init: Str) -> Result<bool, String> {
+    Ok(parse(&init)["agentCapabilities"]["sessionCapabilities"]["close"].is_object())
+}
+
 /// session/list's params: the sessions of the worktree.
 pub fn list_params(cwd: Str) -> Result<Str, String> {
     to_text(json!({ "cwd": &*cwd }))
@@ -194,7 +267,7 @@ pub fn config_update(session: Str, result: Str) -> Result<Str, String> {
     }))
 }
 
-/// {"sessionId"}: session/cancel's params.
+/// {"sessionId"}: session/cancel's and session/close's params.
 pub fn session_params(session: Str) -> Result<Str, String> {
     to_text(json!({ "sessionId": &*session }))
 }
