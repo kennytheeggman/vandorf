@@ -97,3 +97,132 @@ fn terminal_frame_is_inert_until_the_standalone_ide_mounts_it() {
     assert_eq!(terminal.status, 200);
     assert!(terminal.body.contains("/api/term"));
 }
+
+/// A new directory for a test, under the source directory, and its path
+/// relative to that.
+fn workspace(name: &str) -> (std::path::PathBuf, String) {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    let cwd = dunce::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let rel = dir.strip_prefix(&cwd).unwrap().to_string_lossy().replace('\\', "/");
+    (dir, rel)
+}
+
+/// The session's token, as the pages carry it.
+fn token() -> String {
+    let page = req("GET", "/file", &[], &[], "").body;
+    let at = page.find("TOKEN = '").unwrap() + "TOKEN = '".len();
+    page[at..].split('\'').next().unwrap().to_string()
+}
+
+fn save_with(token: &str, path: &str, source: &str) -> Res {
+    let body = serde_json::json!({ "path": path, "source": source }).to_string();
+    req("POST", "/api/save", &[], &[("x-vandorf-token", token)], &body)
+}
+
+#[test]
+fn saves_existing_text_files_with_the_token() {
+    let (dir, rel) = workspace("ide-save");
+    for name in ["impl.rs", "impl.go", "notes.md", "conf.toml", "page.html", "a.sys", "Makefile"] {
+        std::fs::write(dir.join(name), "old\n").unwrap();
+        let path = format!("{rel}/{name}");
+        // Without the token, or with a wrong one, nothing is written.
+        assert_eq!(req("POST", "/api/save", &[], &[], &format!(r#"{{"path": "{path}", "source": "x"}}"#)).status, 403);
+        assert_eq!(save_with("0123456789abcdef", &path, "x").status, 403);
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "old\n");
+        let ok = save_with(&token(), &path, "new é\r\n");
+        assert_eq!((ok.status, ok.body), (200, format!(r#"{{"bytes":8,"ok":true,"path":"{path}"}}"#)));
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "new é\r\n");
+    }
+    // Only files that exist.
+    let none = save_with(&token(), &format!("{rel}/new.rs"), "x");
+    assert_eq!(none.status, 400, "{}", none.body);
+    assert!(!dir.join("new.rs").exists());
+    let folder = save_with(&token(), &rel, "x");
+    assert!(folder.status == 400 && folder.body.contains("not a file"), "{}", folder.body);
+}
+
+#[test]
+fn saves_nothing_outside_the_source_directory() {
+    let (dir, rel) = workspace("ide-escape");
+    let out = std::env::temp_dir().join(format!("vandorf-ide-escape-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let out = dunce::canonicalize(&out).unwrap();
+    std::fs::write(out.join("secret.txt"), "old").unwrap();
+    let up = "../".repeat(dir.components().count() + 1);
+    let mut paths = vec![format!("{rel}/{up}{}", out.join("secret.txt").to_string_lossy().trim_start_matches('/'))];
+    #[cfg(unix)]
+    {
+        // Through a symlink to the file, and one to its directory.
+        std::os::unix::fs::symlink(out.join("secret.txt"), dir.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(&out, dir.join("linked")).unwrap();
+        paths.push(format!("{rel}/link.txt"));
+        paths.push(format!("{rel}/linked/secret.txt"));
+    }
+    for p in &paths {
+        let r = save_with(&token(), p, "new");
+        assert!(r.status == 400 && r.body.contains("escapes source directory"), "{p}: {}", r.body);
+        let r = req("GET", "/api/source", &[("path", p)], &[], "");
+        assert!(r.status == 400 && r.body.contains("escapes source directory"), "{p}: {}", r.body);
+    }
+    assert_eq!(std::fs::read_to_string(out.join("secret.txt")).unwrap(), "old");
+    std::fs::remove_dir_all(&out).unwrap();
+}
+
+#[test]
+fn saves_a_manifest_only_if_its_valid() {
+    let (dir, rel) = workspace("ide-manifest");
+    let (good, better) = ("[project]\nname = \"m\"\n", "[project]\nname = \"n\"\n");
+    std::fs::write(dir.join("vandorf.toml"), good).unwrap();
+    let mut names = vec!["vandorf.toml"];
+    #[cfg(unix)]
+    {
+        // Under another name, it's still the manifest.
+        std::os::unix::fs::symlink(dir.join("vandorf.toml"), dir.join("alias.txt")).unwrap();
+        names.push("alias.txt");
+    }
+    for name in names {
+        for bad in ["[project\n", "[project]\nnope = 1\n"] {
+            let r = save_with(&token(), &format!("{rel}/{name}"), bad);
+            assert!(r.status == 400 && r.body.contains("invalid manifest, not saved"), "{}", r.body);
+            assert_eq!(std::fs::read_to_string(dir.join("vandorf.toml")).unwrap(), good);
+        }
+    }
+    assert_eq!(save_with(&token(), &format!("{rel}/vandorf.toml"), better).status, 200);
+    assert_eq!(std::fs::read_to_string(dir.join("vandorf.toml")).unwrap(), better);
+}
+
+#[test]
+fn says_a_file_is_binary_or_too_large() {
+    let (dir, rel) = workspace("ide-binary");
+    let large = vec![b'a'; (2 << 20) + 1];
+    for (name, bytes, why) in [
+        ("nul.dat", &b"a\0b"[..], "a binary file, not text"),
+        ("latin1.txt", &b"caf\xe9"[..], "a binary file, not text"),
+        ("large.txt", &large[..], "too large to open: 2.0 MB, and the limit is 2 MB"),
+    ] {
+        std::fs::write(dir.join(name), bytes).unwrap();
+        let path = format!("{rel}/{name}");
+        let r = req("GET", "/api/source", &[("path", &path)], &[], "");
+        assert!(r.status == 400 && r.body.contains(why), "{name}: {}", r.body);
+        // Nor is it overwritten.
+        let r = save_with(&token(), &path, "x");
+        assert!(r.status == 400 && r.body.contains(why), "{name}: {}", r.body);
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
+    }
+    // Nor does a file grow past what can be opened again.
+    std::fs::write(dir.join("small.txt"), "a").unwrap();
+    let r = save_with(&token(), &format!("{rel}/small.txt"), &"a".repeat((2 << 20) + 1));
+    assert!(r.status == 400 && r.body.contains("too large to save"), "{}", &r.body[..200.min(r.body.len())]);
+    assert_eq!(std::fs::read_to_string(dir.join("small.txt")).unwrap(), "a");
+}
+
+#[test]
+fn lists_the_files_that_arent_sys() {
+    let tree: serde_json::Value = serde_json::from_str(&req("GET", "/api/tree", &[], &[], "").body).unwrap();
+    let others: Vec<&str> = tree["others"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+    assert!(others.contains(&"Cargo.toml") && others.contains(&"src/lib.rs") && others.contains(&"tests/ide.rs"), "{others:?}");
+    assert!(!others.iter().any(|p| p.starts_with("target/") || p.ends_with(".sys")), "{others:?}");
+}

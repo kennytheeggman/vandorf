@@ -29,6 +29,7 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
 <body>
 <div class="bar"><span class="ttl">Explorer</span><span class="sp"></span>
   <button class="icon letter" id="bAll" title="Also list funcs, types and interfaces">ƒ</button>
+  <button class="icon" id="bFiles" title="Also list the files that aren't .sys"><svg viewBox="0 0 16 16"><path d="M9 2H4v12h8V5zM9 2v3h3M6 8h4M6 11h4"/></svg></button>
   <button class="icon" id="bCollapse" title="Collapse all"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11"/><path d="M5.5 8h5"/></svg></button>
   <button class="icon" id="bRefresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.3v3.4H9.8"/></svg></button>
 </div>
@@ -52,6 +53,10 @@ function projects(){
 var open = (function(){ try { return JSON.parse(store('vandorf.ex.open')) || null; } catch (e) { return null; } })();
 var showAll = store('vandorf.ex.all') === '1';
 $('bAll').classList.toggle('on', showAll);
+/* The other files, which open as text: off at first, to keep to the procs. */
+var showFiles = store('vandorf.ex.files') === '1';
+function filesOn(){ $('bFiles').classList.toggle('on', showFiles); $('q').placeholder = showFiles ? 'Filter procs and files…' : 'Filter procs…'; }
+filesOn();
 
 function isOpen(key, dflt){ return open && key in open ? open[key] : dflt; }
 function setOpen(key, v){ open = open || {}; open[key] = v; store('vandorf.ex.open', JSON.stringify(open)); }
@@ -64,10 +69,11 @@ function load(){
 /* Files nest under their directories; a file is a directory of its procs. */
 function build(){
   var root = { dirs: {}, files: [] };
-  data.files.forEach(function(f){
+  data.files.concat(showFiles ? (data.others || []).map(function(p){ return { path: p, other: true, items: [] }; }) : []).forEach(function(f){
     var parts = f.path.split('/'), d = root;
     for (var i = 0; i < parts.length - 1; i++){
       d = d.dirs[parts[i]] = d.dirs[parts[i]] || { dirs: {}, files: [], name: parts[i], path: parts.slice(0, i + 1).join('/') };
+      if (!f.other) d.sys = true;
     }
     d.files.push(f);
   });
@@ -88,7 +94,7 @@ function build(){
   // The working directory is the top row, so a manifest there (a project
   // opened from its own directory) has its project row too.
   root.name = (data.root || '').replace(/\/+$/, '').split('/').pop() || '/';
-  root.path = '';
+  root.path = ''; root.sys = true;
   return { dirs: { '': root }, files: [] };
 }
 
@@ -129,7 +135,7 @@ function render(){
   }
   function dir(dd, d){
     Object.keys(dd.dirs).sort().forEach(function(k){
-      var c = dd.dirs[k], key = 'd:' + c.path, op = q ? true : isOpen(key, true);
+      var c = dd.dirs[k], key = 'd:' + c.path, op = q ? true : isOpen(key, !!c.sys);
       var inner = [];
       var save = h; h = inner; dir(c, d + 1); h = save;
       if (q && !inner.length) return;
@@ -144,7 +150,13 @@ function render(){
       }
       if (op) h.push.apply(h, inner);
     });
-    dd.files.forEach(function(f){
+    dd.files.sort(function(a, b){ return a.path < b.path ? -1 : 1; }).forEach(function(f){
+      if (f.other){
+        if (q && f.path.toLowerCase().indexOf(q) < 0) return;
+        h.push('<div class="row minor' + (active.path === f.path ? ' sel' : '') + '"' + pad(d) + ' data-other="' + esc(f.path) + '" title="' + esc(f.path) + '">' +
+          '<span class="tw"></span><span class="badge file">≡</span><span class="nm">' + hl(f.path.split('/').pop(), q) + '</span></div>');
+        return;
+      }
       var key = 'f:' + f.path, kids = f.items.filter(visible);
       var matching = kids.filter(function(it){ return itemMatches(it, q); });
       var nameHit = q && f.path.toLowerCase().indexOf(q) >= 0;
@@ -159,7 +171,7 @@ function render(){
     });
   }
   dir(build(), 0);
-  $('tree').innerHTML = h.join('') || '<div class="empty">' + (q ? 'No procs match.' : 'No .sys files under the source directory.') + '</div>';
+  $('tree').innerHTML = h.join('') || '<div class="empty">' + (q ? (showFiles ? 'No procs or files match.' : 'No procs match.') : 'No .sys files under the source directory.') + '</div>';
   var s = $('tree').querySelector('.row.sel');
   if (s) s.scrollIntoView({ block: 'nearest' });
 }
@@ -167,6 +179,7 @@ function render(){
 $('tree').addEventListener('click', function(e){
   var r = e.target.closest('.row'); if (!r) return;
   var kind = r.dataset.kind, onTwisty = e.target.closest('.tw');
+  if (r.dataset.other){ post({ type: 'ide-open', path: r.dataset.other, newTab: e.ctrlKey || e.metaKey }); return; }
   if (kind === 'proc' && !onTwisty){
     post({ type: 'ide-open', path: r.dataset.path, proc: r.dataset.qual, newTab: e.ctrlKey || e.metaKey, mode: 'diagram' });
     return;
@@ -191,7 +204,9 @@ $('q').addEventListener('keydown', function(e){
   if (e.key === 'Escape'){ $('q').value = ''; render(); }
   if (e.key === 'Enter'){
     var r = $('tree').querySelector('.row[data-kind="proc"]');
+    var f = $('tree').querySelector('.row[data-other]');
     if (r) post({ type: 'ide-open', path: r.dataset.path, proc: r.dataset.qual, newTab: e.ctrlKey || e.metaKey, mode: 'diagram' });
+    else if (f) post({ type: 'ide-open', path: f.dataset.other, newTab: e.ctrlKey || e.metaKey });
   }
 });
 $('bRefresh').onclick = load;
@@ -200,6 +215,7 @@ $('bCollapse').onclick = function(){
   store('vandorf.ex.open', JSON.stringify(open)); render();
 };
 $('bAll').onclick = function(){ showAll = !showAll; store('vandorf.ex.all', showAll ? '1' : '0'); this.classList.toggle('on', showAll); render(); };
+$('bFiles').onclick = function(){ showFiles = !showFiles; store('vandorf.ex.files', showFiles ? '1' : '0'); filesOn(); render(); };
 
 window.addEventListener('message', function(e){
   if (e.origin !== location.origin || !e.data) return;
@@ -208,7 +224,7 @@ window.addEventListener('message', function(e){
   if (m.type === 'ide-refresh') load();
   if (m.type === 'ide-active'){
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
-    if (m.path && !(open && ('f:' + m.path) in open)) setOpen('f:' + m.path, true);
+    if (m.path && /\.sys$/i.test(m.path) && !(open && ('f:' + m.path) in open)) setOpen('f:' + m.path, true);
     render();
   }
 });

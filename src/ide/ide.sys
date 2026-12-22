@@ -34,8 +34,15 @@ interface Files {
 	func Canon(path: string): Res<string> = "ide_io.rs:canon";
 	func Read(path: string): Res<string> = "ide_io.rs:try_read";
 	func Write(path: string, text: string): Res<string> = "ide_io.rs:try_write";
+	// Reads a file to view or edit as text. An error if it isn't a file, is
+	// larger than TooLarge allows, or is binary: not UTF-8, or with a NUL in it.
+	func Open(path: string): Res<string> = "ide_io.rs:open_text";
 	// Lists the .sys files under base, relative to it, sorted.
 	func Walk(base: string): []string = "ide_io.rs:walk_rel";
+	// Lists the other files under base, relative to it, sorted. Like Walk, it
+	// leaves out hidden directories, target and node_modules; it doesn't follow
+	// a symlink to a directory.
+	func WalkOther(base: string): []string = "ide_io.rs:walk_other";
 }
 
 interface Term {
@@ -130,8 +137,8 @@ proc TermGate(req: HttpRequest): Gate {
 	};
 }
 
-// Serves GET /, /explorer, /viewer, /terminal, /workbench, /project and
-// /viz: the IDE page for the path, carrying the session token.
+// Serves GET /, /explorer, /viewer, /file, /terminal, /workbench, /project
+// and /viz: the IDE page for the path, carrying the session token.
 proc PageRoute(req: HttpRequest): HttpResponse {
 	PageRoute -> Session.Token(n = 0);
 	Session.Token -> Pages.Get(name = PageName(path = PageRoute.req.path));
@@ -170,14 +177,14 @@ proc ResolvePath(s: { base: string, p: string }): Res<string> {
 	};
 }
 
-// Reads the source file at p, under base.
+// Reads the text file at p, under base.
 proc ReadSource(s: { base: string, p: string }): Res<string> {
 	ReadSource -> ResolvePath(s = this.s);
 	ResolvePath switch {
-		Ok(full) -> Files.Read(path = full),
+		Ok(full) -> Files.Open(path = full),
 		Err(e) -> id(Err(e))
 	};
-	Files.Read switch {
+	Files.Open switch {
 		Ok(text) -> id(Ok(text)),
 		Err(e) -> id(Err({ msg = "cannot read " + ReadSource.s.p + ": " + e.msg, span = e.span }))
 	};
@@ -196,14 +203,15 @@ proc SourceRoute(req: HttpRequest): HttpResponse {
 	};
 }
 
-// Serves POST /api/save {path, source}: writes an existing .sys file, or an
-// existing vandorf.toml if the new text is a valid manifest (one that
-// doesn't parse would break the project, and the IDE's view of it). Needs
-// the session token.
+// Serves POST /api/save {path, source}: writes an existing text file under
+// the source directory. A vandorf.toml is written only if the new text is a
+// valid manifest (one that doesn't parse would break the project, and the
+// IDE's view of it). Needs the session token.
 proc SaveRoute(req: HttpRequest): HttpResponse {
-	func IsSys(p: string): bool = "ide_leaf.rs:is_sys";
 	func IsManifest(p: string): bool = "ide_leaf.rs:is_manifest";
 	func Len(s: string): int = "ide_leaf.rs:byte_len";
+	// Whether a text of n bytes is too large for the IDE to open, or save.
+	func TooLarge(n: int): bool = "ide_leaf.rs:too_large";
 	SaveRoute -> WriteGate(req = this.req);
 	WriteGate switch {
 		Shut(r) -> id(r),
@@ -220,12 +228,16 @@ proc SaveRoute(req: HttpRequest): HttpResponse {
 	};
 	ResolvePath switch {
 		Ok(full) -> switch {
-			(IsSys(p = full)) -> Files.Write(path = full, text = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))),
+			(TooLarge(n = Len(s = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))))) -> id(ApiErr(msg = "too large to save: " + UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "path")) + " would be over 2 MB")),
 			(IsManifest(p = full) && ManifestError(text = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))) != "") -> id(ApiErr(msg = "invalid manifest, not saved: " + ManifestError(text = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))))),
-			(IsManifest(p = full)) -> Files.Write(path = full, text = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))),
-			else -> id(ApiErr(msg = "only existing .sys files and manifests can be saved: " + UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "path"))))
+			else -> Files.Open(path = full)
 		},
 		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	// What's there now must be text too: a binary file is never overwritten.
+	Files.Open switch {
+		Ok(_) -> Files.Write(path = UnwrapR2(r = ResolvePath), text = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))),
+		Err(e) -> id(ApiErr(msg = "cannot save " + UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "path")) + ": " + e.msg))
 	};
 	Files.Write switch {
 		Ok(_) -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "path", value = Str(UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "path"))) }, { key = "bytes", value = Num(Len(s = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source")))) }]))),

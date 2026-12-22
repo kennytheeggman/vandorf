@@ -326,8 +326,16 @@ function loadTree(){
 function fileInfo(path){
   if (!tree) return null;
   for (var i = 0; i < tree.files.length; i++) if (tree.files[i].path === path) return tree.files[i];
-  return null;
+  if ((tree.others || []).indexOf(path) < 0) return null;
+  // A file that isn't .sys: in the project whose directory is nearest.
+  var project = null;
+  tree.files.forEach(function(f){
+    var p = f.project;
+    if (p && (p.dir === '' || p.dir === '.' || path.indexOf(p.dir + '/') === 0) && (!project || p.dir.length > project.dir.length)) project = p;
+  });
+  return { path: path, project: project, items: [] };
 }
+function isSys(path){ return /\.sys$/i.test(path); }
 /* The file declaring a grid (a proc's qualified name), from the outlines. */
 function fileOfProc(proc){
   if (!tree) return null;
@@ -393,7 +401,7 @@ function group(){
     '<button class="icon" data-action="right" aria-label="Split right" title="Split right"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/><path d="M8 3v10"/></svg></button>' +
     '<button class="icon" data-action="bottom" aria-label="Split down" title="Split down"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/><path d="M2 8h12"/></svg></button>' +
     '<button class="icon" data-action="window" aria-label="Pop out tab" title="Pop out tab"><svg viewBox="0 0 16 16"><path d="M7 3H3v10h10V9M9 3h4v4M13 3 7 9"/></svg></button>' +
-    '</div></div><div class="editor-frames"><div class="editor-empty"><div><h2>No open procs</h2>Pick a proc in the explorer.</div></div>' +
+    '</div></div><div class="editor-frames"><div class="editor-empty"><div><h2>No open tabs</h2>Pick a proc or a file in the explorer.</div></div>' +
     '<div class="editor-empty editor-detached" hidden><button class="outline">Dock tab here</button></div></div>';
   g.bar = g.el.querySelector('.editor-bar');
   g.nav = g.el.querySelector('.editor-tabs');
@@ -545,7 +553,7 @@ function createFrame(t, host, popped){
   t.frame = host.ownerDocument.createElement('iframe');
   var isProject = t.project != null;
   t.frame.title = isProject ? 'Project ' + (t.project || '.') : t.proc || t.path;
-  t.frame.src = (isProject ? '/project?dir=' + encodeURIComponent(t.project) : '/viewer?tab=' + t.id) + (popped ? '&popout=1' : '');
+  t.frame.src = (isProject ? '/project?dir=' + encodeURIComponent(t.project) : (isSys(t.path) ? '/viewer' : '/file') + '?tab=' + t.id) + (popped ? '&popout=1' : '');
   host.appendChild(t.frame);
 }
 function addTab(o, g){
@@ -602,7 +610,7 @@ function label(t){
   var base = t.path.split('/').pop();
   var bd = t.el.querySelector('.badge');
   var entry = t.proc && entryOf(t.path, t.proc);
-  bd.className = 'badge ' + (t.proc ? 'proc' : 'file') + (entry ? ' entry' : ''); bd.textContent = t.proc ? 'P' : 'S';
+  bd.className = 'badge ' + (t.proc ? 'proc' : 'file') + (entry ? ' entry' : ''); bd.textContent = t.proc ? 'P' : isSys(t.path) ? 'S' : '≡';
   bd.title = entry ? 'Entry point: ' + entry.join(', ') : '';
   t.el.querySelector('.t').textContent = t.proc ? t.proc.split('.').pop() : base;
   t.el.querySelector('.f').textContent = t.proc ? base : '';
@@ -754,16 +762,20 @@ window.addEventListener('message', function(e){
     });
     break;
   case 'ide-saved':
-    if (!t || !t.path) return;
-    // Edits can land while the save request is still in flight.
-    var latest = edits.has(t.path) ? edits.get(t.path) : m.text;
+    if (!t || !m.path) return;
+    // Edits can land while the save request is still in flight. A project's
+    // tab saves its manifest from an editor of its own, which has no draft here.
+    var latest = t.path ? (edits.has(t.path) ? edits.get(t.path) : m.text) : buffers[m.path] != null ? buffers[m.path] : m.text;
     var dirty = latest !== m.text;
-    if (dirty) buffers[t.path] = latest; else delete buffers[t.path];
+    if (dirty) buffers[m.path] = latest; else delete buffers[m.path];
+    if (edits.has(m.path)) edits.set(m.path, latest);
     saveBuffers();
     tabs.forEach(function(x){
-      if (x.path !== t.path) return;
-      label(x);
-      post(x.frame.contentWindow, { type: 'ide-buffer', text: latest, dirty: dirty, saved: m.text });
+      if (x.path === m.path){
+        label(x);
+        post(x.frame.contentWindow, { type: 'ide-buffer', text: latest, dirty: dirty, saved: m.text });
+      } else if (x.path) post(x.frame.contentWindow, { type: 'ide-file-saved', path: m.path });
+      else if (x !== t && m.path === (x.project && x.project !== '.' ? x.project + '/' : '') + 'vandorf.toml') post(x.frame.contentWindow, { type: 'ide-refresh' });
     });
     loadTree(); post($('explorer').contentWindow, { type: 'ide-refresh' });
     break;

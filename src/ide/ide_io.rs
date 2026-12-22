@@ -58,6 +58,7 @@ pub fn page(name: Str) -> Result<Str, String> {
         "ide" => include_str!("../../web/ide.html"),
         "explorer" => include_str!("../../web/explorer.html"),
         "viewer" => include_str!("../../web/viewer.html"),
+        "file" => include_str!("../../web/file.html"),
         "terminal" => include_str!("../../web/terminal.html"),
         "workbench" => include_str!("../../web/workbench.html"),
         "viz" => include_str!("../../web/visualizer.html"),
@@ -93,9 +94,35 @@ pub fn try_write(path: Str, text: Str) -> Result<ResString, String> {
     })
 }
 
-/// Lists the .sys files under base, relative to it, sorted.
-pub fn walk_rel(base: Str) -> Result<List<Str>, String> {
-    fn go(dir: &Path, base: &Path, out: &mut Vec<String>) {
+/// Reads a file to view or edit as text. An error if it isn't a file, is
+/// larger than TooLarge allows, or is binary: not UTF-8, or with a NUL in it.
+pub fn open_text(path: Str) -> Result<ResString, String> {
+    let meta = match std::fs::metadata(&*path) {
+        Ok(m) => m,
+        Err(e) => return Ok(err_str(e.to_string())),
+    };
+    if !meta.is_file() {
+        return Ok(err_str("not a file".into()));
+    }
+    if super::ide_leaf::too_large(meta.len() as i64)? {
+        let mb = meta.len() as f64 / (1 << 20) as f64;
+        return Ok(err_str(format!(
+            "too large to open: {mb:.1} MB, and the limit is 2 MB"
+        )));
+    }
+    Ok(match std::fs::read(&*path) {
+        Ok(b) => match String::from_utf8(b) {
+            Ok(t) if !t.contains('\0') => ResString::Ok(t.into()),
+            _ => err_str("a binary file, not text".into()),
+        },
+        Err(e) => err_str(e.to_string()),
+    })
+}
+
+/// The files under base, relative to it, sorted: the .sys ones, or the
+/// others. Hidden directories, target and node_modules are left out.
+fn walk(base: &str, sys: bool) -> List<Str> {
+    fn go(dir: &Path, base: &Path, sys: bool, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -103,10 +130,15 @@ pub fn walk_rel(base: Str) -> Result<List<Str>, String> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
             if p.is_dir() {
-                if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                    go(&p, base, out);
+                let linked = e.file_type().is_ok_and(|t| t.is_symlink());
+                if !name.starts_with('.')
+                    && name != "target"
+                    && name != "node_modules"
+                    && (sys || !linked)
+                {
+                    go(&p, base, sys, out);
                 }
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sys"))
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sys")) == sys
                 && let Ok(rel) = p.strip_prefix(base)
             {
                 out.push(rel.to_string_lossy().replace('\\', "/"));
@@ -114,9 +146,21 @@ pub fn walk_rel(base: Str) -> Result<List<Str>, String> {
         }
     }
     let mut out = vec![];
-    go(Path::new(&*base), Path::new(&*base), &mut out);
+    go(Path::new(base), Path::new(base), sys, &mut out);
     out.sort();
-    Ok(out.iter().map(|p| s(p)).collect())
+    out.iter().map(|p| s(p)).collect()
+}
+
+/// Lists the .sys files under base, relative to it, sorted.
+pub fn walk_rel(base: Str) -> Result<List<Str>, String> {
+    Ok(walk(&base, true))
+}
+
+/// Lists the other files under base, relative to it, sorted. Like Walk, it
+/// leaves out hidden directories, target and node_modules; it doesn't follow
+/// a symlink to a directory.
+pub fn walk_other(base: Str) -> Result<List<Str>, String> {
+    Ok(walk(&base, false))
 }
 
 /// Parses a file, returning a failure as a value, its message and where it
