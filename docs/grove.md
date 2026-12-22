@@ -363,11 +363,16 @@ instead, and the rebase undone on a conflict.
   move nothing. Showing a merged or discarded node doesn't draw it: it's on
   the map only while the history button is on.
 
+  An idle idea's node is a gray circle: hollow while its branch has no
+  commits its parent doesn't, filled once it has. Changes that aren't
+  committed don't count. The colours below replace the gray, whichever it
+  is; a working idea keeps it, inside its spinner.
+
   A node shows what its agent is doing, as grove sees it over ACP (see
   [Agents over ACP](#agents-over-acp)): a spinner while it's **working**,
   amber with a pulse when it needs **attention**, green when it's **done**.
-  Once someone views the idea, a done report's node looks idle again
-  (hollow), and an attention report's turns a quieter blue. That
+  Once someone views the idea, a done report's node looks idle again (gray,
+  hollow or filled), and an attention report's turns a quieter blue. That
   acknowledgment applies across windows and reloads until the agent reports
   again. HEAD is the largest blue node, with a ring. A pull request is a
   blue node with an outer arc for its checks: green passing, red failing,
@@ -704,8 +709,8 @@ exit status 1. In the tree, each node's `follow` is how it follows its
 parent: `null` when it's up to date, else `{"state", "why", "seen"}`, state
 `queued`, `waiting`, `conflict` or `behind` (behind but not in the queue,
 such as under a conflict, and a pull request behind its parent); HEAD's
-says why it can't fast-forward. The
-queue lives in the running grove, so `list` and `current` ask it through
+says why it can't fast-forward. An idea's `own` is whether it has commits
+its parent doesn't. The queue lives in the running grove, so `list` and `current` ask it through
 `$GROVE_URL`: run anywhere else, they show none.
 
 - **branch** makes a new idea from this one's head, with no sections. With

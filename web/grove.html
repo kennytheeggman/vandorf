@@ -42,6 +42,9 @@ body{ background:var(--app) }
 .n{ cursor:pointer }
 .n .hit{ fill:transparent }
 .n .dot{ fill:var(--bar); stroke:var(--mut); stroke-width:1.6; transition:fill .25s, stroke .25s, opacity .25s }
+/* An idea with commits its parent doesn't have: filled with its outline's
+   gray. Any state's own colour, below, wins. */
+.n.own .dot{ fill:var(--mut) }
 .n .halo, .n .spin, .n .crown, .n .arc{ transform-box:fill-box; transform-origin:center }
 .n .halo{ fill:var(--accent); opacity:0; transition:opacity .25s }
 .n .spin{ fill:none; stroke:var(--accent); stroke-width:1.8; stroke-linecap:round; stroke-dasharray:13 44; opacity:0; transition:opacity .25s }
@@ -578,7 +581,7 @@ function drawTree(){
     }
     x.g.idea = id;
     var st = stateOf(i);
-    x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : '') + (id === cur ? ' on' : '') + (st ? ' ' + st : ''));
+    x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : i.own ? ' own' : '') + (id === cur ? ' on' : '') + (st ? ' ' + st : ''));
     var arc = x.g.querySelector('.arc'); if (arc) arc.setAttribute('class', 'arc' + (i.checks ? ' ' + i.checks : ''));
     var fs = i.follow ? i.follow.state : '';
     if (x.e) x.e.setAttribute('class', 'e' + (onPath(id) ? ' path' : '') + (fs === 'conflict' || fs === 'waiting' ? ' ' + fs : i.behind ? ' behind' : '') + (i.loose ? ' loose' : '') + (st === 'gone' || st === 'merged' ? ' gone' : ''));
