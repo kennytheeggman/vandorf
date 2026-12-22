@@ -1375,7 +1375,8 @@ function renderProc(name){
 }
 
 // Expands every proc in the diagram, as deep as panels go; a proc already
-// open further out (a recursive call) stays a node.
+// open further out (a recursive call) stays a node. With the diff on, only
+// the procs with changes inside them.
 function expandAll(){
   if (!DOC || !getGrid(currentProc)) return;
   var out = {};
@@ -1384,6 +1385,7 @@ function expandAll(){
       (row.nodes || []).forEach(function(n, c){
         var gk = n.type === 1 ? resolveProc(n, name) : null;
         if (!gk || depth >= MAXDEPTH || open.indexOf(gk) >= 0 || !getGrid(gk)) return;
+        if (diffOn && DIFF && !dxMarks(gk)) return;
         var path = prefix + rc(r, c);
         out[path] = true;
         walk(gk, path + '/', depth + 1, open.concat([gk]));

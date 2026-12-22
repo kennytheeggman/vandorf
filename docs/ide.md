@@ -48,7 +48,8 @@ ide --addr 127.0.0.1:9000
   source. Click a proc in a diagram to expand it in place:
   its panel's header stands for its signature, so loops back to the
   signature end under the header. **Expand all** and **Collapse all**,
-  beside **Fit diagram to window**, open or close every proc at once; a
+  beside **Fit diagram to window**, open or close every proc at once (with the diff on, Expand all
+  opens only the procs with changes inside); a
   diagram is fitted to the window when it opens. Click any node for its details,
   including its implementations' source, read out of their files. An
   implementation's link (`go/app/impl.go:63`) opens its file at the
