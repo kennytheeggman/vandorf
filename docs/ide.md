@@ -30,7 +30,8 @@ ide --addr 127.0.0.1:9000
   the diagram. All open views of a file share its draft.
   Drag a tab onto another group's tab strip to move it, or drop it at an
   edge of an editor to create a group there. Drag the divider to resize
-  groups. Reloading restores the group layout, sizes, and tabs.
+  groups. Reloading restores the group layout, sizes, and tabs; the first
+  time, the IDE opens on the overview of the project nearest the root.
   **Pop out tab** opens a separate window with the same draft. Use **Dock
   in IDE** or close the window to return the tab. Reloading the main IDE
   restores popped-out tabs in their original groups.

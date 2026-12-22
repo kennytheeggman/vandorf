@@ -885,7 +885,13 @@ loadTree().then(function(){
     activate(next.active, next);
     return;
   }
-  // First visit: the first Main proc, or the first proc of any file.
+  // First visit: the overview of the project nearest the root; with no
+  // project, the first Main proc, or the first proc of any file.
+  var depth = function(d){ return d ? d.split('/').length : 0; }, top = null;
+  (tree && tree.files || []).forEach(function(f){
+    if (f.project && (top == null || depth(f.project.dir) < depth(top) || (depth(f.project.dir) === depth(top) && f.project.dir < top))) top = f.project.dir;
+  });
+  if (top != null){ open({ project: top }); return; }
   var first = null;
   (tree && tree.files || []).some(function(f){
     return f.items.some(function(it){ if (it.kind === 'proc' && (!first || it.name === 'Main')) first = { path: f.path, proc: it.qual }; return first && first.proc === 'Main'; });
