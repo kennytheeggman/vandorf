@@ -12,10 +12,12 @@
 //   POST /api/agent/status {idea, state, message}   (lifecycle.sys)
 
 // A command line, read: the command, its positional arguments, and its
-// flags (--from, --idea, --run, --no-terminal, --new as fresh, --continue
-// as cont, --json, --yes, --keep-branch as keep, --ignore-checks as
-// ignore, --draft, --viewed, --acp (implied by grove branch's --agent and
-// --prompt), and the other flags with values in opts).
+// flags (--from, --idea, --run, --new as fresh, --continue as cont,
+// --json, --yes, --keep-branch as keep, --ignore-checks as ignore, --draft,
+// --viewed, --acp (implied by grove branch's --agent and --prompt), and the
+// other flags with values in opts). terminal: whether grove branch opens a
+// terminal, which only --run does; --no-terminal, once needed for none, is
+// still taken.
 // err: why it can't run.
 type CliArgs = { cmd: string, args: []string, from: string, has_from: bool, idea: string, has_idea: bool, run: string, terminal: bool, fresh: bool, cont: bool, json: bool, yes: bool, keep: bool, ignore: bool, draft: bool, viewed: bool, acp: bool, opts: map[string]string, err: string };
 
@@ -523,11 +525,11 @@ proc Named(s: { repo: Repo, name: string }): string {
 	};
 }
 
-// `grove branch [name] [--from <node>] [--run <cmd>] [--no-terminal] [--acp
+// `grove branch [name] [--from <node>] [--run <cmd>] [--acp
 // [--agent <a>] [--prompt <text>]]`: a new idea branched from the node here
-// (or --from), then grove told, opening a terminal in it unless
-// --no-terminal, with --run typed there, and with --acp starting an agent's
-// session in it (as grove acp does).
+// (or --from), then grove told, with --run opening a terminal in it and
+// typing cmd there, and with --acp starting an agent's session in it (as
+// grove acp does).
 proc CliBranch(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliBranch switch {
 		(this.s.a.has_from) -> Named(s = { repo = this.s.repo, name = this.s.a.from }),

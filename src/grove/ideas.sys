@@ -213,42 +213,40 @@ proc LayoutRoute(req: HttpRequest): HttpResponse {
 // Branches a new idea from HEAD (""), a viewed pull request or an idea
 // (from): a branch idea/<new id> and a worktree for it at from's head (HEAD's
 // commit, a pull request's local branch's, an idea's worktree's HEAD), with
-// its base (refs/worktree/base) set there, and from's sections. Gives its
-// id.
+// its base (refs/worktree/base) set there, and no sections. Gives its id.
 proc BranchIdea(s: { repo: Repo, from: string, name: string }): Res<string> {
 	BranchIdea switch {
 		(IsPrId(id = this.s.from)) -> LoadPr(s = { repo = this.s.repo, id = this.s.from }),
 		else -> LoadIdea(s = { repo = this.s.repo, id = this.s.from })
 	};
 	LoadPr switch {
-		Ok(p) -> NodeHead(s = { repo = BranchIdea.s.repo, id = BranchIdea.s.from }),
+		Ok(_) -> NodeHead(s = { repo = BranchIdea.s.repo, id = BranchIdea.s.from }),
 		Err(e) -> id(Err(e))
 	};
-	NodeHead -> id({ head = this, sections = UnwrapOnePr(r = LoadPr).sections }) as Src;
+	NodeHead -> id(this) as Src;
 	LoadIdea switch {
-		Ok(i) -> switch {
-			(BranchIdea.s.from == "") -> NodeHead(s = { repo = BranchIdea.s.repo, id = "" }) as Main,
+		Ok(_) -> switch {
+			(BranchIdea.s.from == "") -> NodeHead(s = { repo = BranchIdea.s.repo, id = "" }),
 			else -> IdeaWorktree(s = { repo = BranchIdea.s.repo, id = BranchIdea.s.from })
 		},
 		Err(e) -> id(Err(e))
 	};
-	Main -> id({ head = this, sections = UnwrapIdea(r = LoadIdea).sections }) as Src;
 	IdeaWorktree switch {
 		Ok(dir) -> Grove.Git(dir = dir, args = ["rev-parse", "HEAD"]) as Head,
 		Err(e) -> id(Err(e))
 	};
-	Head -> id({ head = this, sections = UnwrapIdea(r = LoadIdea).sections }) as Src;
+	Head -> id(this) as Src;
 	Src switch {
-		{ head = Ok(_), sections = _ } -> Grove.NewId(n = 0),
-		{ head = Err(e), sections = _ } -> id(Err(GroveErr(msg = "no commit to branch from: " + e.msg)))
+		Ok(_) -> Grove.NewId(n = 0),
+		Err(e) -> id(Err(GroveErr(msg = "no commit to branch from: " + e.msg)))
 	};
-	Grove.NewId -> Grove.Git(dir = BranchIdea.s.repo.top, args = ["worktree", "add", "-b", "idea/" + this, WorktreePath(common = BranchIdea.s.repo.common, id = this), UnwrapR2(r = Src.head)]) as Add;
+	Grove.NewId -> Grove.Git(dir = BranchIdea.s.repo.top, args = ["worktree", "add", "-b", "idea/" + this, WorktreePath(common = BranchIdea.s.repo.common, id = this), UnwrapR2(r = Src)]) as Add;
 	Add switch {
-		Ok(_) -> Grove.Git(dir = WorktreePath(common = BranchIdea.s.repo.common, id = Grove.NewId), args = ["update-ref", "refs/worktree/base", UnwrapR2(r = Src.head)]) as SetBase,
+		Ok(_) -> Grove.Git(dir = WorktreePath(common = BranchIdea.s.repo.common, id = Grove.NewId), args = ["update-ref", "refs/worktree/base", UnwrapR2(r = Src)]) as SetBase,
 		Err(e) -> id(Err(GroveErr(msg = "cannot make the worktree: " + e.msg)))
 	};
 	SetBase switch {
-		Ok(_) -> SaveIdea(s = { repo = BranchIdea.s.repo, idea = { id = Grove.NewId, name = OrStr(a = BranchIdea.s.name, d = Grove.NewId), parent = BranchIdea.s.from, fork = UnwrapR2(r = Src.head), status = "active", sections = FreshSections(xs = Src.sections) } }),
+		Ok(_) -> SaveIdea(s = { repo = BranchIdea.s.repo, idea = { id = Grove.NewId, name = OrStr(a = BranchIdea.s.name, d = Grove.NewId), parent = BranchIdea.s.from, fork = UnwrapR2(r = Src), status = "active", sections = [] } }),
 		Err(e) -> id(Err(GroveErr(msg = "cannot set the base: " + e.msg)))
 	};
 }

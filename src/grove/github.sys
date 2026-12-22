@@ -296,7 +296,7 @@ proc FlagEach(s: { repo: Repo, xs: []Idea, message: string, i: int }): int {
 
 // Views an open pull request: asks gh for it, gives it a worktree (the one
 // its branch is checked out in already, or grove's, grove/worktrees/pr@<n>),
-// and stores it with HEAD's sections. A branch of the repository's own with
+// and stores it with no sections. A branch of the repository's own with
 // no local branch yet is fetched from HEAD's remote and checked out there
 // with git alone, tracking it; a fork's, or one with a local branch, by
 // `gh pr checkout`. Refuses one viewed already, and one that isn't open.
@@ -360,13 +360,8 @@ proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 		Ok(b) -> id(b) as Branch,
 		Err(e) -> id(Err(GroveErr(msg = "gh pr checkout left no branch checked out: " + e.msg)))
 	};
-	Branch -> LoadIdea(s = { repo = ViewPr.s.repo, id = "" });
-	LoadIdea switch {
-		Ok(root) -> id(FreshSections(xs = root.sections)) as Secs,
-		Err(e) -> id(Err(e))
-	};
-	Secs -> id(UnwrapOnePr(r = Got)) as Fresh;
-	Fresh -> SavePr(s = { repo = ViewPr.s.repo, pr = { ..Fresh, sections = Secs, branch = Branch } });
+	Branch -> id(UnwrapOnePr(r = Got)) as Fresh;
+	Fresh -> SavePr(s = { repo = ViewPr.s.repo, pr = { ..Fresh, sections = [], branch = Branch } });
 }
 
 // Lower case.
