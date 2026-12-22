@@ -80,7 +80,8 @@ checked out by `gh pr checkout`, which asks GitHub for it again.
 
 **Stop viewing** one by right-clicking it. It discards the ideas on it, as
 discarding does, so the tree asks first, listing them, and nothing changes
-if any of them, or its worktree, has changes that aren't committed. Its
+if any of them, or its worktree, has changes that aren't committed, or a
+rebase is in progress in its worktree. Its
 worktree goes if grove made it, and its terminals stop. The pull request
 and its branch stay as they are.
 
@@ -154,7 +155,8 @@ request goes to HEAD (the others stay on their parents), and is queued at
 once, so it's rebased there: only its own commits are replayed, not the
 closed pull request's. One whose worktree, or one of whose ideas, has
 changes that aren't committed stays, flagged, until they're committed or
-removed.
+removed; so does one with a rebase in progress in its worktree, until it's
+finished or aborted.
 
 ### From pins
 
@@ -230,8 +232,9 @@ can't conflict:
 1. Its top's branch (HEAD's, or the pull request's local branch)
    fast-forwards to the idea, in the top's worktree, so its files change
    too; git refuses if that would overwrite changes there. A detached HEAD
-   has no branch, so its ideas can't be merged. A pull request's branch
-   then has commits to push.
+   has no branch, so its ideas can't be merged, and nor can a pull
+   request's while a rebase is in progress in its worktree. A pull
+   request's branch then has commits to push.
 2. The idea is **merged**: its worktree closes, its terminals stop, its
    branch stays. It leaves the map (the history button shows it), and its
    top's tooltip lists it.
@@ -698,7 +701,7 @@ grove help
 
 Each command runs in the node whose worktree it's in: HEAD in the
 repository's own, a viewed pull request in the one its branch is checked
-out in, an idea in its own. `--idea` (or `--from` for branch) names another:
+out in (or being rebased in, while a rebase is stopped there), an idea in its own. `--idea` (or `--from` for branch) names another:
 `HEAD`, `#<number>` for a pull request, or an idea's id; a bare
 `#<number>` argument does too. It makes the change itself, through git, gh
 and grove's metadata, so it works with no grove running; all but `run`

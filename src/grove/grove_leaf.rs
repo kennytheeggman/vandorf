@@ -79,11 +79,21 @@ pub fn worktree_path(common: Str, id: Str) -> Result<Str, String> {
 }
 
 /// A worktree in `git worktree list --porcelain`: its path, HEAD and branch
-/// (the full ref, "" when detached).
+/// (the full ref, "" when detached), and the branch a rebase going on there
+/// is of (as Grove.Worktrees adds it; "" for none).
 pub(super) struct Worktree {
     pub(super) path: String,
     pub(super) head: String,
     pub(super) branch: String,
+    pub(super) rebasing: String,
+}
+
+impl Worktree {
+    /// Whether it has branch (a full ref) checked out, or is rebasing it: git
+    /// lets no other worktree have it either way.
+    pub(super) fn has(&self, branch: &str) -> bool {
+        self.branch == branch || self.rebasing == branch
+    }
 }
 
 pub(super) fn worktrees(porcelain: &str) -> Vec<Worktree> {
@@ -93,6 +103,7 @@ pub(super) fn worktrees(porcelain: &str) -> Vec<Worktree> {
             path: String::new(),
             head: String::new(),
             branch: String::new(),
+            rebasing: String::new(),
         };
         for line in block.lines() {
             if let Some(p) = line.strip_prefix("worktree ") {
@@ -101,6 +112,8 @@ pub(super) fn worktrees(porcelain: &str) -> Vec<Worktree> {
                 w.head = h.to_string();
             } else if let Some(b) = line.strip_prefix("branch ") {
                 w.branch = b.to_string();
+            } else if let Some(b) = line.strip_prefix("rebasing ") {
+                w.rebasing = b.to_string();
             }
         }
         if !w.path.is_empty() {

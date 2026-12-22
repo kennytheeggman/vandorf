@@ -1357,6 +1357,108 @@ fn pull_requests_from_the_command_line() {
     let _ = std::fs::remove_dir_all(&gh);
 }
 
+#[test]
+fn a_stopped_rebase_is_still_the_pull_requests() {
+    let dir = repo_named("grove-prstop-test");
+    let common = dir.join(".git");
+    let gh = fake_gh("grove-prstop-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-qu", "origin", "main"]);
+    let commit = |wt: &Path, file: &str, text: &str| {
+        std::fs::write(wt.join(file), text).unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", text.trim()]);
+    };
+    git(&dir, &["checkout", "-qb", "feat"]);
+    commit(&dir, "a.txt", "feat\n");
+    git(&dir, &["push", "-q", "origin", "feat"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    git(&dir, &["branch", "-qD", "feat"]);
+    let w = |name: &str, text: &str| std::fs::write(gh.join(name), text).unwrap();
+    w("repo-view", r#"{"nameWithOwner":"o/r"}"#);
+    w("pr-list", "[]");
+    w("pr-create", "https://github.com/o/r/pull/9\n");
+    w("pr-view-7", &gh_pr(7, "feat", "main", "me", "OPEN"));
+    w("pr-view-9", &gh_pr(9, "promoted", "main", "me", "OPEN"));
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let env = [("PATH", path.as_str()), ("FAKE_GH", gh.to_str().unwrap())];
+    let run = |at: &Path, args: &[&str]| grove(at, &env, args);
+
+    // #7 is viewed; #9 was an idea, and keeps the worktree named by its id.
+    let (ok, out) = run(&dir, &["view", "7"]);
+    assert!(ok, "{out}");
+    let wt7 = common.join("grove/worktrees/pr@7");
+    let (ok, out) = run(&dir, &["branch", "promoted", "--json"]);
+    assert!(ok, "{out}");
+    let wt9 = common.join("grove/worktrees").join(id_of(&out));
+    commit(&wt9, "a.txt", "idea\n");
+    let (ok, out) = run(&wt9, &["open-pr"]);
+    assert!(ok, "{out}");
+    assert_eq!(git(&wt9, &["rev-parse", "--abbrev-ref", "HEAD"]), "promoted");
+
+    // Each stops on a conflict with main, twice: finished once from its
+    // worktree, and once named from elsewhere.
+    for named in [false, true] {
+        commit(&dir, "a.txt", &format!("main {named}\n"));
+        for (wt, n, branch) in [(&wt7, "#7", "feat"), (&wt9, "#9", "promoted")] {
+            let (ok, out) = run(wt, &["rebase"]);
+            assert!(!ok && out.contains("the rebase stopped on a conflict"), "{n}: {out}");
+            assert_eq!(git(wt, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+
+            // While it's stopped, the worktree is still the pull request's.
+            let (ok, out) = run(wt, &["current"]);
+            assert!(ok && out.starts_with(&format!("id:        {n}\n")) && out.contains(&format!("\nworktree:  {}\n", wt.display())), "{n}: {out}");
+            let (ok, out) = run(wt, &["list"]);
+            assert!(ok && out.lines().any(|l| l.starts_with('*') && l.contains(&format!(" {n} "))), "{n}: {out}");
+            let (ok, out) = run(&dir, &["rebase", n]);
+            assert!(!ok && out.contains("finish or abort the stopped rebase first"), "{n}: {out}");
+
+            std::fs::write(wt.join("a.txt"), format!("{branch} {named}\n")).unwrap();
+            git(wt, &["add", "a.txt"]);
+            let (ok, out) = if named { run(&dir, &["rebase", "--idea", n, "--continue"]) } else { run(wt, &["rebase", "--continue"]) };
+            assert!(ok && out.starts_with("rebased (push it to update the pull request)"), "{n}: {out}");
+            assert_eq!(git(wt, &["rev-parse", "--abbrev-ref", "HEAD"]), branch);
+            assert_eq!(git(&dir, &["rev-list", "--count", &format!("main..{branch}")]), "1");
+        }
+    }
+
+    // A rebase stopped with nothing uncommitted: nothing merges into the
+    // detached HEAD, and neither stopping viewing #7 nor its merge on GitHub
+    // takes the worktree away.
+    let (ok, out) = run(&wt7, &["branch", "kid", "--json"]);
+    assert!(ok, "{out}");
+    let kid = id_of(&out);
+    commit(&common.join("grove/worktrees").join(&kid), "kid.txt", "kid\n");
+    let out = Command::new("git").args(["rebase", "-q", "--exec", "false", "HEAD~1"]).current_dir(&wt7).output().unwrap();
+    assert!(!out.status.success() && git(&wt7, &["status", "--porcelain"]).is_empty());
+    let (ok, out) = run(&dir, &["merge", &kid]);
+    assert!(!ok && out.contains("finish or abort the rebase in"), "{out}");
+    let (ok, out) = run(&dir, &["unview", "7", "--yes"]);
+    assert!(!ok && out.contains("#7 has a rebase in progress in"), "{out}");
+    w("pr-view-7", &gh_pr(7, "feat", "main", "me", "MERGED"));
+    {
+        let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+        let r = call(port, "POST", "/api/prs/refresh", &token, "{}").1;
+        assert!(r.contains("#7 was merged: it stays until the rebase in"), "{r}");
+    }
+    assert!(wt7.exists() && common.join("grove/prs/7.toml").exists());
+    git(&wt7, &["rebase", "--abort"]);
+
+    // A detached HEAD with no rebase isn't the pull request's.
+    for (wt, n) in [(&wt7, "#7"), (&wt9, "#9")] {
+        git(wt, &["checkout", "-q", "--detach"]);
+        let (ok, out) = run(wt, &["current"]);
+        assert!(!ok && !out.contains(n), "{n}: {out}");
+        let (ok, out) = run(&dir, &["current", n, "--json"]);
+        assert!(ok && out.contains(r#""worktree":"""#), "{n}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
+}
+
 /// The map's layout in the page (#45): each parent's children in its own
 /// slice of the next ring, ordered by depth, laid out the same way every
 /// time. It's JavaScript, so grove_map.js checks it with node; without node

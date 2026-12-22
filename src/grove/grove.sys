@@ -38,6 +38,11 @@ interface Grove {
 	// Runs git in dir with args, giving its output without trailing
 	// whitespace, or its error output as the error.
 	func Git(dir: string, args: []string): Res<string> = "grove_io.rs:git";
+	// Lists the worktrees of the repository dir is in, as `git worktree list
+	// --porcelain` does, with a line of its own for one whose HEAD is detached
+	// by a rebase that's going on (stopped on a conflict, say): "rebasing
+	// <ref>", the branch being rebased, which git leaves out.
+	func Worktrees(dir: string): Res<string> = "grove_io.rs:worktrees";
 	// Runs gh (GitHub's command line) in dir with args, never prompting,
 	// giving its output without trailing whitespace, or its error output as
 	// the error: "gh not found" when there's no gh to run.

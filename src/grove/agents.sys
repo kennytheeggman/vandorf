@@ -446,7 +446,7 @@ proc Target(s: { repo: Repo, a: CliArgs }): Res<string> {
 
 // The node whose worktree the working directory is in: HEAD ("") for the
 // repository's own, a viewed pull request for the one its local branch is
-// checked out in (PrAt), else the idea whose branch is checked out there
+// checked out in, or being rebased in (PrAt), else the idea whose branch is checked out there
 // (or, with a detached HEAD, as while a rebase is stopped, whose grove
 // worktree it is); an error for any other worktree.
 proc Here(repo: Repo): Res<string> {
@@ -459,7 +459,7 @@ proc Here(repo: Repo): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	LoadForest switch {
-		Ok(_) -> Grove.Git(dir = Here.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees,
+		Ok(_) -> Grove.Worktrees(dir = Here.repo.top) as Worktrees,
 		Err(e) -> id(Err(e))
 	};
 	Worktrees switch {

@@ -155,7 +155,7 @@ pub fn pr_toml(p: Pr) -> Result<Str, String> {
 }
 
 /// A pull request's worktree among wts: the one its local branch is checked
-/// out in.
+/// out in, or being rebased in.
 pub(super) fn pr_wt<'a>(
     wts: &'a [super::grove_leaf::Worktree],
     p: &Pr,
@@ -164,19 +164,27 @@ pub(super) fn pr_wt<'a>(
         return None;
     }
     let want = format!("refs/heads/{}", p.branch);
-    wts.iter().find(|w| w.branch == want)
+    wts.iter().find(|w| w.has(&want))
 }
 
-/// Finds a viewed pull request's worktree in the output of `git worktree list
-/// --porcelain`: the one its local branch is checked out in; "" if there's
-/// none.
+/// Whether a rebase of a branch is going on in the worktree at path, in
+/// Grove.Worktrees' output.
+pub fn is_rebasing(porcelain: Str, path: Str) -> Result<bool, String> {
+    Ok(worktrees(&porcelain)
+        .iter()
+        .any(|w| *w.path == *path && !w.rebasing.is_empty()))
+}
+
+/// Finds a viewed pull request's worktree in Grove.Worktrees' output: the one
+/// its local branch is checked out in, or being rebased in (its HEAD is
+/// detached then); "" if there's none.
 pub fn pr_worktree_of(porcelain: Str, p: Pr) -> Result<Str, String> {
     let wts = worktrees(&porcelain);
     Ok(pr_wt(&wts, &p).map_or(s(""), |w| s(&w.path)))
 }
 
-/// The viewed pull request whose worktree (PrWorktreeOf) is top, in the
-/// output of `git worktree list --porcelain`; "" if none's is.
+/// The viewed pull request whose worktree (PrWorktreeOf) is top, in
+/// Grove.Worktrees' output; "" if none's is.
 pub fn pr_at(porcelain: Str, prs: List<Pr>, top: Str) -> Result<Str, String> {
     let wts = worktrees(&porcelain);
     Ok(prs
@@ -1202,13 +1210,13 @@ pub fn pr_ids(prs: List<Pr>) -> Result<List<Str>, String> {
     Ok(prs.iter().map(|p| p.id.clone()).collect())
 }
 
-/// The worktree that has branch checked out, in the output of `git worktree
-/// list --porcelain`; "" if none has.
+/// The worktree that has branch checked out, or is rebasing it, in
+/// Grove.Worktrees' output; "" if none has.
 pub fn branch_worktree(porcelain: Str, branch: Str) -> Result<Str, String> {
     let want = format!("refs/heads/{branch}");
     Ok(worktrees(&porcelain)
         .into_iter()
-        .find(|w| w.branch == want)
+        .find(|w| w.has(&want))
         .map_or(s(""), |w| w.path.as_str().into()))
 }
 

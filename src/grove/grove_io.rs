@@ -109,6 +109,50 @@ pub fn git(dir: Str, args: List<Str>) -> Result<ResString, String> {
     })
 }
 
+/// Lists the worktrees of the repository dir is in, as `git worktree list
+/// --porcelain` does, with a line of its own for one whose HEAD is detached
+/// by a rebase that's going on (stopped on a conflict, say): "rebasing
+/// <ref>", the branch being rebased, which git leaves out.
+pub fn worktrees(dir: Str) -> Result<ResString, String> {
+    let list = match run_git(&dir, &["worktree", "list", "--porcelain"]) {
+        Ok(list) => list,
+        Err(e) => return Ok(err_str(e)),
+    };
+    let blocks: Vec<String> = list
+        .split("\n\n")
+        .map(|block| {
+            let path = block.lines().find_map(|l| l.strip_prefix("worktree "));
+            let detached = block.lines().any(|l| l == "detached");
+            match path.filter(|_| detached).and_then(rebasing) {
+                Some(branch) => format!("{}\nrebasing {branch}", block.trim_end()),
+                None => block.to_string(),
+            }
+        })
+        .collect();
+    Ok(ResString::Ok(blocks.join("\n\n").into()))
+}
+
+/// The branch (its full ref) being rebased in the worktree at path, from the
+/// state git keeps in the worktree's git directory; None if no rebase is
+/// going on there, or it's of a detached HEAD. The git directory is read
+/// from the worktree's .git, not asked of git, which would find another
+/// repository's from a worktree that has lost its own.
+fn rebasing(path: &str) -> Option<String> {
+    let dot = Path::new(path).join(".git");
+    let dir = if dot.is_dir() {
+        dot
+    } else {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        // Relative to the worktree with git's worktree.useRelativePaths.
+        Path::new(path).join(text.strip_prefix("gitdir: ")?.trim_end())
+    };
+    ["rebase-merge", "rebase-apply"].iter().find_map(|state| {
+        let name = std::fs::read_to_string(dir.join(state).join("head-name")).ok()?;
+        let name = name.trim_end();
+        name.starts_with("refs/heads/").then(|| name.to_string())
+    })
+}
+
 /// Runs gh (GitHub's command line) in dir with args, never prompting,
 /// giving its output without trailing whitespace, or its error output as
 /// the error: "gh not found" when there's no gh to run.

@@ -269,8 +269,14 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 		Ok(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " isn't built on " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + "'s head: rebase it onto its parent first")))
 	};
 	Target switch {
-		Ok(dir) -> Grove.Git(dir = dir, args = ["merge", "--ff-only", "--quiet", "refs/heads/idea/" + MergeIdea.s.id]) as Merge,
+		Ok(dir) -> Grove.Git(dir = dir, args = ["symbolic-ref", "--quiet", "HEAD"]) as Attached,
 		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": " + e.msg)))
+	};
+	// Detached by a rebase in progress, the top's worktree would take the
+	// commits without its branch.
+	Attached switch {
+		Ok(_) -> Grove.Git(dir = UnwrapR2(r = Target), args = ["merge", "--ff-only", "--quiet", "refs/heads/idea/" + MergeIdea.s.id]) as Merge,
+		Err(_) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": finish or abort the rebase in " + UnwrapR2(r = Target) + " first")))
 	};
 	Merge switch {
 		Ok(_) -> Retire(s = { repo = MergeIdea.s.repo, idea = I, dir = UnwrapR2(r = IdeaWorktree) }),
@@ -294,7 +300,8 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 // Rebases a viewed pull request's local branch onto its parent's head (HEAD's
 // commit, or the pull request whose branch its base is), in its worktree,
 // replaying the commits its parent hasn't. Refuses one that hangs from HEAD
-// only loosely, and one with changes that aren't committed. On a conflict,
+// only loosely, one with a rebase in progress already (so that one isn't
+// undone), and one with changes that aren't committed. On a conflict,
 // undoes the rebase and fails, or with keep leaves it stopped there to
 // resolve. Its branch then has commits to push. Gives what it did.
 proc RebasePr(s: { repo: Repo, id: string, keep: bool }): Res<string> {
@@ -307,8 +314,12 @@ proc RebasePr(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	IdeaWorktree switch {
-		Ok(dir) -> Grove.Git(dir = dir, args = ["status", "--porcelain"]) as Dirty,
+		Ok(dir) -> Grove.Git(dir = dir, args = ["symbolic-ref", "--quiet", "HEAD"]) as Attached,
 		Err(e) -> id(Err(e))
+	};
+	Attached switch {
+		Ok(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["status", "--porcelain"]) as Dirty,
+		Err(_) -> id(Err(GroveErr(msg = "finish or abort the stopped rebase first")))
 	};
 	Dirty switch {
 		Ok(out) -> switch {

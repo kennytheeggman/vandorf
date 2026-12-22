@@ -89,7 +89,7 @@ proc LoadTree(repo: Repo): Res<Json> {
 // each node stands in the queue (follows), and the interiors that can be
 // opened.
 proc TreeWith(s: { repo: Repo, follows: map[string]Standing }): Res<Json> {
-	TreeWith -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	TreeWith -> Grove.Worktrees(dir = this.s.repo.top) as Worktrees;
 	Worktrees switch {
 		Ok(_) -> LoadForest(repo = TreeWith.s.repo),
 		Err(e) -> id(Err(e))

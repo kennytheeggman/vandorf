@@ -56,9 +56,12 @@ func PrRows(prs: []Pr, viewer: string, author: string, status: string, updated: 
 func CheckFilters(author: string, status: string, updated: string): string = "prs_leaf.rs:check_filters";
 // The ids of prs.
 func PrIds(prs: []Pr): []string = "prs_leaf.rs:pr_ids";
-// The worktree that has branch checked out, in the output of `git worktree
-// list --porcelain`; "" if none has.
+// The worktree that has branch checked out, or is rebasing it, in
+// Grove.Worktrees' output; "" if none has.
 func BranchWorktree(porcelain: string, branch: string): string = "prs_leaf.rs:branch_worktree";
+// Whether a rebase of a branch is going on in the worktree at path, in
+// Grove.Worktrees' output.
+func IsRebasing(porcelain: string, path: string): bool = "prs_leaf.rs:is_rebasing";
 // Whether path is one of grove's worktrees: under grove/worktrees in the
 // common git directory.
 func IsGroveWorktree(common: string, path: string): bool = "prs_leaf.rs:is_grove_worktree";
@@ -183,8 +186,8 @@ proc UpdatePrs(s: { repo: Repo, prs: []Pr, open: []Pr, i: int, said: []string })
 
 // Takes away a viewed pull request that was merged or closed on GitHub: its
 // worktree closes if grove made it (unless it has changes that aren't
-// committed: then it stays viewed, flagged for attention, until they're
-// gone), what grove started there stops, and its node goes. Merged, grove
+// committed, or a rebase in progress: then it stays viewed, flagged for
+// attention, until they're gone), what grove started there stops, and its node goes. Merged, grove
 // fetches and its parent's branch (HEAD's, or the viewed pull request's it
 // was stacked on) fast-forwards to its remote branch in the parent's
 // worktree; then its ideas move onto its parent and are rebased there
@@ -214,7 +217,7 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 		else -> id(0) as Clean
 	};
 	Held -> id(Ok("#" + Itoa(i = P.number) + " was closed: it stays until the changes in " + JoinWith(xs = DirtyOnes, sep = ", ") + " are committed or removed"));
-	Clean -> Grove.Git(dir = RetirePr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	Clean -> Grove.Worktrees(dir = RetirePr.s.repo.top) as Worktrees;
 	Worktrees switch {
 		Ok(out) -> id(PrWorktreeOf(porcelain = out, p = P)) as Wt,
 		Err(e) -> id(Err(e))
@@ -225,11 +228,13 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 	};
 	Dirty switch {
 		Ok(out) -> switch {
+			(IsRebasing(porcelain = UnwrapR2(r = Worktrees), path = Wt)) -> Grove.SetStatus(id = RetirePr.s.id, state = "attention", message = "#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ", but " + Wt + " has a rebase in progress: finish or abort it, and grove closes it") as Midway,
 			(out != "") -> Grove.SetStatus(id = RetirePr.s.id, state = "attention", message = "#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ", but " + Wt + " has changes that aren't committed: commit or remove them, and grove closes it") as Busy,
 			else -> Grove.Git(dir = RetirePr.s.repo.top, args = ["worktree", "remove", Wt]) as Remove
 		},
 		Err(e) -> id(Err(e))
 	};
+	Midway -> id(Ok("#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ": it stays until the rebase in " + Wt + " is finished or aborted"));
 	Busy -> id(Ok("#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ": it stays until the changes in " + Wt + " are committed or removed"));
 	Remove switch {
 		Ok(_) -> id(Wt) as Closed,
@@ -321,7 +326,7 @@ proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 	Got switch {
 		Ok(p) -> switch {
 			(p.state != "OPEN") -> id(Err(GroveErr(msg = "#" + Itoa(i = ViewPr.s.number) + " is " + Lower(text = p.state) + ": only open pull requests are viewed"))),
-			else -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees
+			else -> Grove.Worktrees(dir = ViewPr.s.repo.top) as Worktrees
 		},
 		Err(e) -> id(Err(e))
 	};
@@ -371,8 +376,8 @@ func Lower(text: string): string = "prs_leaf.rs:lower";
 // discarding does, closes its worktree if grove made it, stops what grove
 // started there, and forgets it. With ideas on it that are active, refuses
 // unless yes (confirmed). Refuses, changing nothing, if any of those ideas,
-// or its worktree, has changes that aren't committed. The pull request
-// itself, and its branch, are left as they are. Gives its id.
+// or its worktree, has changes that aren't committed, or a rebase is in
+// progress in its worktree. The pull request itself, and its branch, are left as they are. Gives its id.
 proc UnviewPr(s: { repo: Repo, id: string, yes: bool }): Res<string> {
 	UnviewPr -> LoadForest(repo = this.s.repo);
 	LoadForest switch {
@@ -383,7 +388,7 @@ proc UnviewPr(s: { repo: Repo, id: string, yes: bool }): Res<string> {
 		Ok(p) -> id(p) as P,
 		Err(e) -> id(Err(e))
 	};
-	P -> Grove.Git(dir = UnviewPr.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	P -> Grove.Worktrees(dir = UnviewPr.s.repo.top) as Worktrees;
 	Worktrees switch {
 		Ok(out) -> id(ActiveNames(xs = Beneath(xs = UnwrapForest(r = LoadForest).ideas, id = UnviewPr.s.id), porcelain = out)) as Live,
 		Err(e) -> id(Err(e))
@@ -402,6 +407,7 @@ proc UnviewPr(s: { repo: Repo, id: string, yes: bool }): Res<string> {
 	};
 	Dirty switch {
 		Ok(out) -> switch {
+			(IsRebasing(porcelain = UnwrapR2(r = Worktrees), path = Wt)) -> id(Err(GroveErr(msg = "nothing was changed: #" + Itoa(i = P.number) + " has a rebase in progress in " + Wt + ": finish or abort it first"))),
 			(out != "") -> id(Err(GroveErr(msg = "nothing was changed: #" + Itoa(i = P.number) + " has changes that aren't committed in " + Wt))),
 			else -> DiscardEach(s = { repo = UnviewPr.s.repo, xs = Beneath(xs = UnwrapForest(r = LoadForest).ideas, id = UnviewPr.s.id), i = 0 })
 		},
