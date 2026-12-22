@@ -56,6 +56,11 @@ fn status(state: &str, message: &str) -> Routed {
     )
 }
 
+/// The event that no turn runs any more.
+fn ended() -> Routed {
+    routed("grove", &json!({ "grove": "ended" }).to_string())
+}
+
 /// A request's or response's id as JSON text, the key it's kept by.
 fn id_key(m: &Value) -> Option<String> {
     m.get("id").filter(|v| !v.is_null()).map(Value::to_string)
@@ -81,7 +86,8 @@ fn asking(m: &Value) -> String {
 /// answers it (routed back), or emits grove events. The status behaviour
 /// passes every message on, and says working while a prompt turn runs,
 /// attention on a permission request, an error, a refusal or the agent
-/// exiting mid-turn, and done when the last turn ends.
+/// exiting mid-turn, and done when the last turn ends. It also emits
+/// {"grove": "ended"} when no turn runs any more, however the last one ended.
 pub fn on_message(direction: Str, msg: Str, state: Str) -> Result<Behaved, String> {
     let mut st = Status::read(&state);
     let onward = if &*direction == "in" { "page" } else { "agent" };
@@ -122,10 +128,16 @@ pub fn on_message(direction: Str, msg: Str, state: Str) -> Result<Behaved, Strin
                 };
                 out.push(status("done", &said));
             }
+            if st.turns.is_empty() {
+                out.push(ended());
+            }
         }
         ("in", Some("_grove/exited"), _) => {
             if !st.turns.is_empty() || !st.asks.is_empty() {
                 out.push(status("attention", "the agent exited mid-turn"));
+            }
+            if !st.turns.is_empty() {
+                out.push(ended());
             }
             st = Status::default();
         }

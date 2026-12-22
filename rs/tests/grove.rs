@@ -559,6 +559,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let c = make("C", None, "idea-c.txt", "c\n");
     let d = make("D", None, "idea-a.txt", "d\n");
     let wt = |id: &str| common.join("grove/worktrees").join(id);
+    fake_agents(&common, &["fake"]);
     let (_server, port, token) = serve(&dir, &[]);
 
     // An idea with changes not committed can't merge; the agents' token
@@ -588,7 +589,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let (_, again) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.contains("A has nothing to merge: it's in main already"), "{again}");
 
-    // Agents report their status, and rebase their own idea.
+    // Agents' turns set their node's status, and agents rebase their own idea.
     let envs = dir.join("env.txt");
     type_in_terminal(port, &token, "", &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
     let text = read_soon(&envs);
@@ -596,9 +597,25 @@ fn merging_rebases_the_tree_and_agents_report() {
     let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
     let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
     assert_eq!(call(port, "POST", "/api/ideas/merge", &agent, &format!(r#"{{"id": "{c}"}}"#)).0, 403);
-    let (ok, out) = grove(&wt(&c), &env, &["status", "working", "running", "the", "tests"]);
-    assert_eq!((ok, out.as_str()), (true, ""));
-    assert_eq!(idea_in(port, "C").3, "working");
+    let sid = acp_open(port, &token, &c, "fake");
+    let turn = |text: &str| acp_prompt(port, &token, &c, "fake", &sid, text);
+    let cancel = || assert_eq!(post_json(port, &token, "/api/acp/cancel", serde_json::json!({"idea": c, "agent": "fake", "session": sid}))["ok"], true);
+    turn("wait");
+    assert_eq!(status_soon(port, &c, "working").0, "working");
+    // grove status is deprecated: it changes nothing, says nothing and
+    // succeeds, whatever it's given and wherever it's run, so old hooks
+    // don't fail. Its route is gone.
+    let v = || call(port, "GET", "/api/ideas/wait", "", "").1;
+    let v0 = v();
+    for args in [&["status", "done"][..], &["status", "attention", "look", "here"], &["status", "clear", "--idea", "nope"], &["status", "busy"], &["status"], &["status", "--what"]] {
+        assert_eq!(grove(&wt(&c), &env, args), (true, String::new()), "{args:?}");
+        assert_eq!(grove(&std::env::temp_dir(), &[], args), (true, String::new()), "{args:?}, outside a repository and grove");
+    }
+    assert_eq!(grove(&wt(&c), &env, &["status", "done", "--json"]), (true, "{\"message\":\"grove status is deprecated: it does nothing\",\"ok\":true}\n".into()));
+    assert_eq!((v(), idea_in(port, "C").3.as_str()), (v0, "working"));
+    assert_eq!(call(port, "POST", "/api/agent/status", &agent, &format!(r#"{{"idea": "{c}", "state": "done"}}"#)).0, 404);
+    let (ok, help) = grove(&dir, &[], &["help"]);
+    assert!(ok && help.contains("status                     deprecated"), "{help}");
     // A done status is unseen until a person shows the idea (the session's
     // token, not the agents'), and unseen again when the agent reports anew.
     let seen = |name: &str| {
@@ -608,14 +625,16 @@ fn merging_rebases_the_tree_and_agents_report() {
         tree[start..at].contains(r#""seen":true"#)
     };
     assert!(!seen("C"));
-    assert_eq!(grove(&wt(&c), &env, &["status", "done"]).0, true);
+    cancel();
+    assert_eq!(status_soon(port, &c, "done").0, "done");
     assert_eq!((idea_in(port, "C").3.as_str(), seen("C")), ("done", false));
     assert_eq!(call(port, "POST", "/api/ideas/seen", &agent, &format!(r#"{{"id": "{c}"}}"#)).0, 403);
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{c}"}}"#)).0, 200);
     assert_eq!((idea_in(port, "C").3.as_str(), seen("C")), ("done", true));
-    assert_eq!(grove(&wt(&c), &env, &["status", "done"]).0, true);
-    assert!(!seen("C"));
-    assert!(grove(&wt(&c), &env, &["status", "attention", "first report"]).0);
+    turn("hello");
+    soon("a new report is unseen", &|| idea_in(port, "C").3 == "done" && !seen("C"));
+    turn("refuse");
+    assert_eq!(status_soon(port, &c, "attention").0, "attention");
     let latest_report = || {
         let tree = call(port, "GET", "/api/ideas", "", "").1;
         let (_, rest) = tree.split_once(r#""report":"#).unwrap();
@@ -625,7 +644,8 @@ fn merging_rebases_the_tree_and_agents_report() {
     let ack = |report| call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{c}", "report": {report}}}"#)).0;
     assert_eq!(ack(old), 200);
     assert!(seen("C"));
-    assert!(grove(&wt(&c), &env, &["status", "attention", "second report"]).0);
+    turn("refuse");
+    soon("a second report", &|| idea_in(port, "C").3 == "attention" && latest_report() > old + 1);
     assert_eq!(ack(old), 200);
     assert!(!seen("C"));
     assert_eq!(ack(latest_report()), 200);
@@ -634,11 +654,12 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{d}"}}"#)).0, 200);
     assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), true));
     // A working status stays unseen.
-    assert_eq!(grove(&wt(&c), &env, &["status", "working"]).0, true);
+    turn("wait");
+    assert_eq!(status_soon(port, &c, "working").0, "working");
     assert_eq!(call(port, "POST", "/api/ideas/seen", &token, &format!(r#"{{"id": "{c}"}}"#)).0, 200);
     assert!(!seen("C"));
-    let (ok, out) = grove(&wt(&c), &env, &["status", "busy"]);
-    assert!(!ok && out.contains("grove status takes working, attention, done or clear, not busy"), "{out}");
+    cancel();
+    assert_eq!(status_soon(port, &c, "done").0, "done");
     let (ok, out) = grove(&wt(&c), &env, &["merge"]);
     assert!(!ok && out.contains("merging is left to people"), "{out}");
     // D's rebase stops on its conflict, to be resolved where it is.
@@ -1543,6 +1564,47 @@ fn said(events: &[serde_json::Value]) -> String {
     events.iter().filter(|e| e["msg"]["params"]["update"]["sessionUpdate"] == "agent_message_chunk").map(|e| e["msg"]["params"]["update"]["content"]["text"].as_str().unwrap_or("").to_string()).collect()
 }
 
+/// Declares the test's fake agent, by each name, in the manifest of a
+/// repository's common git directory. Gives where it keeps its files.
+fn fake_agents(common: &Path, names: &[&str]) -> PathBuf {
+    let fake = common.join("fake-acp");
+    std::fs::create_dir_all(&fake).unwrap();
+    std::fs::create_dir_all(common.join("grove")).unwrap();
+    let me = std::env::current_exe().unwrap();
+    let agents: String = names.iter().map(|n| format!("[agent.{n}]\nacp = \"env GROVE_FAKE_ACP={} {} --exact fake_acp_agent -q --test-threads=1\"\n\n", fake.display(), me.display())).collect();
+    std::fs::write(common.join("grove/interiors.toml"), agents).unwrap();
+    fake
+}
+
+/// A POST to grove as the page makes it, and its answer.
+fn post_json(port: u16, token: &str, path: &str, body: serde_json::Value) -> serde_json::Value {
+    let (_, b) = call(port, "POST", path, token, &body.to_string());
+    serde_json::from_str(&b).unwrap_or_else(|e| panic!("{e}: {b}"))
+}
+
+/// Opens a new session of an agent in an idea, giving its id.
+fn acp_open(port: u16, token: &str, idea: &str, agent: &str) -> String {
+    let open = post_json(port, token, "/api/acp/open", serde_json::json!({"idea": idea, "agent": agent, "session": ""}));
+    open["session"].as_str().unwrap_or_else(|| panic!("{open}")).to_string()
+}
+
+/// Starts a turn in a session.
+fn acp_prompt(port: u16, token: &str, idea: &str, agent: &str, session: &str, text: &str) {
+    let r = post_json(port, token, "/api/acp/prompt", serde_json::json!({"idea": idea, "agent": agent, "session": session, "text": text}));
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+/// Waits up to 10 s for ok.
+fn soon(what: &str, ok: &dyn Fn() -> bool) {
+    for _ in 0..100 {
+        if ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("{what}: not within 10 s");
+}
+
 /// What the bridge says of an idea on its node, once it says want (up to
 /// 5 s): its state and message.
 fn status_soon(port: u16, idea: &str, want: &str) -> (String, String) {
@@ -2175,6 +2237,110 @@ fn agents_die_with_grove() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_running_turn_holds_the_rebase() {
+    use serde_json::json;
+    let dir = repo_named("grove-turns-test");
+    let common = dir.join(".git");
+    fake_agents(&common, &["fake", "second", "shared"]);
+    let manifest = common.join("grove/interiors.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replace("[agent.shared]\n", "[agent.shared]\nshared = true\n")).unwrap();
+    let wt = |id: &str| common.join("grove/worktrees").join(id);
+    let make = |name: &str| -> String {
+        let (ok, out) = grove(&dir, &[], &["branch", name, "--no-terminal"]);
+        assert!(ok, "{out}");
+        let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+        std::fs::write(wt(&id).join(format!("idea-{name}.txt")), name).unwrap();
+        git(&wt(&id), &["add", "."]);
+        git(&wt(&id), &["commit", "-qm", name]);
+        id
+    };
+    // M, to be merged into HEAD, so the others fall behind. Each of them has
+    // a turn running: T beside a terminal at its prompt; P waiting for an
+    // answer to a permission request; S beside a second agent, whose turn
+    // has ended since; X, whose agent will die; and Q, R and U on one process
+    // they share, U's turn there ended.
+    let m = make("M");
+    let (t, p, s, x) = (make("T"), make("P"), make("S"), make("X"));
+    let (q, r, u) = (make("Q"), make("R"), make("U"));
+    let (_server, port, token) = serve(&dir, &[]);
+    let post = |path: &str, body| post_json(port, &token, path, body);
+    let start = |id: &str, agent: &str, text: &str| {
+        let sid = acp_open(port, &token, id, agent);
+        acp_prompt(port, &token, id, agent, &sid, text);
+        sid
+    };
+    type_in_terminal(port, &token, &t, "echo ready > ../../ready.txt");
+    read_soon(&common.join("grove/ready.txt"));
+    soon("T's terminal is at its prompt", &|| !call(port, "GET", "/api/term/list", &token, "").1.contains(r#""idle":[]"#));
+    let ts = start(&t, "fake", "wait");
+    assert_eq!(status_soon(port, &t, "working").0, "working");
+    let ps = start(&p, "fake", "ask");
+    let ev = acp_until(port, &token, &p, &ps, &mut 0, |e| e["msg"]["method"] == "session/request_permission");
+    let ask = ev.last().unwrap()["msg"]["id"].to_string();
+    assert_eq!(status_soon(port, &p, "attention").0, "attention");
+    let ss = start(&s, "fake", "wait");
+    assert_eq!(status_soon(port, &s, "working").0, "working");
+    start(&s, "second", "hello");
+    assert_eq!(status_soon(port, &s, "done").0, "done");
+    let xs = start(&x, "fake", "wait");
+    assert_eq!(status_soon(port, &x, "working").0, "working");
+    let qs = start(&q, "shared", "hold");
+    let rs = start(&r, "shared", "hold");
+    start(&u, "shared", "hello");
+    for (id, want) in [(&q, "working"), (&r, "working"), (&u, "done")] {
+        assert_eq!(status_soon(port, id, want).0, want);
+    }
+    assert_eq!(qs.rsplit('-').next(), rs.rsplit('-').next(), "one process");
+
+    // HEAD moves: none of them is rebased under its turn.
+    let names = [("T", &t), ("P", &p), ("S", &s), ("X", &x), ("Q", &q), ("R", &r)];
+    let head = |id: &str| git(&dir, &["rev-parse", &format!("idea/{id}")]);
+    let before: Vec<String> = names.iter().map(|(_, id)| head(id)).collect();
+    let merged = post("/api/ideas/merge", json!({"id": m}));
+    assert_eq!(merged["ok"], true, "{merged}");
+    let held = ("waiting".to_string(), "waiting for the agent to finish".to_string(), false);
+    let stands: Vec<_> = names.iter().map(|(n, id)| (*n, follow_in(port, n), wt(id).join("idea-M.txt").exists())).collect();
+    assert_eq!(stands, names.iter().map(|(n, _)| (*n, held.clone(), false)).collect::<Vec<_>>());
+    assert_eq!(names.iter().map(|(_, id)| head(id)).collect::<Vec<_>>(), before);
+
+    // U follows at once: the turns on its agent's process are the others'.
+    assert_eq!(follow_in(port, "U"), (String::new(), String::new(), false));
+    assert!(wt(&u).join("idea-M.txt").exists());
+
+    // Each turn's end moves the queue by itself, with no refresh: stopped,
+    // answered, or its agent killed. The others stay held meanwhile.
+    let freed = |n: &str, id: &str| {
+        soon(&format!("{n} is rebased"), &|| follow_in(port, n) == (String::new(), String::new(), false));
+        assert!(wt(id).join("idea-M.txt").exists() && wt(id).join(format!("idea-{n}.txt")).exists(), "{n}");
+    };
+    post("/api/acp/cancel", json!({"idea": t, "agent": "fake", "session": ts}));
+    freed("T", &t);
+    assert_eq!(follow_in(port, "P"), held);
+    post("/api/acp/permission", json!({"idea": p, "agent": "fake", "session": ps, "id": ask, "option": "allow"}));
+    freed("P", &p);
+    assert_eq!(follow_in(port, "S"), held);
+    post("/api/acp/cancel", json!({"idea": s, "agent": "fake", "session": ss}));
+    freed("S", &s);
+    assert_eq!(follow_in(port, "X"), held);
+    unsafe { libc::kill(xs.rsplit('-').next().unwrap().parse().unwrap(), libc::SIGKILL) };
+    freed("X", &x);
+    assert_eq!(status_soon(port, &x, "attention").1, "the agent exited mid-turn");
+    // On the shared process, one idea's turn ending frees it alone; the
+    // process dying frees the other.
+    assert_eq!(follow_in(port, "Q"), held);
+    post("/api/acp/cancel", json!({"idea": q, "agent": "shared", "session": qs}));
+    freed("Q", &q);
+    assert_eq!(follow_in(port, "R"), held);
+    unsafe { libc::kill(rs.rsplit('-').next().unwrap().parse().unwrap(), libc::SIGKILL) };
+    freed("R", &r);
+
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn following_head_rebases_outwards() {
     let dir = repo_named("grove-follow-test");
@@ -2231,6 +2397,7 @@ fn following_head_rebases_outwards() {
         std::fs::write(common.join(format!("grove/prs/{n}.toml")), format!("number = {n}\nname = \"P{n}\"\ntitle = \"P{n}\"\nhead = \"{branch}\"\nbase = \"main\"\nbranch = \"{branch}\"\nstate = \"OPEN\"\n")).unwrap();
     }
     let pr_heads = (head_of(&dir, "feature"), head_of(&dir, "other"));
+    fake_agents(&common, &["fake"]);
     let (_server, port, token) = serve(&dir, &[("PATH", Path::new("/usr/bin:/bin"))]);
     let refresh = || {
         let (status, body) = call(port, "POST", "/api/prs/refresh", &token, "{}");
@@ -2250,7 +2417,9 @@ fn following_head_rebases_outwards() {
     let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or_else(|| panic!("no {k} in {text}")).to_string();
     let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
     let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
-    assert!(grove(&wt(&g), &env, &["status", "working"]).0);
+    let sid = acp_open(port, &token, &g, "fake");
+    acp_prompt(port, &token, &g, "fake", &sid, "wait");
+    assert_eq!(status_soon(port, &g, "working").0, "working");
     std::fs::write(wt(&w).join("wip.txt"), "not yet\n").unwrap();
     let (b_head, c_head, w_head, g_head) = (head(&format!("idea/{b}")), head(&format!("idea/{c}")), head(&format!("idea/{w}")), head(&format!("idea/{g}")));
 
@@ -2295,8 +2464,8 @@ fn following_head_rebases_outwards() {
     assert!(merged.contains("C conflicts with main's head (conflicts in: a.txt)"), "{merged}");
 
     // G's agent finishing frees it; W is found clean on the next refresh.
-    assert!(grove(&wt(&g), &env, &["status", "done"]).0);
-    assert_eq!(follow_in(port, "G"), none());
+    post_json(port, &token, "/api/acp/cancel", serde_json::json!({"idea": g, "agent": "fake", "session": sid}));
+    soon("G is freed", &|| follow_in(port, "G") == none());
     assert!(wt(&g).join("up.txt").exists());
     std::fs::remove_file(wt(&w).join("wip.txt")).unwrap();
     refresh();
@@ -2351,7 +2520,7 @@ fn following_head_rebases_outwards() {
 }
 
 #[test]
-fn older_git_rebases_in_the_worktree_and_stale_agents_dont_hold() {
+fn older_git_rebases_in_the_worktree() {
     let dir = repo_named("grove-oldgit-test");
     let common = dir.join(".git");
     let wt = |id: &str| common.join("grove/worktrees").join(id);
@@ -2378,25 +2547,21 @@ exec /usr/bin/git "$@"
         id
     };
     // M, merged into HEAD; A, clean on top of it; C, which conflicts with it;
-    // G, whose agent says it's working, but whose terminal is at its prompt.
+    // G, whose agent's turn is running.
     let m = make("M", "a.txt", "m\n");
     let a = make("A", "idea-a.txt", "a\n");
     let c = make("C", "a.txt", "c\n");
     let g = make("G", "idea-g.txt", "g\n");
     let path = format!("{}:/usr/bin:/bin", bin.display());
+    fake_agents(&common, &["fake"]);
     let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path))]);
-    let envs = dir.join(".git/env.txt");
-    type_in_terminal(port, &token, &g, &format!("env | grep ^GROVE_ | sort > {}", envs.display()));
-    let text = read_soon(&envs);
-    let var = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap().to_string();
-    let (url, agent) = (var("GROVE_URL"), var("GROVE_TOKEN"));
-    assert!(grove(&wt(&g), &[("GROVE_URL", &url), ("GROVE_TOKEN", &agent)], &["status", "working"]).0);
-    // Its shell is back at its prompt once env has run.
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    let sid = acp_open(port, &token, &g, "fake");
+    acp_prompt(port, &token, &g, "fake", &sid, "wait");
 
     let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{m}"}}"#));
     assert_eq!(status, 200, "{merged}");
-    assert!(merged.contains("merged M into main; not rebased onto it, so flagged: C (rebasing onto its parent conflicts)"), "{merged}");
+    // C and G, in either order: ideas go by their ids.
+    assert!(merged.contains("merged M into main; not rebased onto it, so flagged: ") && merged.contains("C (rebasing onto its parent conflicts)") && merged.contains("G (waiting for the agent to finish)"), "{merged}");
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(calls.contains("merge-tree\n") && calls.contains("rebase\n"), "{calls}");
     assert_eq!(follow_in(port, "A"), (String::new(), String::new(), false));
@@ -2404,8 +2569,10 @@ exec /usr/bin/git "$@"
     assert_eq!(follow_in(port, "C"), ("conflict".into(), "rebasing onto its parent conflicts".into(), false));
     assert_eq!(git(&wt(&c), &["status", "--porcelain"]), "");
     assert_eq!(std::fs::read_to_string(wt(&c).join("a.txt")).unwrap(), "c\n");
-    // G's working is stale: the program that said it has exited.
-    assert_eq!(follow_in(port, "G"), (String::new(), String::new(), false));
+    // G waits for its agent's turn, then follows.
+    assert_eq!(std::fs::read_to_string(wt(&g).join("a.txt")).unwrap(), "a\n");
+    post_json(port, &token, "/api/acp/cancel", serde_json::json!({"idea": g, "agent": "fake", "session": sid}));
+    soon("G is freed", &|| follow_in(port, "G") == (String::new(), String::new(), false));
     assert_eq!(std::fs::read_to_string(wt(&g).join("a.txt")).unwrap(), "m\n");
 
     drop(_server);

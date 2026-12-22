@@ -698,9 +698,6 @@ pub fn set_status(id: Str, state: Str, message: Str) -> Result<i64, String> {
                 message,
                 seen: false,
                 report: REPORTS.fetch_add(1, Ordering::Relaxed),
-                at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs() as i64),
             },
         );
     }

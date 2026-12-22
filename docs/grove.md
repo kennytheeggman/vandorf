@@ -12,17 +12,6 @@ grove                        # http://127.0.0.1:8090
 grove --addr 127.0.0.1:9000
 ```
 
-> **One-time setup for agents' status.** An agent chatting in an agent
-> section ([Agents over ACP](#agents-over-acp)) needs none: grove sets its
-> node's status itself. For an agent in a terminal, the working /
-> needs-attention / done marks on the map come from it calling `grove
-> status`. grove can't make it do that itself: for Claude Code, add the hooks in
-> [Status from agents' hooks](#status-from-agents-hooks) to
-> `~/.claude/settings.json` (merge them into any `hooks` you have), then
-> restart Claude sessions (or open `/hooks`) so they load. Without them
-> everything else works; nodes just show no status. The hooks do nothing
-> outside grove, since they check `$GROVE_URL` first.
-
 ## HEAD and pull requests
 
 The middle of the map is **HEAD**: the branch checked out in the
@@ -303,16 +292,16 @@ level at a time. There are no checks on a timer: events put ideas in a
   (fetching, and fast-forwarding it or holding what's below it), so
   nothing is rebased onto a HEAD that's about to move, and then queues
   every active idea once to rebuild it.
-- **Idle:** an idea is rebased only when it's idle: its agent isn't
-  `working`, its worktree has no changes that aren't committed, and no
-  rebase or merge is going on there. grove never stashes. An agent's
-  `working` can go stale if it dies mid-turn (statuses are kept until grove
-  stops), so it's ignored once every terminal grove opened in the idea is
-  back at its prompt (the program that said it has exited), or after an
-  hour.
-- **Busy:** an idea that isn't idle waits, its subtree with it. Its agent
-  reporting anything but `working` puts it back in the queue; changes being
-  committed or removed are found on the next minute's refresh.
+- **Idle:** an idea is rebased only when it's idle: no turn of an agent's
+  is running there, its worktree has no changes that aren't committed, and
+  no rebase or merge is going on there. grove never stashes. A turn runs
+  from its prompt until the agent answers it or exits, however long that
+  takes, and also while it waits for a permission. Only
+  [agents over ACP](#agents-over-acp) count: grove doesn't see one run in a
+  terminal.
+- **Busy:** an idea that isn't idle waits, its subtree with it. Its last
+  running turn ending puts it back in the queue; changes being committed or
+  removed are found on the next minute's refresh.
 - **Conflict:** the idea and its subtree leave the queue; its siblings
   carry on. The conflict is remembered by the heads it was found between,
   its parent's and its own, so it isn't tried again until one of them
@@ -374,15 +363,15 @@ instead, and the rebase undone on a conflict.
   move nothing. Showing a merged or discarded node doesn't draw it: it's on
   the map only while the history button is on.
 
-  A node shows what the agent in its idea last said (`grove status`): a
-  spinner while it's **working**, amber with a pulse when it needs
-  **attention**, green when it's **done**. Once someone views the idea, a
-  done report's node looks idle again (hollow), and an attention report's
-  turns a quieter blue. That acknowledgment applies across windows and
-  reloads until the agent reports again. HEAD is the largest blue node,
-  with a ring. A pull request is a blue node with an outer arc for its
-  checks: green passing, red failing, amber pending, none without checks;
-  a draft's node is hollow and dashed.
+  A node shows what its agent is doing, as grove sees it over ACP (see
+  [Agents over ACP](#agents-over-acp)): a spinner while it's **working**,
+  amber with a pulse when it needs **attention**, green when it's **done**.
+  Once someone views the idea, a done report's node looks idle again
+  (hollow), and an attention report's turns a quieter blue. That
+  acknowledgment applies across windows and reloads until the agent reports
+  again. HEAD is the largest blue node, with a ring. A pull request is a
+  blue node with an outer arc for its checks: green passing, red failing,
+  amber pending, none without checks; a draft's node is hollow and dashed.
 
   How an idea follows its parent (see
   [Following HEAD's upstream](#following-heads-upstream)) shows on the edge
@@ -605,11 +594,13 @@ agent's name.
   in the tool call. Otherwise grove enforces only what it does already:
   the agent has `$GROVE_TOKEN`, so it can't merge, discard or `unview
   --yes`.
-- **Status without hooks.** The bridge sets the node's status itself:
+- **Status.** The bridge sets the node's status, from the messages it
+  passes on, and nothing else says what an agent is doing:
   **working** while a turn runs, **attention** on a permission request, an
   error, a refusal or the agent exiting mid-turn, **done** when the last
   turn ends (its message the stop reason when that isn't the turn simply
-  ending, such as `cancelled`). No hooks to set up for ACP agents.
+  ending, such as `cancelled`). There's nothing to set up. An agent run in
+  a terminal shows no status.
 
 **Behaviours.** The bridge is split so its logic can later be a wasm
 module or a plugin. The I/O is native (`src/grove/acp_io.rs`, behind the
@@ -618,9 +609,11 @@ the metadata. The behaviours are pure (`src/grove/acp_leaf.rs`, behind the
 `Behaviour` interface in `behaviours.sys`): one hook, `on_message(direction,
 msg, state) → (state, [msg])`, JSON in and out, the state passed in and
 given back, no I/O. Every message passes it, in order, on one pump per
-process, with a state for each idea on it, in (from the agent) and out (to it); it can pass a message on,
-drop or change it, answer it, or emit grove events such as `{"grove":
-"status", ...}`. There's one behaviour so far, built in: the status above.
+process, with a state for each idea on it, in (from the agent) and out (to
+it); it can pass a message on, drop or change it, answer it, or emit grove
+events: `{"grove": "status", ...}`, and `{"grove": "ended"}` when no turn of
+the idea's runs there any more, which lets a waiting rebase go ahead.
+There's one behaviour so far, built in: the status above.
 
 The page's routes, with the session's token, only where terminals are
 offered:
@@ -682,7 +675,6 @@ grove run -- make test              # in this node's terminal at its prompt
 grove run --idea <idea> --new "npm run dev"
 grove acp --idea <idea> --prompt "make lookups cached"   # an agent's chat in it
 grove branch "try a cache" --acp --prompt "make lookups cached"
-grove status working "running the tests"   # shown on this idea's node
 grove rebase                        # onto its parent's latest commit
 grove prs --author any --status failing    # the open pull requests
 grove view 42                       # a node and a worktree for #42
@@ -698,8 +690,8 @@ repository's own, a viewed pull request in the one its branch is checked
 out in, an idea in its own. `--idea` (or `--from` for branch) names another:
 `HEAD`, `#<number>` for a pull request, or an idea's id; a bare
 `#<number>` argument does too. It makes the change itself, through git, gh
-and grove's metadata, so it works with no grove running; all but `run`,
-`acp` and `status`, which go to grove's terminals and agents and fail
+and grove's metadata, so it works with no grove running; all but `run`
+and `acp`, which go to grove's terminals and agents and fail
 without `$GROVE_URL`. Then
 it tells grove, through `$GROVE_URL` and `$GROVE_TOKEN`. grove sets both in
 its terminals and in the interiors it starts. The page catches up at once
@@ -749,12 +741,10 @@ queue lives in the running grove, so `list` and `current` ask it through
   prints the session's id (`"session"` with `--json`). Like `run`, it
   needs grove running, and it waits for the agent to start (up to five
   minutes, for an `npx` that downloads it).
-- **status** `working`, `attention` or `done`, with an optional message,
-  tells grove what the agent in this idea is doing; `clear` forgets it. The
-  idea's node shows it (see [The window](#the-window)) and its tooltip
-  shows the message. It's quiet when grove hears it, so it can run from an
-  agent's hooks, and like `run` it needs grove running. grove keeps
-  statuses until it stops.
+- **status** is deprecated: it does nothing, prints nothing (but with
+  `--json`) and succeeds, whatever its arguments and wherever it's run, so
+  hooks set up for it before don't fail. They can be removed. grove takes
+  agents' status from ACP alone (see [Agents over ACP](#agents-over-acp)).
 - **rebase** moves this idea onto its parent's latest commit, replaying
   its own commits there, or a viewed pull request's branch onto its
   parent's head. On a conflict it stops for the agent (or you) to resolve
@@ -792,34 +782,6 @@ people (in the tree, or a terminal of their own). An agent can do
 everything else: branch, rebase, view pull requests, open one from its
 idea, push and pull. `$GROVE_TOKEN` is a token of its own that only the
 agent routes take, not grove's other writes.
-
-### Status from agents' hooks
-
-An agent in an agent section needs no hooks (see
-[Agents over ACP](#agents-over-acp)); these are for one in a terminal.
-grove has nothing specific to any agent: `grove status` is a plain command.
-An agent tool with hooks can call it at the right moments, guarded by
-`$GROVE_URL` so it does nothing outside grove. For Claude Code, this has
-to be added to its settings by hand, once: in `~/.claude/settings.json`
-(for every repository), merged into any `hooks` already there. Sessions
-started before the change don't have it until they're restarted or `/hooks`
-is opened.
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "[ -z \"$GROVE_URL\" ] || \"$GROVE_BIN\" status working || true" }] }],
-    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "[ -z \"$GROVE_URL\" ] || \"$GROVE_BIN\" status working || true" }] }],
-    "Notification": [{ "hooks": [{ "type": "command", "command": "[ -z \"$GROVE_URL\" ] || \"$GROVE_BIN\" status attention \"Claude is waiting for you\" || true" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$GROVE_URL\" ] || \"$GROVE_BIN\" status done || true" }] }]
-  }
-}
-```
-
-Working when a turn starts and after each tool (so it's working again once
-you've answered a permission prompt), attention when it waits for you, done
-when it stops. `$GROVE_BIN` rather than `grove`, since an agent's tool
-shells may reset `PATH`. Any other tool's hooks can do the same.
 
 ### Finding grove
 

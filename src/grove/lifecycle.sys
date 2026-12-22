@@ -1,11 +1,11 @@
 // An idea's life after branching: merging it into its top (HEAD, or the
 // pull request its line hangs from), rebasing ideas and pull requests onto
-// their parents, discarding a whole subtree, and the status agents report.
+// their parents, discarding a whole subtree, and showing agents' status
+// (which the ACP bridge sets: acp.sys) as seen.
 // Merging and discarding are people's (WriteGate); agents rebase their own
-// idea and report their status (`grove rebase`, `grove status`).
+// idea (`grove rebase`).
 //   POST /api/ideas/merge {id}                  fast-forwards its top's branch to it, then restacks
 //   POST /api/ideas/rebase {id}                 onto its parent's head (an idea's or a pull request's)
-//   POST /api/agent/status {idea, state, message}   working, attention, done, or "" to clear
 //   POST /api/ideas/seen {id}                   a person has seen the idea's done or attention status
 //
 // An idea is based on its parent (an idea, a pull request or HEAD) when its
@@ -19,8 +19,8 @@
 
 // What an agent last said of its idea: state is working, attention or done.
 // seen: whether a person has shown the idea since it reported done or attention.
-// Any new status unsets it. at: when it was said, in seconds.
-type AgentStatus = { state: string, message: string, seen: bool, report: int, at: int };
+// Any new status unsets it.
+type AgentStatus = { state: string, message: string, seen: bool, report: int };
 
 // Ideas in the tree's order, parents before children, from HEAD and the
 // pull requests: the active ones only (one whose parent isn't among them
@@ -499,26 +499,6 @@ proc RebaseRoute(req: HttpRequest): HttpResponse {
 	RebaseFailed -> id(0) as Told;
 	Told -> Grove.Changed(n = 0);
 	Grove.Changed -> id(Answer(r = RebaseOne, key = "done"));
-}
-
-// Serves POST /api/agent/status {idea, state, message}: what an agent says
-// of its idea, shown on its node: working, attention, done, or "" to clear.
-proc StatusRoute(req: HttpRequest): HttpResponse {
-	StatusRoute -> AgentGate(req = this.req);
-	AgentGate switch {
-		Shut(r) -> id(r),
-		else -> ParseJson(text = StatusRoute.req.body)
-	};
-	ParseJson switch {
-		Ok(j) -> switch {
-			(!ValidState(state = StrOr(j = j, key = "state", d = "?"))) -> id(ApiErr(msg = "state must be working, attention, done or \"\"")),
-			else -> Grove.SetStatus(id = StrOr(j = j, key = "idea", d = ""), state = StrOr(j = j, key = "state", d = ""), message = StrOr(j = j, key = "message", d = ""))
-		},
-		Err(e) -> id(ApiErr(msg = "bad request: " + e.msg))
-	};
-	Grove.SetStatus -> Freed(s = { id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""), state = StrOr(j = UnwrapJ(r = ParseJson), key = "state", d = "") });
-	Freed -> Grove.Changed(n = 0);
-	Grove.Changed -> id(Answer(r = Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "")), key = "idea"));
 }
 
 func SeenReport(j: Json): int = "grove_leaf.rs:seen_report";
