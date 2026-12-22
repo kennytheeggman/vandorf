@@ -143,8 +143,9 @@ the parent can't fast-forward (it has commits of its own, or changes in the
 way), it's flagged for attention instead, and the ideas move without a
 rebase, flagged too. A pull request stacked on the merged one moves with
 its base: merged by grove, it's retargeted onto the merged one's base before
-the branch is deleted (see [Merging one](#merging-one)); merged elsewhere,
-it's up to GitHub. The next refresh hangs it from the new base.
+the branch is deleted (see [Merging one](#merging-one)), and hangs from the
+new base as soon as the merge is done; merged elsewhere, it's up to GitHub,
+and the next refresh hangs it from the new base.
 
 One closed without merging goes the same way, but its ideas, and those
 under them, are discarded, as stopping viewing it would: not deleted, so

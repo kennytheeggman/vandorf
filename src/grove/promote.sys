@@ -197,7 +197,9 @@ proc OpenPr(s: { repo: Repo, id: string, branch: string, title: string, body: st
 // it can't be now (MergeBlock: a draft, conflicting, or failing checks
 // unless ignore) or its branch has commits that aren't pushed. The open
 // pull requests stacked on it, into its head branch, are moved onto its
-// base (Retarget). Then it goes as a merged pull request does (RetirePr),
+// base (Retarget), and the viewed ones hang from it at once (Rehang): before
+// the merged one goes, so its going finds them where they now are. Then it
+// goes as a merged pull request does (RetirePr),
 // and its branch is deleted, on the remote and here, unless keep, or unless
 // those stacked on it couldn't be listed or moved: deleting the branch would
 // close them. The method is remembered. Gives what it did.
@@ -246,7 +248,8 @@ proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bo
 		Err(e) -> id({ moved = [], failed = ["gh pr list: " + e.msg] }) as Retargeted
 	};
 	Retarget -> id(this) as Retargeted;
-	Retargeted -> RetirePr(s = { repo = MergePr.s.repo, id = MergePr.s.id, merged = true });
+	Retargeted -> Rehang(s = { repo = MergePr.s.repo, moved = this.moved, base = UnwrapOnePr(r = Fresh).base });
+	Rehang -> RetirePr(s = { repo = MergePr.s.repo, id = MergePr.s.id, merged = true });
 	RetirePr switch {
 		Ok(text) -> switch {
 			(MergePr.s.keep || Retargeted.failed.len > 0) -> id(text) as Done,
@@ -273,6 +276,39 @@ proc Retarget(s: { repo: Repo, xs: []Pr, base: string, i: int, moved: []int, fai
 		Err(e) -> Retarget(s = { ..Retarget.s, i = Retarget.s.i + 1, failed = Retarget.s.failed + ["#" + Itoa(i = Retarget.s.xs[Retarget.s.i].number) + ": " + e.msg] }) as Failed
 	};
 }
+
+// Stores base as the new base of those of the pull requests moved (their
+// numbers) that are viewed, so the map hangs them from it without waiting
+// for a refresh. gh is asked which open pull request's branch base is; if it
+// can't say, or one can't be saved, the next refresh puts that right. Gives
+// how many were viewed.
+proc Rehang(s: { repo: Repo, moved: []int, base: string }): int {
+	Rehang switch {
+		(this.s.moved.len == 0) -> id(0),
+		else -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "list", "--head", this.s.base, "--state", "open", "--limit", "500", "--json", PrFields(n = 0)]) as Under
+	};
+	Under -> LoadPrs(repo = Rehang.s.repo);
+	LoadPrs switch {
+		Ok(ps) -> SaveEach(s = { repo = Rehang.s.repo, prs = OntoBase(prs = ps, moved = Rehang.s.moved, base = Rehang.s.base, open = ParsePrList(text = OkOr(r = Under, d = "[]"))), i = 0 }),
+		Err(_) -> id(0)
+	};
+	SaveEach -> id(this);
+}
+
+// Stores each viewed pull request of prs in turn (SavePr), going on past one
+// that can't be. Gives how many there were.
+proc SaveEach(s: { repo: Repo, prs: []Pr, i: int }): int {
+	SaveEach switch {
+		(this.s.i == this.s.prs.len) -> id(this.s.i),
+		else -> SavePr(s = { repo = this.s.repo, pr = this.s.prs[this.s.i] })
+	};
+	SavePr -> SaveEach(s = { ..SaveEach.s, i = SaveEach.s.i + 1 });
+}
+
+// Those of the viewed pull requests prs whose numbers are in moved, with
+// base as their base, and base_pr the number of the open pull request (in
+// open) whose branch that is, 0 if none's is or open is an error.
+func OntoBase(prs: []Pr, moved: []int, base: string, open: Res<[]Pr>): []Pr = "prs_leaf.rs:onto_base";
 
 // The pull requests of prs whose base is branch.
 func StackedOn(prs: []Pr, branch: string): []Pr = "prs_leaf.rs:stacked_on";
