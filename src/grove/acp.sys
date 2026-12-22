@@ -118,6 +118,12 @@ interface Acp {
 	// The ids (as JSON text) of a session's permission requests still waiting
 	// for an answer.
 	func Asking(key: string, session: string): []string = "acp_io.rs:asking";
+	// Whether a prompt turn is running in worktree, on any agent's process,
+	// shared or its own: a session/prompt sent (or queued) for a session of
+	// worktree's that the agent hasn't answered, however long ago, and whatever
+	// it waits for (a permission request's answer, say). A process that has
+	// exited runs none.
+	func Turning(worktree: string): bool = "acp_io.rs:turning";
 	// Reads a text file at path, absolute and inside root once symlinks are
 	// resolved.
 	func ReadText(root: string, path: string): Res<string> = "acp_io.rs:read_text";
@@ -252,8 +258,10 @@ proc AcpRouteAll(s: { key: string, root: string, idea: string, out: []Routed, i:
 	AcpRoute -> AcpRouteAll(s = { ..AcpRouteAll.s, i = AcpRouteAll.s.i + 1 });
 }
 
-// Routes one message: to the agent (Acp.Write); a grove event (a status,
-// on the idea's node); or for the page, which grove answers itself for
+// Routes one message: to the agent (Acp.Write); a grove event (a status, on
+// the idea's node, or its last turn having ended, which may free the idea to
+// be rebased: Freed, on a thread of its own, so the pump doesn't wait for
+// the queue); or for the page, which grove answers itself for
 // fs/* (inside the worktree, root) and the requests it doesn't serve, and
 // otherwise keeps on the stream (Acp.Post). A message about no session
 // grove has (root "") gets no file and sets no status. Gives what became of
@@ -272,12 +280,14 @@ proc AcpRoute(s: { key: string, root: string, idea: string, r: Routed }): Res<st
 	ParseJson switch {
 		Ok(j) -> switch {
 			(StrOr(j = j, key = "grove", d = "") == "status" && ValidState(state = StrOr(j = j, key = "state", d = "?"))) -> Grove.SetStatus(id = AcpRoute.s.idea, state = StrOr(j = j, key = "state", d = ""), message = StrOr(j = j, key = "message", d = "")),
+			(StrOr(j = j, key = "grove", d = "") == "ended") -> id("ended") as Ended,
 			else -> id(Ok("ignored"))
 		},
 		Err(e) -> id(Err(e))
 	};
 	Grove.SetStatus -> Grove.Changed(n = 0);
 	Grove.Changed -> id(Ok("status"));
+	Ended -> spawn { detach Freed(s = { id = AcpRoute.s.idea, dir = AcpRoute.s.root }) } join id(Ok("ended"));
 	Acp.ReadText switch {
 		Ok(text) -> Acp.Queue(key = AcpRoute.s.key, direction = "out", msg = RpcResult(req = AcpRoute.s.r.msg, result = ReadResult(req = AcpRoute.s.r.msg, text = text))) as Answered,
 		Err(e) -> Acp.Queue(key = AcpRoute.s.key, direction = "out", msg = RpcError(req = AcpRoute.s.r.msg, code = -32603, message = e.msg)) as Answered

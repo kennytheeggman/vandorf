@@ -76,6 +76,9 @@ struct State {
     /// Answers to grove's Calls, by request id, once they come.
     waiting: HashMap<i64, Option<Result<String, String>>>,
     init: Option<Result<String, String>>,
+    /// Prompt turns running: the session/prompts not answered yet, by id, each
+    /// with its session.
+    turns: HashMap<i64, String>,
     /// Requests seen, by ("in" | "out", id as JSON text).
     asked: HashMap<(&'static str, String), Asked>,
     log: Vec<Logged>,
@@ -335,6 +338,7 @@ pub fn start(key: Str, cmd: Str, dir: Str) -> Result<ResInt, String> {
             next_id: 1,
             waiting: HashMap::new(),
             init: None,
+            turns: HashMap::new(),
             asked: HashMap::new(),
             log: vec![],
             sessions: HashMap::new(),
@@ -468,11 +472,15 @@ pub fn next(key: Str, epoch: i64) -> Result<AcpMsg, String> {
     }
 }
 
-/// Queues a request with a new id; gives the id.
+/// Queues a request with a new id; gives the id. A prompt's turn runs from
+/// here on, before the pump has written it.
 fn request(st: &mut State, method: &str, params: &str) -> i64 {
     let id = st.next_id;
     st.next_id += 1;
     let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": parse(params) });
+    if method == "session/prompt" {
+        st.turns.insert(id, session_in(&msg));
+    }
     st.queue.push_back(("out", msg.to_string()));
     id
 }
@@ -670,6 +678,7 @@ pub fn post(key: Str, msg: Str) -> Result<ResString, String> {
                     st.hold(session, &root, &idea);
                 }
             }
+            st.turns.remove(&n);
             if let Some(slot) = st.waiting.get_mut(&n) {
                 *slot = Some(match m.get("error") {
                     Some(e) => Err(e["message"]
@@ -834,6 +843,7 @@ pub fn release(root: Str) -> Result<List<AcpAt>, String> {
             .collect();
         for session in gone {
             st.sessions.remove(&session);
+            st.turns.retain(|_, s| *s != session);
             // Offsets into the log must stay, so entries are emptied.
             for e in st.log.iter_mut().filter(|e| e.session == session) {
                 e.msg = Value::Null;
@@ -904,6 +914,23 @@ pub fn asking(key: Str, session: Str) -> Result<List<Str>, String> {
         .iter()
         .map(|x| Str::from(x.as_str()))
         .collect())
+}
+
+/// Whether a prompt turn is running in worktree, on any agent's process,
+/// shared or its own: a session/prompt sent (or queued) for a session of
+/// worktree's that the agent hasn't answered, however long ago, and whatever
+/// it waits for (a permission request's answer, say). A process that has
+/// exited runs none.
+pub fn turning(worktree: Str) -> Result<bool, String> {
+    Ok(bridges().lock().unwrap().values().any(|b| {
+        let st = b.lock();
+        let here = |session: &String| {
+            st.sessions
+                .get(session)
+                .is_some_and(|h| h.root == *worktree)
+        };
+        !st.exited && st.turns.values().any(here)
+    }))
 }
 
 /// Stops the agents' processes started in a worktree (kept as

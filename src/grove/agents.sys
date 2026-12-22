@@ -9,7 +9,6 @@
 //   POST /api/agent/run {idea, cmd, new}       cmd typed into one of the idea's terminals
 //   POST /api/agent/acp {idea, agent, prompt}  a new session of an agent in the idea, prompted
 //   GET  /api/ideas/wait?v=                    the count of changes, once it isn't v
-//   POST /api/agent/status {idea, state, message}   (lifecycle.sys)
 
 // A command line, read: the command, its positional arguments, and its
 // flags (--from, --idea, --run, --new as fresh, --continue as cont,
@@ -28,7 +27,8 @@ type Said = { text: string, json: Json };
 // none), then its arguments and flags, as `--flag value` or `--flag=value`;
 // a bare #<number> names the node (as --idea does) for commands but view
 // and unview, whose argument is the number. err says what's wrong, for an
-// unknown command or flag or the wrong number of arguments.
+// unknown command or flag or the wrong number of arguments. status, which is
+// deprecated, takes anything.
 func ParseCli(argv: []string): CliArgs = "grove_leaf.rs:parse_cli";
 // A flag's value (--method, --title, --body, --body-file, --branch,
 // --author, --status, --updated, --agent, --prompt), or "".
@@ -62,9 +62,6 @@ func RowsText(rows: Json): string = "prs_leaf.rs:rows_text";
 func CliUsage(n: int): string = "grove_leaf.rs:cli_usage";
 // Prints nothing: what a command that succeeds quietly gives.
 func Silent(n: int): void = "grove_leaf.rs:silent";
-// A status's JSON body: {"idea", "state", "message"}, the state "" for
-// `clear`.
-func StatusBody(idea: string, a: CliArgs): string = "grove_leaf.rs:status_body";
 // Fails with msg, which grove prints as its error.
 func CliFail(msg: string): void = "grove_leaf.rs:cli_fail";
 // The id of the idea a branch is checked out for: idea/<id> gives id; an
@@ -360,12 +357,15 @@ proc AcpIn(s: { repo: Repo, id: string, agent: string, prompt: string }): Res<st
 // Each command works on the repository directly, in the idea whose worktree
 // it's run in unless told otherwise, then tells grove if it's running
 // ($GROVE_URL), so the tree catches up at once. Discarding is left to
-// people.
+// people. `grove status` is deprecated: it does nothing, quietly, wherever
+// it's run, for hooks that still run it (with --json, it says so).
 proc GroveCli(argv: []string): void {
 	GroveCli -> id(ParseCli(argv = this.argv)) as A;
 	A switch {
 		(this.err != "") -> CliErrorJson(s = { a = this, msg = this.err + " (see grove help)" }) as Bad,
 		(this.cmd == "help") -> Console.Out(text = CliUsage(n = 0)) as Help,
+		(this.cmd == "status" && this.json) -> Console.Out(text = Compact(j = Obj([{ key = "message", value = Str("grove status is deprecated: it does nothing") }, { key = "ok", value = Bool(true) }]))) as StatusJson,
+		(this.cmd == "status") -> Silent(n = 0) as StatusQuiet,
 		else -> Grove.Agent(n = 0)
 	};
 	Bad -> CliFail(msg = A.err + " (see grove help)") as BadFail;
@@ -421,13 +421,11 @@ proc CliRun(s: { repo: Repo, a: CliArgs }): Res<Said> {
 		(this.s.a.cmd == "rename") -> CliRename(s = this.s) as Rename,
 		(this.s.a.cmd == "run") -> CliRunIn(s = this.s) as Run,
 		(this.s.a.cmd == "acp") -> CliAcp(s = this.s),
-		(this.s.a.cmd == "status") -> CliStatus(s = this.s) as Status,
 		(this.s.a.cmd == "rebase") -> CliRebase(s = this.s) as Rebase,
 		else -> CliRestore(s = this.s) as Restore
 	};
 	Rename -> id(Says(r = this, key = "", value = ""));
 	Run -> id(Says(r = this, key = "", value = ""));
-	Status -> id(Says(r = this, key = "", value = ""));
 	Rebase -> id(Says(r = this, key = "", value = ""));
 	Restore -> id(Says(r = this, key = "id", value = Arg0(a = CliRun.s.a)));
 }
@@ -619,26 +617,6 @@ proc CliAcp(s: { repo: Repo, a: CliArgs }): Res<Said> {
 		Err(e) -> id(Err(GroveErr(msg = e.msg + "; pass --idea <idea> to start a session in one")))
 	};
 	Grove.NotifyWait -> id(Says(r = AcpText(idea = UnwrapR2(r = Which), agent = AgentOf(a = CliAcp.s.a), answer = this), key = "session", value = SessionIn(answer = this)));
-}
-
-// `grove status <working|attention|done|clear> [message...] [--idea <idea>]`:
-// tells grove what the agent in this idea (or --idea) is doing, shown on its
-// node. Quiet when grove hears it, so it can run from an agent's hooks.
-proc CliStatus(s: { repo: Repo, a: CliArgs }): Res<string> {
-	CliStatus switch {
-		(this.s.a.has_idea) -> Named(s = { repo = this.s.repo, name = this.s.a.idea }),
-		else -> Here(repo = this.s.repo)
-	};
-	Named -> id(Ok(this)) as Which;
-	Here -> id(this) as Which;
-	Which switch {
-		Ok(i) -> Grove.Notify(path = "/api/agent/status", body = StatusBody(idea = i, a = CliStatus.s.a)),
-		Err(e) -> id(Err(GroveErr(msg = e.msg + "; pass --idea <idea> to report on one")))
-	};
-	Grove.Notify switch {
-		Ok(_) -> id(Ok("")),
-		Err(e) -> id(Err(e))
-	};
 }
 
 // The body telling grove a node was rebased (or its stopped rebase

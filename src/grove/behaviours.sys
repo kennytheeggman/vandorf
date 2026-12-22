@@ -11,7 +11,8 @@
 // One message a behaviour gives back, and where it goes: "agent" (written
 // to the agent's stdin), "page" (onto the stream the agent page reads, or
 // to grove itself for what grove answers: fs/*), or "grove" (an event for
-// grove, such as {"grove": "status", "state": "working", "message": ""}).
+// grove: {"grove": "status", "state": "working", "message": ""}, or
+// {"grove": "ended"}).
 type Routed = { to: string, msg: string };
 
 // What a behaviour gives back: its new state, and the messages it routes,
@@ -25,6 +26,7 @@ interface Behaviour {
 	// answers it (routed back), or emits grove events. The status behaviour
 	// passes every message on, and says working while a prompt turn runs,
 	// attention on a permission request, an error, a refusal or the agent
-	// exiting mid-turn, and done when the last turn ends.
+	// exiting mid-turn, and done when the last turn ends. It also emits
+	// {"grove": "ended"} when no turn runs any more, however the last one ended.
 	func OnMessage(direction: string, msg: string, state: string): Behaved = "acp_leaf.rs:on_message";
 }

@@ -110,34 +110,6 @@ pub fn replayed_head(out: Str, d: Str) -> Result<Str, String> {
         .unwrap_or(d))
 }
 
-/// Whether an agent's working status (reported at, in seconds) is stale by
-/// now: past an hour, or when the idea has terminals grove opened (mine)
-/// that are running (live) and every one of them is at its prompt (idle), so
-/// the agent's program has exited. With none running, only the hour tells.
-pub fn working_stale(
-    at: i64,
-    now: i64,
-    mine: List<i64>,
-    live: List<i64>,
-    idle: List<i64>,
-) -> Result<bool, String> {
-    if now - at > 3600 {
-        return Ok(true);
-    }
-    let running: Vec<i64> = mine.iter().copied().filter(|t| live.contains(t)).collect();
-    Ok(!running.is_empty() && running.iter().all(|t| idle.contains(t)))
-}
-
-/// The state of what agents said of id: working, attention, done, or "".
-pub fn agent_state(m: Map<Str, AgentStatus>, id: Str) -> Result<Str, String> {
-    Ok(m.get(&id).map_or(s(""), |a| a.state.clone()))
-}
-
-/// When the agent's status of id was reported, in seconds; 0 if it has none.
-pub fn agent_at(m: Map<Str, AgentStatus>, id: Str) -> Result<i64, String> {
-    Ok(m.get(&id).map_or(0, |a| a.at))
-}
-
 /// How HEAD stands to its upstream, from `git rev-list --left-right --count
 /// HEAD...@{upstream}` as CountsOf gives it ("1 2"): same (nothing to pull),
 /// forward (only behind: it can fast-forward), or diverged (both).

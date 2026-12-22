@@ -930,12 +930,9 @@ what a command did, or its error, as JSON on stdout.
                              chat on grove's agent page, and sends it
                              --prompt as its first turn without waiting for
                              the answer. Needs grove running.
-  status <working|attention|done|clear> [message] [--idea <node>]
-                             tells grove what the agent here is doing, shown
-                             on its node: working (a spinner), attention
-                             (amber), done (green); clear forgets it. Quiet
-                             when grove hears it, for agents' hooks, e.g.
-                             [ -n \"$GROVE_URL\" ] && \"$GROVE_BIN\" status done
+  status                     deprecated: does nothing, whatever its
+                             arguments, so old hooks that run it don't fail.
+                             grove sees what its agents do itself, over ACP.
   rebase [--idea <node>] [--continue]
                              rebases this idea (or pull request) onto its
                              parent's head. On a conflict it stops for you
@@ -985,7 +982,8 @@ and agents can run \"$GROVE_BIN\" branch ... wherever PATH has been reset.";
 /// none), then its arguments and flags, as `--flag value` or `--flag=value`;
 /// a bare #<number> names the node (as --idea does) for commands but view
 /// and unview, whose argument is the number. err says what's wrong, for an
-/// unknown command or flag or the wrong number of arguments.
+/// unknown command or flag or the wrong number of arguments. status, which is
+/// deprecated, takes anything.
 pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     let mut a = CliArgs {
         cmd: s("help"),
@@ -1012,6 +1010,10 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     match it.next().as_deref() {
         None | Some("-h" | "--help" | "help") => return Ok(a),
         Some(c) => a.cmd = s(c),
+    }
+    if &*a.cmd == "status" {
+        a.json = it.any(|x| x == "--json");
+        return Ok(a);
     }
     let mut args = vec![];
     let mut opts: BTreeMap<String, String> = BTreeMap::new();
@@ -1138,7 +1140,6 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         "restore" | "discard" | "view" => (args.len(), 1, 1, &[]),
         "unview" => (args.len(), 1, 1, &["yes"]),
         "run" => (args.len(), 1, usize::MAX, &["idea", "new"]),
-        "status" => (args.len(), 1, usize::MAX, &["idea"]),
         "rebase" => (args.len(), 0, 0, &["idea", "continue"]),
         "prs" => (args.len(), 0, 0, &["author", "status", "updated", "viewed"]),
         "open-pr" => (
@@ -1178,9 +1179,6 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         let want = match (min, max) {
             (0, 0) => "no arguments".to_string(),
             (0, 1) => "at most one argument, the name".to_string(),
-            (1, usize::MAX) if &*a.cmd == "status" => {
-                "a state: working, attention, done or clear".to_string()
-            }
             (1, usize::MAX) => "a command, such as grove run -- make test".to_string(),
             _ if matches!(&*a.cmd, "view" | "unview") => "a pull request's number".to_string(),
             _ if &*a.cmd == "discard" => "an idea".to_string(),
@@ -1204,17 +1202,6 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     }
     if &*a.cmd == "rename" && args[0].is_empty() {
         return fail(a, "a name can't be empty".into());
-    }
-    if &*a.cmd == "status"
-        && !matches!(args[0].as_str(), "working" | "attention" | "done" | "clear")
-    {
-        return fail(
-            a.clone(),
-            format!(
-                "grove status takes working, attention, done or clear, not {}",
-                args[0]
-            ),
-        );
     }
     if &*a.cmd == "run" && args.iter().all(|x| x.trim().is_empty()) {
         return fail(a, "grove run takes a command, not an empty one".into());
@@ -1908,29 +1895,6 @@ pub fn ran_text(idea: Str, cmd: Str, answer: ResString) -> Result<ResString, Str
 /// Prints nothing: what a command that succeeds quietly gives.
 pub fn silent(_n: i64) -> Result<(), String> {
     Ok(())
-}
-
-/// A status's JSON body: {"idea", "state", "message"}, the state "" for
-/// `clear`.
-pub fn status_body(idea: Str, a: CliArgs) -> Result<Str, String> {
-    let state = match a.args.first().map(|x| &**x) {
-        Some("clear") | None => "",
-        Some(x) => x,
-    };
-    let message = a
-        .args
-        .iter()
-        .skip(1)
-        .map(|x| x.to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
-    Ok(format!(
-        "{{\"idea\": {}, \"state\": {}, \"message\": {}}}",
-        json_quote(&idea),
-        json_quote(state),
-        json_quote(&message)
-    )
-    .into())
 }
 
 // ---- An idea's life (lifecycle.sys) ----
