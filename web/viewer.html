@@ -17,7 +17,7 @@ body{ display:flex; flex-direction:column }
 #banner{ position:absolute; top:8px; left:50%; transform:translateX(-50%); z-index:5; background:var(--err-bg); color:var(--err);
   border:1px solid var(--err); border-radius:0; padding:3px 12px; font-size:12px; cursor:pointer; display:none; box-shadow:0 4px 14px var(--shadow) }
 #banner.on{ display:block }
-body.text-mode #bFit, body.text-mode #bIface{ display:none }
+body.text-mode #bFit, body.text-mode #bIface, body.text-mode #bExpand, body.text-mode #bCollapse{ display:none }
 
 /* text mode */
 #editorWrap{ flex:1; min-height:0; position:relative }
@@ -83,38 +83,17 @@ body.drawer-bottom #drawer .grip{ left:0; right:0; top:-3px; bottom:auto; width:
 #drawer .arm .to code{ color:var(--ink) }
 #drawer .arm .to code.args{ color:var(--fn); margin-left:-4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 #drawer .arm .ty{ color:var(--mut); margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-/* The diff (#55): a change list and text diffs beside the diagram. */
+/* The diff (#55): text diffs in the drawer; the explorer steps through the changes. */
 :root{ --dx-add:#16a34a; --dx-del:#dc2626; --dx-mod:#d97706; --dx-add-bg:#ecfdf3; --dx-del-bg:#fef2f2 }
 :root[data-theme="dark"]{ --dx-add:#4ade80; --dx-del:#f87171; --dx-mod:#fbbf24; --dx-add-bg:#0f2a1a; --dx-del-bg:#2a1212 }
 #bDiff{ display:none; width:auto; padding:0 7px; font:700 12px/1 var(--mono) }
 body.has-base #bDiff{ display:inline-flex }
 body.text-mode #bDiff{ display:none }
 #bDiff.on{ background:var(--accent); color:var(--accent-ink) }
-#diagram.on{ flex-direction:row }
-#dpane{ display:none; width:var(--pw,320px); flex:none; flex-direction:column; border-right:1px solid var(--line); background:var(--bar); min-height:0; position:relative }
-body.diff-on #dpane{ display:flex }
-#dpane .grip{ position:absolute; right:-3px; top:0; bottom:0; width:7px; cursor:col-resize; z-index:2 }
-#dpane .grip:hover, #dpane .grip.drag{ background:var(--accent); opacity:.5 }
-#dpane .ph{ display:flex; align-items:center; gap:4px; height:var(--bar-h); padding:0 6px 0 10px; border-bottom:1px solid var(--line); flex:none }
-#dpane .ph .ttl{ font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--mut) }
-#dpane .ph .n{ color:var(--mut); font-size:12px }
-#dpane .base{ padding:4px 10px; font-size:11.5px; color:var(--mut); border-bottom:1px solid var(--line); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none }
-#dlist{ flex:1 1 50%; overflow:auto; min-height:60px }
-#dlist .c{ display:flex; gap:6px; padding:3px 10px; cursor:pointer; font:12px/1.5 var(--mono); white-space:nowrap }
-#dlist .c:hover{ background:var(--hover) }
-#dlist .c.at{ background:var(--sel); color:var(--sel-ink) }
-#dlist .c .t{ overflow:hidden; text-overflow:ellipsis }
-#dlist .c .p{ color:var(--mut); margin-left:auto; padding-left:8px; overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; min-width:0 }
-#dlist .g{ padding:6px 10px 2px; font-size:11px; font-weight:700; color:var(--mut); text-transform:uppercase; letter-spacing:.05em }
-#dlist .none{ padding:10px; color:var(--mut) }
-.m-added{ color:var(--dx-add) } .m-removed{ color:var(--dx-del) } .m-modified, .m-changed, .m-touched, .m-unchecked{ color:var(--dx-mod) }
-#dtext{ flex:1 1 50%; overflow:auto; border-top:1px solid var(--line); display:none; flex-direction:column; min-height:0 }
-#dtext.on{ display:flex }
-#dtext .th{ padding:5px 10px; font-weight:700; font-size:12px; border-bottom:1px solid var(--line); flex:none }
-#dtext .err{ margin:6px 10px 0; color:var(--err); white-space:pre-wrap; font:11.5px/1.45 var(--mono) }
-#dtext pre{ margin:6px 10px 10px; padding:6px 0; background:var(--code-bg); border:1px solid var(--line); overflow:auto; font:11.5px/1.45 var(--mono); tab-size:4; flex:none }
-#dtext pre span{ display:block; padding:0 8px; white-space:pre }
-#dtext pre .a{ background:var(--dx-add-bg); color:var(--dx-add) } #dtext pre .d{ background:var(--dx-del-bg); color:var(--dx-del) } #dtext pre .h{ color:var(--mut) }
+#drawer pre.dxt{ padding:6px 0 }
+#drawer pre.dxt span{ display:block; padding:0 10px; white-space:pre }
+#drawer pre.dxt .a{ background:var(--dx-add-bg); color:var(--dx-add) } #drawer pre.dxt .d{ background:var(--dx-del-bg); color:var(--dx-del) } #drawer pre.dxt .h{ color:var(--mut) }
+#drawer .dxerr{ color:var(--err); white-space:pre-wrap; font:11.5px/1.45 var(--mono) }
 #drawer .dx{ border-left:3px solid var(--dx-mod); padding:4px 0 4px 8px; display:flex; flex-direction:column; gap:4px }
 #drawer .dx.added{ border-color:var(--dx-add) } #drawer .dx.removed{ border-color:var(--dx-del) }
 #drawer .dx code{ font:12px/1.5 var(--mono); word-break:break-word }
@@ -130,19 +109,12 @@ body.diff-on #dpane{ display:flex }
   <span class="sp"></span>
   <button id="bDiff" title="Diff: what this node changed against its parent, as marks on the diagram (] next change, [ previous)">±&nbsp;Diff</button>
   <button class="icon letter" id="bIface" title="Show the interface funcs each proc calls">I</button>
+  <button class="icon" id="bExpand" title="Expand all procs"><svg viewBox="0 0 16 16"><path d="M4 6l4-4 4 4M4 10l4 4 4-4"/></svg></button>
+  <button class="icon" id="bCollapse" title="Collapse all procs"><svg viewBox="0 0 16 16"><path d="M4 2l4 4 4-4M4 14l4-4 4 4"/></svg></button>
   <button class="icon" id="bFit" title="Fit diagram to window"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
 </div>
 <div id="main">
   <section id="diagram" class="on">
-    <aside id="dpane">
-      <div class="grip" id="dgrip"></div>
-      <div class="ph"><span class="ttl">Changes</span><span class="n" id="dcount"></span><span class="sp" style="flex:1"></span>
-        <button class="icon" id="dPrev" title="Previous change ([)"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
-        <button class="icon" id="dNext" title="Next change (])"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button></div>
-      <div class="base" id="dbase"></div>
-      <div id="dlist"></div>
-      <div id="dtext"></div>
-    </aside>
     <div id="banner"></div>
     <iframe id="viz" src="/viz?embed=1" title="Diagram"></iframe>
   </section>
@@ -242,6 +214,8 @@ $('mText').onclick = function(){
   setMode('text');
 };
 $('bFit').onclick = function(){ toViz({ type: 'vandorf-fit' }); };
+$('bExpand').onclick = function(){ toViz({ type: 'vandorf-expand-all' }); };
+$('bCollapse').onclick = function(){ toViz({ type: 'vandorf-collapse-all' }); };
 /* Interface visibility: shared by every diagram, like the explorer's ƒ. */
 var showIfaces = store('vandorf.viz.ifaces') === '1';
 $('bIface').classList.toggle('on', showIfaces);
@@ -338,12 +312,10 @@ function pushDoc(){
    (this file's text as edited) against the base, hands them to the diagram,
    lists the changes beside it with text diffs for what isn't in a graph,
    and tells the IDE which procs changed, for the explorer. */
-var DX = { base: '', describe: '', on: store('vandorf.ide.diff') === '1', diff: null, seq: 0, at: null, jumped: false, text: null, goKey: null };
+var DX = { base: '', describe: '', on: store('vandorf.ide.diff') === '1', diff: null, seq: 0, jumped: false, text: null, goKey: null };
 function setBase(base, describe){
   DX.base = base || ''; DX.describe = describe || '';
   document.body.classList.toggle('has-base', !!DX.base);
-  $('dbase').textContent = DX.base ? 'against ' + (DX.describe || DX.base.slice(0, 10)) : '';
-  $('dbase').title = DX.base;
   applyDiff();
 }
 function diffShown(){ return DX.on && !!DX.base; }
@@ -353,7 +325,7 @@ function applyDiff(){
   document.body.classList.toggle('diff-on', on);
   if (on){ DX.jumped = false; requestDiff(); }
   else {
-    DX.diff = null; DX.at = null; DX.text = null;
+    DX.diff = null; DX.text = null;
     toViz({ type: 'vandorf-diff', diff: null, on: false });
     up({ type: 'ide-diff', path: S.path, procs: null });
   }
@@ -369,55 +341,39 @@ function requestDiff(){
   fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: S.path, source: editor.get(), base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
     if (my !== DX.seq || !diffShown()) return;
-    if (!res.ok){ $('dlist').innerHTML = '<div class="none">' + esc(res.error || 'no diff') + '</div>'; return; }
+    if (!res.ok){ DX.diff = null; announceDiff(res.error || 'no diff'); return; }
     DX.diff = res.diff;
-    if (res.describe) $('dbase').textContent = 'against ' + res.describe;
+    if (res.describe) DX.describe = res.describe;
     toViz({ type: 'vandorf-diff', diff: DX.diff, on: true });
-    renderChanges();
     announceDiff();
     if (DX.goKey) goKey(DX.goKey);
     else if (!DX.jumped){ DX.jumped = true; openFirst(); }
-    else if (DX.text != null) showText(DX.text);
-  }).catch(function(e){ if (my === DX.seq) $('dlist').innerHTML = '<div class="none">' + esc('diff failed: ' + e) + '</div>'; });
+    else if (DX.text != null && drawerSel && drawerSel.kind === 'outside') showText(DX.text);
+  }).catch(function(e){ if (my === DX.seq) announceDiff('diff failed: ' + e); });
 }
-// The procs that changed, for the explorer: status by qualified name.
-function announceDiff(){
-  if (!DX.diff){ up({ type: 'ide-diff', path: S.path, procs: null }); return; }
+// The diff, for the explorer: the procs that changed (status by qualified
+// name), and the changes it steps through, each with the proc that shows it
+// and a key this tab finds it by (diffGo); or why there's none.
+function announceDiff(err){
+  if (!DX.diff){ up({ type: 'ide-diff', path: S.path, procs: null, error: diffShown() && err ? err : null }); return; }
   var procs = {};
   Object.keys(DX.diff.procs || {}).forEach(function(q){ procs[q] = DX.diff.procs[q].status; });
-  up({ type: 'ide-diff', path: S.path, procs: procs });
+  var list = changes().map(function(c){
+    var q = c.kind === 'outside' ? (DX.diff.outside[c.outside] || {}).proc : c.proc;
+    return { key: changeKey(c), text: c.text, mark: c.mark, proc: q && grids()[q] ? q : null };
+  });
+  up({ type: 'ide-diff', path: S.path, procs: procs, changes: list, describe: DX.describe || DX.base.slice(0, 10), oldChecks: !!DX.diff.old.checks });
 }
 function changes(){ return DX.diff ? DX.diff.changes || [] : []; }
 var SIGN = { added: '+', removed: '−', modified: '~', changed: '~', touched: '~', unchecked: '!' };
-function renderChanges(){
-  var list = changes(), h = [], last = null;
-  $('dcount').textContent = list.length ? String(list.length) : '';
-  list.forEach(function(c, i){
-    var group = c.kind === 'outside' ? 'Outside the diagrams' : c.proc;
-    if (group !== last){ h.push('<div class="g">' + esc(group) + '</div>'); last = group; }
-    h.push('<div class="c' + (i === DX.at ? ' at' : '') + '" data-i="' + i + '" title="' + esc(c.text + (c.proc ? ' — ' + c.proc : '')) + '">' +
-      '<span class="t m-' + esc(c.mark) + '">' + esc(c.text) + '</span></div>');
-  });
-  var d = DX.diff;
-  if (d && !d.old.checks) h.unshift('<div class="none">The base doesn\u2019t check as a whole: only its files are compared.</div>');
-  $('dlist').innerHTML = h.join('') || '<div class="none">Nothing changed against the base.</div>';
-}
-$('dlist').onclick = function(e){ var c = e.target.closest('.c[data-i]'); if (c) go(+c.dataset.i); };
 function grids(){ return S.good && S.good.document ? S.good.document.grids : {}; }
-// Shows a change: its proc, centred in the diagram, or its text diff.
-function go(i){
+// Shows a change (the explorer steps through them): its proc, centred in
+// the diagram, or its text diff. quiet (opening on the first change): no
+// drawer.
+function go(i, quiet){
   var list = changes(), c = list[i];
   if (!c) return;
-  DX.at = i;
-  Array.prototype.forEach.call($('dlist').querySelectorAll('.c'), function(el){ el.classList.toggle('at', +el.dataset.i === i); });
-  var at = $('dlist').querySelector('.c.at'); if (at) at.scrollIntoView({ block: 'nearest' });
   var q = c.kind === 'outside' ? (DX.diff.outside[c.outside] || {}).proc : c.proc;
-  // A proc in another file has its own tab: that tab shows the change.
-  var loc = q && sym_(q) && sym_(q).loc;
-  if (loc && loc.file && loc.file !== S.path && grids()[q]){
-    up({ type: 'ide-open', proc: q, mode: 'diagram', diffGo: changeKey(c) });
-    return;
-  }
   if (c.kind === 'outside'){
     showText(c.outside);
     if (q && grids()[q] && q !== S.proc) showProc(q);
@@ -426,12 +382,12 @@ function go(i){
   // A badge's text diff is its implementation's.
   var impl = -1;
   if (c.kind === 'badge') (DX.diff.outside || []).forEach(function(o, k){ if (impl < 0 && o.kind === 'impl' && o.func === c.id) impl = k; });
-  if (impl >= 0) showText(impl); else hideText();
+  if (impl >= 0 && !quiet) showText(impl); else hideText();
   if (c.proc && grids()[c.proc] && c.proc !== S.proc) showProc(c.proc);
   toViz({ type: 'vandorf-diff-focus', proc: c.proc, id: c.id, kind: c.kind });
 }
 function changeKey(c){ return [c.kind, c.proc || '', c.id || '', c.text].join('\u0000'); }
-// Shows the change another tab asked for, once this tab's diff is in.
+// Shows the change the explorer asked for, once this tab's diff is in.
 function goKey(k){
   if (!DX.diff){ DX.goKey = k; return; }
   DX.goKey = null; DX.jumped = true;
@@ -439,13 +395,8 @@ function goKey(k){
   if (i >= 0) go(i); else openFirst();
 }
 function showProc(q){ setProc(q, true); toViz({ type: 'vandorf-show-proc', proc: q }); }
-function step(dir){
-  var n = changes().length;
-  if (!n) return;
-  go(DX.at == null ? (dir > 0 ? 0 : n - 1) : (DX.at + dir + n) % n);
-}
-$('dNext').onclick = function(){ step(1); };
-$('dPrev').onclick = function(){ step(-1); };
+// ] and [ step the explorer's change list.
+function step(dir){ if (diffShown()) up({ type: 'ide-diff-step', dir: dir < 0 ? -1 : 1 }); }
 document.addEventListener('keydown', function(e){
   if (!diffShown() || S.mode !== 'diagram' || e.ctrlKey || e.metaKey || e.altKey || (e.key !== ']' && e.key !== '[')) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -460,36 +411,29 @@ function openFirst(){
     if (any < 0) any = i;
     if (mine < 0 && c.proc === S.proc) mine = i;
   });
-  if (mine >= 0) go(mine);
-  else if (any >= 0) go(any);
-  else if (list.length) go(0);
+  if (mine >= 0) go(mine, true);
+  else if (any >= 0) go(any, true);
 }
-// The text panel: a change outside the diagrams, as a text diff.
-function hideText(){ DX.text = null; $('dtext').classList.remove('on'); }
+// A change outside the diagrams, as a text diff in the drawer.
+function hideText(){
+  DX.text = null;
+  if (drawerSel && drawerSel.kind === 'outside') closeDrawer();
+}
 function showText(k){
   var o = DX.diff && DX.diff.outside && DX.diff.outside[k];
   if (!o){ hideText(); return; }
   DX.text = k;
-  var h = '<div class="th"><span class="m-' + esc(o.mark) + '">' + esc(SIGN[o.mark] || '~') + ' ' + esc(o.kind) + '</span> ' + esc(o.name) + '</div>';
-  Object.keys(o.errors || {}).forEach(function(side){ h += '<div class="err">' + esc(side + ': ' + o.errors[side]) + '</div>'; });
-  h += '<pre>' + (o.text || []).map(function(l){
+  openDrawer({ kind: 'outside', outside: k }, false);
+}
+var DX_KIND = { impl: 'implementation', leaf: 'leaf file', file: 'file' };
+function textDiff(o){
+  var h = '<div class="dx ' + esc(o.mark === 'added' ? 'added' : o.mark === 'removed' ? 'removed' : '') + '"><h4>' + esc((SIGN[o.mark] || '~') + ' ' + (DX_KIND[o.kind] || o.kind) + ' ' + (o.mark === 'added' || o.mark === 'removed' ? o.mark : o.kind === 'proc' ? 'doesn\u2019t check' : 'changed')) + '</h4></div>';
+  Object.keys(o.errors || {}).forEach(function(side){ h += '<p class="dxerr">' + esc(side + ': ' + o.errors[side]) + '</p>'; });
+  return h + '<pre class="dxt">' + (o.text || []).map(function(l){
     var c = l.slice(0, 2) === '@@' ? 'h' : l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : '';
     return '<span' + (c ? ' class="' + c + '"' : '') + '>' + esc(l) + '</span>';
   }).join('') + '</pre>';
-  $('dtext').innerHTML = h;
-  $('dtext').classList.add('on');
 }
-(function(){
-  var g = $('dgrip'), w = +store('vandorf.ide.diffw') || 320;
-  document.documentElement.style.setProperty('--pw', w + 'px');
-  g.addEventListener('pointerdown', function(ev){
-    ev.preventDefault(); g.setPointerCapture(ev.pointerId); g.classList.add('drag');
-    var x0 = ev.clientX, w0 = $('dpane').offsetWidth;
-    function mv(e){ w = Math.max(200, Math.min(window.innerWidth - 160, w0 + e.clientX - x0)); document.documentElement.style.setProperty('--pw', w + 'px'); }
-    function done(){ g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', done); g.classList.remove('drag'); store('vandorf.ide.diffw', String(w)); }
-    g.addEventListener('pointermove', mv); g.addEventListener('pointerup', done);
-  });
-})();
 // What the drawer adds for a selection with the diff on: what changed.
 var DX_FIELD = { type: 'kind', label: 'name', sublabel: 'kind', sig: 'signature', interface: 'interface', branch: 'branch', args: 'called with', arms: 'arm', label_: 'when', args_: 'arguments' };
 var DX_TYPE = { 0: 'func', 1: 'proc', 2: 'ellipsis', 3: 'signature' };
@@ -740,6 +684,11 @@ function renderDrawer(){
         return '<div class="arm" data-arm="' + i + '"><code>' + hlSys(a.edgeLabel || '_') + '</code>' +
           '<span class="to"><span class="tk-op">\u2192</span> <code>' + hlSys(a.callText || (a.to && a.to.label) || '?') + '</code></span></div>';
       }).join('') + '</div>';
+  } else if (kind === 'outside'){
+    var o = DX.diff && DX.diff.outside && DX.diff.outside[sel.outside];
+    kind = o && (o.kind === 'type' || o.kind === 'interface') ? o.kind : o && o.kind === 'proc' ? 'proc' : 'func';
+    name = o ? o.name : 'changed';
+    body = o ? textDiff(o) : '<p class="note">No longer changed.</p>';
   } else if (kind === 'tombstone' || kind === 'removed-edge'){
     kind = 'edge'; name = kind === 'tombstone' && sel.tombstone ? 'removed: ' + sel.tombstone.text.replace(/^−/, '') : 'removed edge';
     if (sel.kind === 'tombstone' && sel.tombstone) name = 'removed here';

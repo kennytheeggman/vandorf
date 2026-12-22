@@ -1371,7 +1371,34 @@ function renderProc(name){
   selected = null;
   draw();
   rendered = true;
-  centerView();
+  fitView();
+}
+
+// Expands every proc in the diagram, as deep as panels go; a proc already
+// open further out (a recursive call) stays a node.
+function expandAll(){
+  if (!DOC || !getGrid(currentProc)) return;
+  var out = {};
+  (function walk(name, prefix, depth, open){
+    (getGrid(name).rows || []).forEach(function(row, r){
+      (row.nodes || []).forEach(function(n, c){
+        var gk = n.type === 1 ? resolveProc(n, name) : null;
+        if (!gk || depth >= MAXDEPTH || open.indexOf(gk) >= 0 || !getGrid(gk)) return;
+        var path = prefix + rc(r, c);
+        out[path] = true;
+        walk(gk, path + '/', depth + 1, open.concat([gk]));
+      });
+    });
+  })(currentProc, '', 0, [currentProc]);
+  setExpanded(out);
+}
+function collapseAll(){ setExpanded({}); }
+function setExpanded(x){
+  expanded = x;
+  saveExpanded();
+  if (selected && /^[nes]:/.test(selected) && selected.slice(2).indexOf('/') >= 0) selected = null;
+  draw();
+  fitView();
 }
 
 function rerenderProc(){
@@ -1976,11 +2003,6 @@ function stageSize(){
     h: svg ? (parseFloat(svg.getAttribute('height')) || 200) : 200
   };
 }
-function centerView(){
-  var vw = viewport.clientWidth || 900, vh = viewport.clientHeight || 700, s = stageSize();
-  view = { x: Math.max(0, (vw - s.w) / 2), y: Math.max(0, (vh - s.h) / 2), k: 1 };
-  applyView();
-}
 function fitView(){
   var vw = viewport.clientWidth || 900, vh = viewport.clientHeight || 700;
   if (!stageEl.querySelector('svg')){ view = { x: 0, y: 0, k: 1 }; applyView(); return; }
@@ -2191,6 +2213,10 @@ window.addEventListener('message', function(e){
     setIfaces(m.on);
   } else if (m.type === 'vandorf-fit'){
     fitView();
+  } else if (m.type === 'vandorf-expand-all'){
+    expandAll();
+  } else if (m.type === 'vandorf-collapse-all'){
+    collapseAll();
   } else if (m.type === 'vandorf-highlight'){
     highlightEdge(m.id || null);
   } else if (m.type === 'vandorf-diff'){

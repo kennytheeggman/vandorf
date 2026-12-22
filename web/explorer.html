@@ -31,6 +31,14 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
 .row.dx-dim > .nm, .row.dx-dim > .badge{ opacity:.4 }
 .row .dx{ margin-left:auto; padding-left:6px; font:700 12px/1 var(--mono) }
 .row .dx.added{ color:var(--dx-add) } .row .dx.changed, .row .dx.touched, .row .dx.unchecked{ color:var(--dx-mod) }
+/* The stepper: the active tab's changes, one at a time. */
+#dxbar{ display:none; gap:2px; padding:0 6px 0 4px }
+body.dx-on #dxbar{ display:flex }
+#dxn{ min-width:34px; text-align:center; font:12px/1 var(--mono); color:var(--mut); flex:none }
+#dxn.bad{ color:var(--err); font-weight:700 }
+#dxt{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px/1.4 var(--mono); padding-left:4px; cursor:pointer }
+#dxt.none{ color:var(--mut); font-family:inherit; cursor:default }
+.m-added{ color:var(--dx-add) } .m-removed{ color:var(--dx-del) } .m-modified, .m-changed, .m-touched, .m-unchecked{ color:var(--dx-mod) }
 </style>
 </head>
 <body>
@@ -41,6 +49,12 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
   <button class="icon" id="bRefresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.3v3.4H9.8"/></svg></button>
 </div>
 <div class="bar"><input id="q" placeholder="Filter procs…" spellcheck="false" autocomplete="off"></div>
+<div class="bar" id="dxbar">
+  <button class="icon" id="dxPrev" title="Previous change ([)"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+  <span id="dxn"></span>
+  <button class="icon" id="dxNext" title="Next change (])"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+  <span id="dxt"></span>
+</div>
 <div id="tree"><div class="empty">Loading…</div></div>
 <script>
 (function(){
@@ -51,8 +65,9 @@ function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return { '&':'
 function post(m){ if (window.parent !== window) window.parent.postMessage(m, location.origin); }
 
 var data = null, active = { path: null, proc: null, project: null };
-/* The active tab's diff: its procs' statuses by qualified name, and what it
-   covers (a project's directory, or one file); null with the diff off. */
+/* The active tab's diff: its procs' statuses by qualified name, what it
+   covers (a project's directory, or one file), its changes and which of them
+   the stepper is on; null with the diff off. */
 var dx = null;
 var DX_SIGN = { added: '+', changed: '~', touched: '~', unchecked: '!' };
 var DX_TIP = { added: 'added', changed: 'its diagram changed', touched: 'a func it shows changed its implementation', unchecked: 'doesn\u2019t check on a side' };
@@ -230,6 +245,61 @@ $('q').addEventListener('keydown', function(e){
   }
 });
 $('bRefresh').onclick = load;
+
+/* ---------- the diff's stepper ---------- */
+var dxErr = null;
+// A tab's diff came in (or went): the stepper stays on the change it was
+// on, if that's still a change.
+function setDiff(m){
+  var was = dx && dx.at != null && dx.changes ? dx.changes[dx.at].key : null;
+  dx = m.marks ? { marks: m.marks, project: m.project, path: m.path, changes: m.changes || [], describe: m.describe, oldChecks: m.oldChecks, at: null } : null;
+  dxErr = !dx && m.error ? m.error : null;
+  if (dx && was != null){ var i = dx.changes.findIndex(function(c){ return c.key === was; }); dx.at = i >= 0 ? i : null; }
+  stepper(); render();
+}
+function stepper(){
+  document.body.classList.toggle('dx-on', !!dx || !!dxErr);
+  var n = $('dxn'), t = $('dxt');
+  n.classList.toggle('bad', !!dxErr);
+  if (dxErr){ n.textContent = '!'; n.title = dxErr; t.textContent = 'No diff'; t.className = 'none'; t.title = dxErr; return; }
+  if (!dx) return;
+  var list = dx.changes, c = dx.at != null ? list[dx.at] : null;
+  var against = 'against ' + dx.describe + (dx.oldChecks ? '' : '\nThe base doesn\u2019t check as a whole: only its files are compared.');
+  n.textContent = !list.length ? '0' : c ? (dx.at + 1) + '/' + list.length : String(list.length);
+  n.title = against;
+  t.textContent = c ? c.text : !list.length ? 'Nothing changed' : list.length === 1 ? '1 change' : list.length + ' changes';
+  t.className = c ? 'm-' + c.mark : 'none';
+  t.title = (c ? c.text + (c.proc ? ' \u2014 ' + c.proc : '') + '\n' : '') + against;
+  $('dxPrev').disabled = $('dxNext').disabled = !list.length;
+}
+// Moves to the next or previous change and shows it: in its proc's tab, or
+// the active tab for one outside the diagrams.
+function step(dir){
+  if (!dx || !dx.changes.length) return;
+  var n = dx.changes.length;
+  dx.at = dx.at == null ? (dir > 0 ? 0 : n - 1) : (dx.at + dir + n) % n;
+  show();
+}
+function show(){
+  var c = dx && dx.at != null ? dx.changes[dx.at] : null;
+  if (!c) return;
+  stepper();
+  if (c.proc) post({ type: 'ide-open', proc: c.proc, mode: 'diagram', diffGo: c.key });
+  else if (active.path) post({ type: 'ide-open', path: active.path, proc: active.proc, mode: 'diagram', diffGo: c.key });
+}
+$('dxPrev').onclick = function(){ step(-1); };
+$('dxNext').onclick = function(){ step(1); };
+$('dxt').onclick = function(){ if (dx && dx.at != null) show(); };
+
+// Opens the tree down to a file and proc: its directories, the file, and
+// the procs it's inside.
+function openTo(path, proc){
+  var parts = path.split('/');
+  for (var i = 0; i < parts.length; i++) setOpen('d:' + parts.slice(0, i).join('/'), true);
+  // Only a .sys file has procs to open; other files are leaves.
+  if (/\.sys$/i.test(path)) setOpen('f:' + path, true);
+  if (proc){ var q = proc.split('.'); for (var j = 1; j < q.length; j++) setOpen('i:' + path + '#' + q.slice(0, j).join('.'), true); }
+}
 $('bCollapse').onclick = function(){
   open = {}; (data ? data.files : []).forEach(function(f){ open['f:' + f.path] = false; });
   store('vandorf.ex.open', JSON.stringify(open)); render();
@@ -242,10 +312,11 @@ window.addEventListener('message', function(e){
   var m = e.data;
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
   if (m.type === 'ide-refresh') load();
-  if (m.type === 'ide-diff-marks'){ dx = m.marks ? { marks: m.marks, project: m.project, path: m.path } : null; render(); }
+  if (m.type === 'ide-diff-marks') setDiff(m);
+  if (m.type === 'ide-diff-step') step(m.dir);
   if (m.type === 'ide-active'){
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
-    if (m.path && /\.sys$/i.test(m.path) && !(open && ('f:' + m.path) in open)) setOpen('f:' + m.path, true);
+    if (m.path) openTo(m.path, m.proc);
     render();
   }
 });

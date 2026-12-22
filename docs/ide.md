@@ -12,7 +12,8 @@ ide --addr 127.0.0.1:9000
 
 - **Explorer** (left): every `.sys` file under the directory, grouped by
   project, with the procs in each (the `ƒ` button lists funcs, types and
-  interfaces too). Click a proc to open its diagram; click a project for its
+  interfaces too). The active tab's proc is highlighted, its file and
+  directories opened. Click a proc to open its diagram; click a project for its
   overview: its manifest, entry points, files and counts. An HTTP server's
   entry shows the command that starts it (`api [--addr host:port]`, the
   executable named after its Rust bin or Go package), and with a `cli` the
@@ -46,7 +47,9 @@ ide --addr 127.0.0.1:9000
   a pill with the proc's name; click it for the proc's signature and
   source. Click a proc in a diagram to expand it in place:
   its panel's header stands for its signature, so loops back to the
-  signature end under the header. Click any node for its details,
+  signature end under the header. **Expand all** and **Collapse all**,
+  beside **Fit diagram to window**, open or close every proc at once; a
+  diagram is fitted to the window when it opens. Click any node for its details,
   including its implementations' source, read out of their files. An
   implementation's link (`go/app/impl.go:63`) opens its file at the
   function, and saving there updates the details; one outside the source
@@ -71,12 +74,13 @@ ide --addr 127.0.0.1:9000
   with − for removed. A removed node becomes a tombstone pill on the node
   that survives next to it; a removed edge between two nodes that survive
   is drawn dashed red. A rewired edge or a rename is a removal and an
-  addition. The change list beside the diagram lists every change by proc,
-  with ‹ › (or `]` and `[`) to step through them; the diagram opens on the
-  first. Changes outside the diagrams (types, funcs, implementations,
-  procs that don't check) are listed too, with a badge on the node they
-  touch and their text diff under the list. The explorer marks the procs
-  and files that changed and dims the rest. The new side is the working
+  addition. The explorer marks the procs and files that changed, dims the
+  rest, and steps through the changes under its filter: ‹ › (or `]` and `[`
+  in a diagram) go to the next or previous one, opening its proc's tab, and
+  the diagram opens on the first. Changes outside the diagrams (types,
+  funcs, implementations, procs that don't check) are stepped through too,
+  with a badge on the node they touch and their text diff in the details
+  panel. The new side is the working
   tree, with your edits, diffed again on each compile; the old side is the
   project at the base, read with git. The toggle is shared by every tab.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
