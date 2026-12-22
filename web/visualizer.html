@@ -162,14 +162,13 @@ html.dark .node.node-proc > rect:hover{filter:brightness(1.25)}
 .node text.lab{font-size:12.5px; font-weight:600; fill:var(--ink)}
 .node text.sub{font-size:10.5px; fill:var(--node-sub)}
 .node text.sub.ell{font-size:16px; font-weight:700; fill:var(--ell-bd)}
-/* A node's signature and doc comment: a line each, or all of it when open. */
+/* A node's signature: a line, or all of it when open. */
 .node .nblk{cursor:pointer}
 .node .nblk rect{fill:transparent; stroke:none}
 .node .nblk text{font-size:10.5px; fill:var(--node-sub)}
-.node .ndoc text{font-style:italic}
 .node .nsig text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .node:has(.nblk[data-open]:hover) .nblk[data-open] text{fill:var(--ink)}
-.node .nblk text.tog{font-style:normal; font-family:inherit; font-size:9px}
+.node .nblk text.tog{font-family:inherit; font-size:9px}
 .hdiam{fill:var(--hdiam-bg); stroke:var(--match); stroke-width:1.4; stroke-linejoin:round; cursor:pointer}
 .hdiam:hover{stroke-width:2.2}
 .hdiam.sel{stroke-width:3; filter:drop-shadow(0 0 4px rgba(31,111,235,.6))}
@@ -237,7 +236,7 @@ html.dark #etip, html.dark .elabel{--hl-kw:#c4b5fd; --hl-str:#fbbf24; --hl-num:#
 html.embed .topbar, html.embed #settings, html.embed #procPanel{display:none!important}
 html.embed #fg{top:0}
 #etip{
-  position:fixed; z-index:60; pointer-events:none; display:none; max-width:420px;
+  position:fixed; z-index:60; pointer-events:none; display:none; max-width:420px; max-height:calc(100vh - 16px); overflow:hidden;
   background:var(--surf-bg); color:var(--surf-tx); border:1px solid var(--surf-bd); border-radius:0;
   padding:8px 10px; font-size:12px; line-height:1.45; box-shadow:0 8px 24px rgba(0,0,0,.25);
 }
@@ -245,6 +244,13 @@ html.embed #fg{top:0}
 #etip code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11.5px; word-break:break-word}
 #etip .row{display:block; margin:0}
 #etip .row + .row{margin-top:3px}
+/* A node's: its signature, its doc's paragraphs and lists, and notes. */
+#etip .doc{margin-top:7px}
+#etip .doc p, #etip .doc ul{margin:0}
+#etip .doc p + p, #etip .doc p + ul, #etip .doc ul + p{margin-top:6px}
+#etip .doc ul{padding-left:16px}
+#etip .note{margin-top:7px; color:var(--surf-mut); font-size:11px}
+#etip .note + .note{margin-top:2px}
 .eg.hot .e{stroke-width:3.8; filter:drop-shadow(0 0 3px rgba(31,111,235,.75))}
 .eg.hot .elabel rect{stroke:var(--accent); stroke-width:1.8}
 </style>
@@ -438,7 +444,7 @@ function compile(){
 }
 
 /* =====================================================================
-   LAYOUT (pure: no DOM; needs measure(), DOC, expanded and blkOpen)
+   LAYOUT (pure: no DOM; needs measure(), DOC, expanded and sigOpen)
    ===================================================================== */
 /* LAYOUT-BEGIN */
 var DOC = null;
@@ -596,25 +602,20 @@ function sigText(e, t){
 }
 /* ---------- signatures and doc comments ----------
    A func's, proc's or instance's node shows its signature under its name
-   (a signature node, its proc's parameters), and under that the first line
-   of its doc. Each is cut to the node's width; when there's more to either,
-   a click on either opens both, wrapped, and another closes them. An open
-   node is wider. */
-var SIG_FS = 10.5, SIG_LH = 14, DOC_FS = 10.5, DOC_LH = 14, OPEN_W = 280;
+   (a signature node, its proc's parameters), cut to the node's width; when
+   there's more, a click on it opens it, wrapped, and another closes it. An
+   open node is wider. Its doc shows in the tooltip (tipHTML). */
+var SIG_FS = 10.5, SIG_LH = 14, OPEN_W = 280;
 var MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
-var blkOpen = {};     // node path -> its signature and doc are open (this page only)
-// How much closer a doc sits under a signature than under a name.
-var DOC_PULL = 10;
+var sigOpen = {};     // node path -> its signature is open (this page only)
 function monoW(t){ return measure(t, SIG_FS, 400, MONO); }
-function docW(t){ return measure(t, DOC_FS, 400); }
 function sigLine(n){ return !n || n.type === 2 ? '' : isSig(n) ? (n.sublabel || '') : (n.sig || ''); }
 // The line under a node's name: its signature; a node without one (`id`
 // for `id(..) as N`) shows its sublabel. A func's implementations show in
 // the details panel instead, an instance's base in its tooltip.
 function subLine(n){ return sigLine(n) || (n && n.type !== 2 && !n.sig ? (n.sublabel || '') : ''); }
 function docText(n){ return n && n.type !== 2 && n.doc ? n.doc : ''; }
-function sigIsOpen(n, path){ return !!sigLine(n) && !!blkOpen[path]; }
-function docIsOpen(n, path){ return !!docText(n) && !!blkOpen[path]; }
+function sigIsOpen(n, path){ return !!sigLine(n) && !!sigOpen[path]; }
 // A doc as it reads: a line break inside a paragraph is a space; a blank
 // line ends a paragraph, and a line starting with - or * starts a list item.
 function reflowDoc(doc){
@@ -629,23 +630,28 @@ function reflowDoc(doc){
   while (out.length && out[out.length - 1] === '') out.pop();
   return out;
 }
-// Lines of text no wider than w: each paragraph wrapped at its breaks (the
-// words of a doc, the parameters of a signature).
-function wrapLines(pars, w, width, split, join){
-  var out = [];
-  pars.forEach(function(par){
-    if (!par){ out.push(''); return; }
-    var line = '';
-    split(par).forEach(function(word){
-      var next = line ? line + join + word : word;
-      if (line && width(next) > w){ out.push(line); line = word; }
-      else line = next;
-    });
-    out.push(line);
+// A doc's paragraphs and lists as HTML.
+function docHTML(doc){
+  var out = '', items = '';
+  function flush(){ if (items) out += '<ul>' + items + '</ul>'; items = ''; }
+  reflowDoc(doc).forEach(function(l){
+    if (/^[-*]\s/.test(l)) items += '<li>' + esc(l.slice(2).trim()) + '</li>';
+    else if (l){ flush(); out += '<p>' + esc(l) + '</p>'; }
   });
+  flush();
   return out;
 }
-function splitWords(s){ return s.split(' '); }
+// A signature in lines no wider than w, wrapped between its parameters.
+function wrapSig(s, w){
+  var out = [], line = '';
+  splitSig(s).forEach(function(part){
+    var next = line ? line + ' ' + part : part;
+    if (line && monoW(next) > w){ out.push(line); line = part; }
+    else line = next;
+  });
+  out.push(line);
+  return out;
+}
 // A signature's breaks: after each top-level comma, after its parameters.
 function splitSig(s){
   var parts = [], depth = 0, cur = '';
@@ -659,81 +665,48 @@ function splitSig(s){
   if (cur) parts.push(cur);
   return parts.map(function(p){ return p.trim(); }).filter(Boolean);
 }
-// Room for a block's text in a node w wide (12 px a side, and 12 for its
+// Room for a signature's text in a node w wide (12 px a side, and 12 for its
 // toggle).
 function blockW(w){ return w - 36; }
 function sigLinesOf(n, path, w){
   var s = sigLine(n);
   if (!s) return [];
-  if (sigIsOpen(n, path)) return wrapLines([s], blockW(w), monoW, splitSig, ' ');
+  if (sigIsOpen(n, path)) return wrapSig(s, blockW(w));
   return [truncate(s, SIG_FS, blockW(w), 400, MONO)];
 }
-function sigMore(n, w){ return !!sigLine(n) && monoW(sigLine(n)) > blockW(w); }
-function docLinesOf(n, path, w){
-  var d = docText(n);
-  if (!d) return [];
-  var pars = reflowDoc(d);
-  if (docIsOpen(n, path)) return wrapLines(pars, blockW(w), docW, splitWords, ' ');
-  return [truncate(pars[0] || '', DOC_FS, blockW(w), 400)];
-}
-// Whether there's more to the doc than its first line shows.
-function docMore(n, w){
-  if (!docText(n)) return false;
-  var pars = reflowDoc(docText(n));
-  return pars.length > 1 || docW(pars[0] || '') > blockW(w);
-}
+// Whether a click on the node's signature opens (or closes) it.
+function sigMore(n, path, w){ return sigIsOpen(n, path) || !!sigLine(n) && monoW(sigLine(n)) > blockW(w); }
 // A node's width: a signature node's fits its parameters; an open signature
-// or doc widens it.
+// widens it.
 function nodeW(n, path){
   var w = isSig(n) ? sigW(n) : NODE_W;
-  if (sigIsOpen(n, path) || docIsOpen(n, path)) w = Math.max(w, OPEN_W);
+  if (sigIsOpen(n, path)) w = Math.max(w, OPEN_W);
   return w;
 }
-// The heights of a node's parts, in a node w wide: its name, its signature
-// (or sublabel) and its doc.
+// The heights of a node's parts, in a node w wide: its name, and its
+// signature (or sublabel).
 function nameH(){ return 44; }
 function subH(n, path, w){
   if (sigLine(n)) return 4 + sigLinesOf(n, path, w).length * SIG_LH;
   return subLine(n) ? 18 : 0;
 }
-function docH(n, path, w){
-  if (!docText(n)) return 0;
-  return 4 + docLinesOf(n, path, w).length * DOC_LH - (sigLine(n) ? DOC_PULL : 0);
-}
-// Whether a click on the node's signature or doc opens (or closes) them.
-function blkMore(n, path, w){ return !!blkOpen[path] && (!!sigLine(n) || !!docText(n)) || sigMore(n, w) || docMore(n, w); }
-// The top of a node's doc, under its signature (or sublabel), sh high.
-function docTop(n, p, sh){ return p.y + nameH() + sh - 6 - (sigLine(n) ? DOC_PULL : 0); }
 function nodeH(n, path, w){
   if (w === undefined) w = nodeW(n, path);
-  return nameH() + subH(n, path, w) + docH(n, path, w);
+  return nameH() + subH(n, path, w);
 }
-// A block of lines (a signature or a doc) at top, across the node; with more,
-// a click on it toggles the node's blocks, and tog draws their one toggle.
-// Collapsed and centered (a signature), its one line sits on the node's axis.
-function blockSVG(cls, p, top, lines, open, more, tog, full, lh, center){
-  var s = '<g class="nblk ' + cls + '"' + (more ? ' data-open="' + esc(p.path) + '"' : '') + '>' +
-          '<title>' + esc(open ? 'click: show only the first line' : more ? full + '\n\nclick: show it all' : full) + '</title>' +
-          '<rect x="' + (p.x + 4) + '" y="' + (top - 2) + '" width="' + (p.w - 8) + '" height="' + (lines.length * lh + 4) + '"></rect>';
-  var mid = center && !open;
-  lines.forEach(function(l, i){
-    s += '<text x="' + (mid ? p.cx : p.x + 12) + '" y="' + (top + 9 + i * lh) + '"' + (mid ? ' text-anchor="middle"' : '') + '>' +
-         (cls === 'nsig' ? hlSVG(l) : esc(l)) + '</text>';
-  });
-  if (more && tog) s += '<text class="tog" x="' + (p.x + p.w - 10) + '" y="' + (top + 9) + '" text-anchor="end">' + (open ? '▾' : '▸') + '</text>';
-  return s + '</g>';
-}
-function sigSVGBlock(n, p, top){
+// A node's signature at top, across the node; when it's cut (or open), a
+// click on it toggles it. Collapsed, its one line sits on the node's axis.
+function sigBlockSVG(n, p, top){
   var lines = sigLinesOf(n, p.path, p.w);
   if (!lines.length) return '';
-  var open = !!blkOpen[p.path], more = blkMore(n, p.path, p.w);
-  return blockSVG('nsig', p, top, lines, open, more, true, sigLine(n), SIG_LH, true);
-}
-function docSVG(n, p, top){
-  var lines = docLinesOf(n, p.path, p.w);
-  if (!lines.length) return '';
-  var open = !!blkOpen[p.path], more = blkMore(n, p.path, p.w);
-  return blockSVG('ndoc', p, top, lines, open, more, !sigLine(n), n.doc, DOC_LH, false);
+  var open = sigIsOpen(n, p.path), more = sigMore(n, p.path, p.w);
+  var s = '<g class="nblk nsig"' + (more ? ' data-open="' + esc(p.path) + '"' : '') + '>' +
+          '<rect x="' + (p.x + 4) + '" y="' + (top - 2) + '" width="' + (p.w - 8) + '" height="' + (lines.length * SIG_LH + 4) + '"></rect>';
+  lines.forEach(function(l, i){
+    s += '<text x="' + (open ? p.x + 12 : p.cx) + '" y="' + (top + 9 + i * SIG_LH) + '"' + (open ? '' : ' text-anchor="middle"') + '>' + hlSVG(l) + '</text>';
+  });
+  if (more) s += '<text class="tog" x="' + (p.x + p.w - 10) + '" y="' + (top + 9) + '" text-anchor="end">' + (open ? '▾' : '▸') + '</text>';
+  return s + '</g>';
 }
 // A node's drawn bottom, relative to its top: an id's circle sits centered
 // in its slot, so its bottom is above the slot's (pad is the gap).
@@ -1267,6 +1240,7 @@ function rerenderProc(){
 
 function draw(){
   INFO = {};
+  hideTip();
   stageEl.innerHTML = renderSvg(currentProc);
   applySelection();
 }
@@ -1392,29 +1366,30 @@ function nodeSVG(L, k, n){
   }
   var s = '<g class="node ' + cls + '"' + attr + '>';
   s += '<rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>';
-  var full = (n.type === 2 ? 'ellipsis' : (n.type === 1 ? 'procedure: ' : iq ? 'interface func: ' : 'function: ') + (n.label || ''));
-  if (n.sig) full += n.sig;
-  if (n.sublabel) full += ' — ' + n.sublabel;
-  if (docText(n)) full += '\n' + n.doc;
-  if (n.branch) full += n.branch === 'detached' ? '\ndetached: runs on its own, nothing waits for it' : '\nspawned: runs alongside the others, the join waits for it';
-  if (n.type === 1) full += p.grid ? '\nclick: expand · shift-click: select · ctrl/⌘-click: open' : '\n(no grid found)';
-  s += '<title>' + esc(full) + '</title>';
+  if (n.type === 2) s += '<title>' + esc('ellipsis' + (n.sublabel ? ' — ' + n.sublabel : '')) + '</title>';
+  else {
+    var notes = [];
+    if (n.branch) notes.push(n.branch === 'detached' ? 'detached: runs on its own, nothing waits for it' : 'spawned: runs alongside the others, the join waits for it');
+    if (sigMore(n, p.path, p.w)) notes.push('click the signature: ' + (sigIsOpen(n, p.path) ? 'show only its first line' : 'show it all'));
+    if (n.type === 1) notes.push(p.grid ? 'click: expand · shift-click: select · ctrl/⌘-click: open' : '(no grid found)');
+    INFO[id].tip = { kind: n.type === 1 ? 'procedure' : iq ? 'interface func' : 'function', head: (n.label || '') + (n.sig || ''),
+                     sub: n.sublabel || '', doc: docText(n), notes: notes };
+  }
   // Badge at the left; the name is centered in the room right of it, above
-  // the signature and the doc.
+  // the signature.
   var tx = p.cx + 10, tw = p.w - 44, sh = subH(n, p.path, p.w);
   if (n.type === 2){
     s += '<text class="sub ell" x="' + p.cx + '" y="' + (p.y + p.h / 2 + 6) + '" text-anchor="middle">………</text>';
   } else if (sh){
     s += badgeSVG(p.x + 9, p.y + 9, n);
     s += '<text class="lab" x="' + tx + '" y="' + (p.y + 21) + '" text-anchor="middle">' + esc(truncate(n.label, 12.5, tw, 1000)) + '</text>';
-    if (sigLine(n)) s += sigSVGBlock(n, p, p.y + 29);
+    if (sigLine(n)) s += sigBlockSVG(n, p, p.y + 29);
     else s += '<text class="sub" x="' + tx + '" y="' + (p.y + 38) + '" text-anchor="middle">' + esc(truncate(subLine(n), 10.5, tw, 1000)) + '</text>';
   } else {
     var nh = nameH();
     s += badgeSVG(p.x + 9, p.y + nh / 2 - 7.5, n);
     s += '<text class="lab" x="' + tx + '" y="' + (p.y + nh / 2 + 4.5) + '" text-anchor="middle">' + esc(truncate(n.label, 12.5, tw, 1000)) + '</text>';
   }
-  if (n.type !== 2) s += docSVG(n, p, docTop(n, p, sh));
   s += diamondSVG(L, k, n, p);
   return s + '</g>';
 }
@@ -1427,13 +1402,13 @@ function sigSVG(L, k, n){
   INFO[id].path = p.path;
   INFO[id].canExpand = false;
   var s = '<g class="node node-sig" data-sel="' + esc(id) + '">';
-  s += '<title>' + esc('signature of ' + (n.label || '') + (n.sublabel || '') + (docText(n) ? '\n' + n.doc : '') + '\nits output is its parameters, by name: this.<param> on its edge, ' + (n.label || '') + '.<param> after') + '</title>';
-  var sh = subH(n, p.path, p.w);
+  var notes = ['its output is its parameters, by name: this.<param> on its edge, ' + (n.label || '') + '.<param> after'];
+  if (sigMore(n, p.path, p.w)) notes.push('click the signature: ' + (sigIsOpen(n, p.path) ? 'show only its first line' : 'show it all'));
+  INFO[id].tip = { kind: 'signature', head: (n.label || '') + (n.sublabel || ''), sub: '', doc: docText(n), notes: notes };
   s += '<rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>';
   var tw = p.w - 28;
   s += '<text class="lab" x="' + p.cx + '" y="' + (p.y + 21) + '" text-anchor="middle">' + esc(truncate(n.label, 12.5, tw, 1000)) + '</text>';
-  s += sigSVGBlock(n, p, p.y + 29);
-  s += docSVG(n, p, docTop(n, p, sh));
+  s += sigBlockSVG(n, p, p.y + 29);
   s += diamondSVG(L, k, n, p);
   return s + '</g>';
 }
@@ -1447,12 +1422,12 @@ function panelSVG(L, k, n){
   INFO[id] = nodeInfo(L, k, n);
   INFO[id].path = p.path;
   INFO[id].expanded = true;
+  INFO[id].tip = { kind: 'procedure', head: (n.label || '') + (n.sig || ''), sub: n.sublabel || '', doc: docText(n), notes: ['ctrl/⌘-click: open'] };
   var s = '<g class="node node-proc" data-selbox="' + esc(id) + '">';
   s += '<rect class="wpanel" x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '"></rect>';
   var b = 2, hw = p.w - 2 * b, ht = PANEL_HD - b, r = 4;
   var title = n.label === name ? name : (n.label + ' — ' + name);
   s += '<g class="panel-hd" data-sel="' + esc(id) + '">' +
-       '<title>' + esc('procedure: ' + title + (docText(n) ? '\n' + n.doc : '') + '\nctrl/⌘-click: open') + '</title>' +
        '<path class="panel-bg" d="M' + (p.x + b + r) + ' ' + (p.y + b) + ' L' + (p.x + b + hw - r) + ' ' + (p.y + b) + ' A' + r + ' ' + r + ' 0 0 1 ' + (p.x + b + hw) + ' ' + (p.y + b + r) + ' L' + (p.x + b + hw) + ' ' + (p.y + ht) + ' L' + (p.x + b) + ' ' + (p.y + ht) + ' L' + (p.x + b) + ' ' + (p.y + b + r) + ' A' + r + ' ' + r + ' 0 0 1 ' + (p.x + b + r) + ' ' + (p.y + b) + ' Z"></path>' +
        badgeSVG(p.x + 10, p.y + (PANEL_HD - 15) / 2 + 1, n) +
        '<text class="pt" x="' + (p.x + 33) + '" y="' + (p.y + PANEL_HD / 2 + 5) + '">' + esc(truncate(title, 12, Math.max(40, p.w - 96), 700)) + '</text>' +
@@ -1875,11 +1850,12 @@ function fitView(){
   applyView();
 }
 
-/* ---------- edge tooltip: the value along an edge and the call it feeds ---------- */
+/* ---------- tooltip: the value along an edge and the call it feeds; a node's
+   signature and doc ---------- */
 var etip = document.createElement('div');
 etip.id = 'etip';
 document.body.appendChild(etip);
-var hotEdge = null;
+var hotEdge = null, tipNode = null;   // what it's about: an edge's group, or a node's id
 function edgeGroup(el){
   while (el && el !== document){
     if (el.classList && el.classList.contains('eg')) return el;
@@ -1891,9 +1867,34 @@ function edgeParts(g){ return stageEl.querySelectorAll('.eg[data-sel=' + selQ(g.
 function setHot(g, on){ Array.prototype.forEach.call(edgeParts(g), function(x){ x.classList.toggle('hot', on); }); }
 function hideTip(){
   etip.style.display = 'none';
+  tipNode = null;
   if (hotEdge){ setHot(hotEdge, false); hotEdge = null; }
 }
 function hasTip(g){ return !!(g && (g.dataset.when || g.dataset.call)); }
+// The id of the node with a tooltip under el; a switch's diamond and a
+// panel's collapse button in it have titles of their own.
+function tipNodeOf(el){
+  while (el && el !== stageEl && el.getAttribute){
+    if (el.classList.contains('hdiam') || el.classList.contains('pn-min')) return null;
+    var id = el.getAttribute('data-sel');
+    if (id !== null) return INFO[id] && INFO[id].tip ? id : null;
+    el = el.parentNode;
+  }
+  return null;
+}
+function tipHTML(t){
+  return '<div class="row"><span class="k">' + esc(t.kind) + '</span><code>' + hlHTML(t.head) + '</code></div>' +
+    (t.sub ? '<div class="row">' + esc(t.sub) + '</div>' : '') +
+    (t.doc ? '<div class="doc">' + docHTML(t.doc) + '</div>' : '') +
+    t.notes.map(function(x){ return '<div class="note">' + esc(x) + '</div>'; }).join('');
+}
+function showNodeTip(id){
+  if (tipNode === id) return;
+  hideTip();
+  tipNode = id;
+  etip.innerHTML = tipHTML(INFO[id].tip);
+  etip.style.display = 'block';
+}
 // Light up an edge group and fill the tooltip with what it passes.
 function heat(g){
   if (hotEdge && g.getAttribute('data-sel') === hotEdge.getAttribute('data-sel')) return;
@@ -1915,9 +1916,10 @@ function placeTip(cx, cy, gap){
   etip.style.top = Math.max(8, Math.min(y, window.innerHeight - h - 8)) + 'px';
 }
 viewport.addEventListener('pointermove', function(ev){
-  var g = panning ? null : edgeGroup(ev.target);
-  if (!hasTip(g)){ hideTip(); return; }
-  heat(g);
+  var g = panning ? null : edgeGroup(ev.target), id = panning || g ? null : tipNodeOf(ev.target);
+  if (id) showNodeTip(id);
+  else if (hasTip(g)){ tipNode = null; heat(g); }
+  else { hideTip(); return; }
   placeTip(ev.clientX, ev.clientY, 14);
 });
 // Highlight an edge from outside (the viewer's arm list): hot as on hover,
@@ -1999,10 +2001,10 @@ main.addEventListener('click', function(ev){
     rerenderProc();
     return;
   }
-  // A node's signature or doc opens and closes, without selecting the node.
+  // A node's signature opens and closes, without selecting the node.
   var key = closestAttr(ev.target, 'data-open');
   if (key !== null){
-    if (blkOpen[key]) delete blkOpen[key]; else blkOpen[key] = true;
+    if (sigOpen[key]) delete sigOpen[key]; else sigOpen[key] = true;
     rerenderProc();
     return;
   }
