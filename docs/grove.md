@@ -81,8 +81,8 @@ tree, with a search (number, title, branch or author) and filters for the
 author (me, anyone, or someone picked), the status (draft, review required,
 approved, changes requested, checks failing) and when it was updated (the
 last 30 days, or any time). The filters are remembered for the repository.
-Pick one and **View** it: grove makes its node and worktree, which gets
-HEAD's sections, without their terminals. That takes a few seconds; the
+Pick one and **View** it: grove makes its node and worktree, which
+starts with no sections. That takes a few seconds; the
 picker stays open, its View button spinning, until the node is there, and
 says why if it can't be. A branch of the repository's own, not yet a local
 branch, is fetched from HEAD's remote and checked out by git, tracking the
@@ -185,8 +185,8 @@ branched at. HEAD or the pull request at the top of an idea's line is **its
 top**.
 
 - **Branch** from any node: the branch button in the sidebar,
-  Alt+Shift+N, or right-click a node. The new idea gets its parent's
-  sections, without their terminals.
+  Alt+Shift+N, or right-click a node. The new idea starts with
+  no sections: open the ones you want from the line under its name.
 - **Discard** removes the idea's worktree, and those of every idea under
   it, stops their terminals and the interiors and agents started for them,
   and keeps their branches, so each can be **restored**; an agent
@@ -686,13 +686,13 @@ says why it can't fast-forward. The
 queue lives in the running grove, so `list` and `current` ask it through
 `$GROVE_URL`: run anywhere else, they show none.
 
-- **branch** makes a new idea from this one's head. grove opens a terminal
-  in it, kept as one of its sections, and types `--run`'s command there.
+- **branch** makes a new idea from this one's head, with no sections. With
+  `--run`, grove opens a terminal in it, kept as one of its sections, and
+  types the command there.
   An agent's session can't follow it into another worktree, so the usual
   move is to start a fresh agent there: `--run 'claude "<prompt>"'`, or
   `--acp --prompt "<prompt>"` for a chat on grove's agent page (as `acp`
-  below; `--agent` or `--prompt` imply `--acp`). Pass `--no-terminal` for
-  just the idea.
+  below; `--agent` or `--prompt` imply `--acp`), which opens no terminal.
 - **run** types a command, and a return, into one of the node's
   terminals: its first terminal section whose shell is at its prompt, else
   a new terminal, kept as one of its sections (the page shows it at once).

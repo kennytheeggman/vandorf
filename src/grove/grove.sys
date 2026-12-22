@@ -139,8 +139,8 @@ func StrOr(j: Json, key: string, d: string): string = "grove_leaf.rs:str_or";
 // Reads the "sections" array of a request: each an object with "interior",
 // and optionally "expanded", "term" and "session".
 func ParseSections(j: Json): Res<[]Section> = "grove_leaf.rs:parse_sections";
-// Sections for a new idea branched from one with these: the same interiors,
-// expanded as they were, with no terminals or agent sessions yet.
+// Sections of an idea that's been merged, its worktree gone: the same
+// interiors, expanded as they were, with no terminals or agent sessions.
 func FreshSections(xs: []Section): []Section = "grove_leaf.rs:fresh_sections";
 // Sections once their terminals have stopped: the same, with no terminals,
 // keeping agents' sessions, which load again when the idea is restored.

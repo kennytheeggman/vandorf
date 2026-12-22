@@ -323,8 +323,8 @@ pub fn parse_sections(j: Json) -> Result<ResSectionList, String> {
     Ok(ResSectionList::Ok(out.into()))
 }
 
-/// Sections for a new idea branched from one with these: the same interiors,
-/// expanded as they were, with no terminals or agent sessions yet.
+/// Sections of an idea that's been merged, its worktree gone: the same
+/// interiors, expanded as they were, with no terminals or agent sessions.
 pub fn fresh_sections(xs: List<Section>) -> Result<List<Section>, String> {
     Ok(xs
         .iter()
@@ -883,15 +883,15 @@ what a command did, or its error, as JSON on stdout.
                              for a pull request its number, base, checks,
                              review, mergeability, and how far it's ahead
                              of and behind its remote branch
-  branch [name] [--from <node>] [--run <cmd>] [--no-terminal]
+  branch [name] [--from <node>] [--run <cmd>]
          [--acp [--agent <a>] [--prompt <text>]]
                              a new idea branched from this one (or --from's),
-                             at its head, with a worktree of its own. grove
-                             opens a terminal in it and types --run's
-                             command there, such as
-                             --run 'claude \"try a cache\"'. --acp also
-                             starts an agent's session in it, as grove acp
-                             does (--agent or --prompt imply it).
+                             at its head, with a worktree of its own and
+                             no sections. --run opens a terminal in it and
+                             types a command there, such as
+                             --run 'claude \"try a cache\"'. --acp starts
+                             an agent's session in it, as grove acp does
+                             (--agent or --prompt imply it).
   rename <name> [--idea <node>]
                              renames this node (or --idea)
   restore <idea>             gives a discarded idea its worktree back
@@ -977,7 +977,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         idea: s(""),
         has_idea: false,
         run: s(""),
-        terminal: true,
+        terminal: false,
         fresh: false,
         cont: false,
         json: false,
@@ -1065,7 +1065,8 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
                 "draft" => a.draft = true,
                 "viewed" => a.viewed = true,
                 "acp" => a.acp = true,
-                _ => a.terminal = false,
+                // --no-terminal: the default, still taken.
+                _ => {}
             }
             used.push(name);
             continue;
@@ -1079,7 +1080,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         match name.as_str() {
             "from" => (a.from, a.has_from) = (v.into(), true),
             "idea" => (a.idea, a.has_idea) = (v.into(), true),
-            "run" => a.run = v.into(),
+            "run" => (a.run, a.terminal) = (v.into(), true),
             _ => {
                 opts.insert(name.clone(), v);
             }
@@ -1142,7 +1143,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     {
         return fail(a.clone(), format!("grove {} takes no --{f}", a.cmd));
     }
-    if !a.terminal && !a.run.is_empty() {
+    if a.terminal && used.iter().any(|f| f == "no-terminal") {
         return fail(a, "--run types its command into the new idea's terminal, so it can't go with --no-terminal".into());
     }
     // grove branch's --agent and --prompt are for the session --acp starts.

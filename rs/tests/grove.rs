@@ -96,13 +96,13 @@ fn ideas_are_branches_with_worktrees() {
     let meta = std::fs::read_to_string(common.join(format!("grove/ideas/{a}.toml"))).unwrap();
     assert!(meta.contains("name = \"first try\"\nparent = \"\"\n"), "{meta}");
 
-    // A layout is stored, and a child idea starts with its parent's
-    // interiors, without its terminals.
+    // A layout is stored, and a child idea starts with no sections: not
+    // its parent's, whose agents' would each start an empty session.
     let lay = req("POST", "/api/ideas/layout", "", &token, &format!(r#"{{"id": "{a}", "sections": [{{"interior": "terminal", "expanded": false, "term": 7}}, {{"interior": "ide"}}]}}"#));
     assert_eq!(lay.body, format!(r#"{{"id":"{a}","ok":true}}"#));
     let b = id_of(&req("POST", "/api/ideas/branch", "", &token, &format!(r#"{{"from": "{a}"}}"#)).body);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"active","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[],"status":"active","top":"""#)), "{tree}");
     for (body, err) in [
         (r#"{"id": "../x", "sections": []}"#, "invalid idea id: ../x"),
         (r#"{"id": "nobranch", "sections": []}"#, "no such idea: nobranch"),
@@ -124,7 +124,7 @@ fn ideas_are_branches_with_worktrees() {
     let tree = req("GET", "/api/ideas", "", "", "").body;
     assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","parent":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
     // Its child went with it, and still hangs from it.
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","parent":"{a}","rebasing":false,"sections":[],"status":"discarded","top":"""#)), "{tree}");
     let again = req("POST", "/api/ideas/discard", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.body.contains("has no worktree"), "{}", again.body);
     assert_eq!(req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#)).status, 200);
@@ -541,7 +541,7 @@ fn merging_rebases_the_tree_and_agents_report() {
     let dir = repo_named("grove-merge-test");
     let common = dir.join(".git");
     let make = |name: &str, from: Option<&str>, file: &str, text: &str| -> String {
-        let mut args = vec!["branch", name, "--no-terminal"];
+        let mut args = vec!["branch", name];
         if let Some(f) = from { args.extend(["--from", f]); }
         let (ok, out) = grove(&dir, &[], &args);
         assert!(ok, "{out}");
@@ -664,8 +664,11 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert_eq!(follow_in(port, "D"), (String::new(), String::new(), false));
 
     // Discarding C takes the idea under it too.
-    let (ok, out) = grove(&wt(&c), &env, &["branch", "E", "--no-terminal"]);
-    assert!(ok, "{out}");
+    let (ok, out) = grove(&wt(&c), &env, &["branch", "E"]);
+    // With no --run, no terminal's opened in it.
+    assert!(ok && !out.contains("terminal"), "{out}");
+    let e = out["branched idea ".len()..].split(' ').next().unwrap();
+    assert!(!std::fs::read_to_string(common.join(format!("grove/ideas/{e}.toml"))).unwrap().contains("[[sections]]"));
     let (_, gone) = call(port, "POST", "/api/ideas/discard", &token, &format!(r#"{{"id": "{c}"}}"#));
     assert!(gone.contains(r#""ok":true"#), "{gone}");
     assert_eq!(idea_in(port, "C").0, "discarded");
@@ -708,7 +711,7 @@ fn merging_leaves_ideas_merged_by_hand_alone() {
         git(&wt(id), &["commit", "-qm", msg]);
     };
     let make = |name: &str, from: Option<&str>, file: &str, text: &str| -> String {
-        let mut args = vec!["branch", name, "--no-terminal"];
+        let mut args = vec!["branch", name];
         if let Some(f) = from { args.extend(["--from", f]); }
         let (ok, out) = grove(&dir, &[], &args);
         assert!(ok, "{out}");
@@ -901,6 +904,8 @@ fn viewing_pull_requests() {
     // Viewing #7: a node hanging from HEAD, its branch checked out in a
     // worktree of grove's, fetched and tracked by git alone (no local
     // branch yet, and not a fork's), with no second ask whether gh works.
+    // It starts with no sections, though HEAD has one.
+    assert_eq!(post("/api/ideas/layout", r#"{"id": "", "sections": [{"interior": "ide"}]}"#), r#"{"id":"","ok":true}"#);
     let before = std::fs::read_to_string(gh.join("log")).unwrap();
     assert_eq!(post("/api/prs/view", r#"{"number": 7}"#), r#"{"id":"pr@7","ok":true}"#);
     let wt7 = common.join("grove/worktrees/pr@7");
@@ -911,6 +916,9 @@ fn viewing_pull_requests() {
     let tree = call(port, "GET", "/api/ideas", "", "").1;
     assert!(tree.contains(r#""author":"alice","base":"main","basePr":0,"#), "{tree}");
     assert!(tree.contains(r#""id":"pr@7","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"PR 7","number":7,"parent":"","#), "{tree}");
+    let nodes: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let sections = |id: &str| nodes["ideas"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap()["sections"].as_array().unwrap().len();
+    assert_eq!((sections(""), sections("pr@7")), (1, 0), "{tree}");
     assert!(post("/api/prs/view", r#"{"number": 7}"#).contains("#7 is viewed already"));
 
     // An idea on it merges into its branch, which then has commits to push.
@@ -1139,7 +1147,7 @@ fn pull_requests_from_the_command_line() {
     assert!(ok && out.contains(r#""id":"pr@7","kind":"pr""#), "{out}");
     let (ok, out) = grove(&dir, &env, &["prs", "--viewed"]);
     assert!(ok && out.starts_with("* #7 "), "{out}");
-    let (ok, out) = grove(&wt7, &agent, &["branch", "--no-terminal", "kid"]);
+    let (ok, out) = grove(&wt7, &agent, &["branch", "kid"]);
     assert!(ok && out.contains("(kid) from #7"), "{out}");
     std::fs::write(wt7.join("more.txt"), "more\n").unwrap();
     git(&wt7, &["add", "."]);
@@ -1239,9 +1247,9 @@ fn adopt_sections() {
 #[test]
 fn terminals_are_their_own_worktrees() {
     let dir = repo_named("grove-mine-test");
-    let (ok, a) = grove(&dir, &[], &["branch", "a", "--no-terminal", "--json"]);
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--json"]);
     assert!(ok, "{a}");
-    let (ok, b) = grove(&dir, &[], &["branch", "b", "--no-terminal", "--json"]);
+    let (ok, b) = grove(&dir, &[], &["branch", "b", "--json"]);
     assert!(ok, "{b}");
     let (a, b) = (id_of(&a), id_of(&b));
     let (server, port, token) = serve(&dir, &[]);
@@ -1511,7 +1519,7 @@ fn agents_chat_over_acp() {
     std::fs::write(common.join("grove/interiors.toml"), format!(
         "[agent.fake]\nacp = \"env GROVE_FAKE_ACP={} {} --exact fake_acp_agent -q --test-threads=1\"\n", fake.display(), me.display()
     )).unwrap();
-    let (ok, a) = grove(&dir, &[], &["branch", "a", "--no-terminal", "--json"]);
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--json"]);
     assert!(ok, "{a}");
     let a = id_of(&a);
     let wt = common.join("grove/worktrees").join(&a);
@@ -1675,11 +1683,11 @@ fn agents_chat_over_acp() {
     assert!(meta.contains(&format!("interior = \"fake\"\nexpanded = true\nterm = 0\nsession = \"{sid}\"\n")), "{meta}");
     let tree = call(port, "GET", "/api/ideas", "", "").1;
     assert!(tree.contains(&format!(r#""sections":[{{"expanded":true,"interior":"fake","session":"{sid}","term":0}}]"#)), "{tree}");
-    // An idea branched from it starts its own chats.
+    // An idea branched from it starts with no chats, not even a blank one.
     let b = post("/api/ideas/branch", json!({"from": a}));
     let b = b["id"].as_str().unwrap().to_string();
     let meta_b = std::fs::read_to_string(common.join(format!("grove/ideas/{b}.toml"))).unwrap();
-    assert!(meta_b.contains("interior = \"fake\"") && !meta_b.contains("session ="), "{meta_b}");
+    assert!(!meta_b.contains("[[sections]]"), "{meta_b}");
 
     // After a restart, opening the section loads its session, which replays
     // the chat onto a new stream.
@@ -1755,7 +1763,7 @@ fn agents_start_sessions_from_the_command_line() {
     std::fs::write(common.join("grove/interiors.toml"), format!(
         "[agent.fake]\nacp = \"env GROVE_FAKE_ACP={} {} --exact fake_acp_agent -q --test-threads=1\"\n", fake.display(), std::env::current_exe().unwrap().display()
     )).unwrap();
-    let (ok, a) = grove(&dir, &[], &["branch", "a", "--no-terminal", "--json"]);
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--json"]);
     assert!(ok, "{a}");
     let a = id_of(&a);
     let wt = common.join("grove/worktrees").join(&a);
@@ -1819,17 +1827,19 @@ fn agents_start_sessions_from_the_command_line() {
     assert_eq!(call(port, "POST", "/api/agent/acp", &token, &json!({"idea": a, "agent": "fake"}).to_string()).0, 403);
 
     // grove branch --acp (implied by --prompt) starts one in the new idea.
-    let (ok, out) = grove(&wt, &env, &["branch", "b", "--no-terminal", "--agent", "fake", "--prompt", "hello b"]);
+    let (ok, out) = grove(&wt, &env, &["branch", "b", "--agent", "fake", "--prompt", "hello b"]);
     assert!(ok && out.contains(" (b) from "), "{out}");
     let b = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
     let last = out.trim().lines().last().unwrap();
     assert!(last.starts_with("grove started a fake session in it: ") && last.ends_with(", and sent it the prompt"), "{out}");
     let sid3 = last["grove started a fake session in it: ".len()..].split(',').next().unwrap().to_string();
     assert!(meta(&b).contains(&format!("interior = \"fake\"\nexpanded = true\nterm = 0\nsession = \"{sid3}\"\n")), "{}", meta(&b));
+    // Only that one, though its parent has two of the agent's sections.
+    assert_eq!((meta(&a).matches("[[sections]]").count(), meta(&b).matches("[[sections]]").count()), (2, 1), "{}", meta(&b));
     let ev = acp_until(port, &token, &b, &sid3, &mut 0, turn_end);
     assert_eq!(said(&ev), "hi: hello b");
     // A session that can't start doesn't undo the idea: it says why.
-    let (ok, out) = grove(&wt, &env, &["branch", "c", "--no-terminal", "--acp", "--agent", "nope"]);
+    let (ok, out) = grove(&wt, &env, &["branch", "c", "--acp", "--agent", "nope"]);
     assert!(ok && out.trim_end().ends_with("no nope session was started in it: grove turned it away: no agent named nope"), "{out}");
 
     drop(_server);
@@ -1920,7 +1930,7 @@ fn following_head_rebases_outwards() {
         git(&wt(id), &["commit", "-qm", file]);
     };
     let make = |name: &str, from: Option<&str>, file: &str, text: &str| -> String {
-        let mut args = vec!["branch", name, "--no-terminal"];
+        let mut args = vec!["branch", name];
         if let Some(f) = from { args.extend(["--from", f]); }
         let (ok, out) = grove(&dir, &[], &args);
         assert!(ok, "{out}");
@@ -2087,7 +2097,7 @@ exec /usr/bin/git "$@"
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let make = |name: &str, file: &str, text: &str| -> String {
-        let (ok, out) = grove(&dir, &[], &["branch", name, "--no-terminal"]);
+        let (ok, out) = grove(&dir, &[], &["branch", name]);
         assert!(ok, "{out}");
         let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
         std::fs::write(wt(&id).join(file), text).unwrap();
@@ -2145,7 +2155,7 @@ fn the_first_run_checks_head_first() {
     git(&dir, &["push", "-q", "-u", "origin", "main"]);
     git(&dir, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
     // X, discarded; then upstream moves while grove isn't running.
-    let (ok, out) = grove(&dir, &[], &["branch", "X", "--no-terminal"]);
+    let (ok, out) = grove(&dir, &[], &["branch", "X"]);
     assert!(ok, "{out}");
     let x = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
     let wx = common.join("grove/worktrees").join(&x);
