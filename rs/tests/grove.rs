@@ -1426,6 +1426,8 @@ fn fake_acp_agent() {
                 assert_eq!(params["protocolVersion"], 1);
                 assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], true);
                 assert_eq!(params["clientCapabilities"]["terminal"], false);
+                // Without it, Claude's replays a compaction as a user message.
+                assert!(params["clientCapabilities"]["session"]["compaction"].is_object());
                 let can = if dir.join("no-close").exists() { json!({"list": {}}) } else { json!({"list": {}, "close": {}}) };
                 std::fs::write(dir.join("cwd"), std::env::current_dir().unwrap().display().to_string()).unwrap();
                 reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": can, "promptCapabilities": {"image": true, "embeddedContext": true}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))

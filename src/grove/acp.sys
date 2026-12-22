@@ -180,7 +180,8 @@ func RpcNotice(method: string, params: string): string = "bridge_leaf.rs:rpc_not
 // request's line (from 1) and limit ask for, all of them without.
 func ReadResult(req: string, text: string): string = "bridge_leaf.rs:read_result";
 // initialize's params: ACP version 1, and the client's capabilities: files
-// read and written (fs), no terminals.
+// read and written (fs), no terminals, and compactions told as updates of
+// their own (session.compaction), not as messages.
 func InitializeParams(n: int): string = "bridge_leaf.rs:initialize_params";
 // Why initialize's result can't be worked with (another protocol version),
 // or "".

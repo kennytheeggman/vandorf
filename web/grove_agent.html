@@ -78,6 +78,14 @@ details[open] > summary .chev{ transform:rotate(90deg) }
   animation:shimmer 2s linear infinite }
 .tool.running > summary .title code, .tool.running > summary .now code{ background:none; -webkit-text-fill-color:transparent }
 @keyframes shimmer{ from{ background-position:100% 0 } to{ background-position:0 0 } }
+/* A compaction: a line across the chat where the context was summarized,
+   that opens to show the summary. */
+.compact{ margin:14px 0 }
+.compact > summary::before, .compact > summary::after{ content:''; flex:1; min-width:12px; height:1px; background:var(--line) }
+.compact > summary .title{ color:inherit }
+.compact.empty > summary .chev{ display:none }
+.compact.bad{ color:var(--err) }
+.compact > .body{ color:var(--ink) }
 .turn-time{ color:var(--mut); font-size:11.5px; margin:6px 0 12px }
 .tool .title{ color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 .tool .title code{ font-size:11.5px }
@@ -216,7 +224,7 @@ function ask(path, extra){ return api(path, Object.assign({ idea: idea, agent: a
 /* ---- What the stream says, drawn ---- */
 var st;                              // this run of the stream's state
 function reset(){
-  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, asks: {}, modes: null, thinking: null, wait: null, at: 0, config: [], can: {}, gen: (st ? st.gen + 1 : 1) };
+  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, compactions: {}, asks: {}, modes: null, thinking: null, wait: null, at: 0, config: [], can: {}, gen: (st ? st.gen + 1 : 1) };
   log.innerHTML = ''; pinned = true; $('plan').style.display = 'none'; $('ctx').style.display = 'none';
   busy();
 }
@@ -609,6 +617,39 @@ function tool(u, update){
   drawTool(t);
   if (t.group) drawGroup(t.group);
 }
+/* A compaction of the session's context (ACP's compaction_update, by
+   compactionId): its state, and its summary, which comes whole, in chunks
+   (compaction_summary_chunk), or not at all. A whole one replaces the
+   chunks. Under way it's drawn as a running tool call is. */
+function compaction(u){
+  var c = st.compactions[u.compactionId];
+  if (!c){
+    var node = el('details', 'tool compact'), sum = node.appendChild(el('summary'));
+    c = st.compactions[u.compactionId] = { node: node, status: 'in_progress', raw: '', error: '' };
+    sum.onclick = function(e){ if (node.classList.contains('empty')) e.preventDefault(); };
+    sum.appendChild(el('span', 'chev'));
+    c.title = sum.appendChild(el('span', 'title'));
+    node.clock = sum.appendChild(el('span', 'clock')); node.start = st.at;
+    c.body = node.appendChild(el('div', 'body md'));
+    add(node); st.last = null;
+  }
+  if (u.sessionUpdate === 'compaction_summary_chunk') c.raw += textOf(u.content);
+  else {
+    if (u.status) c.status = u.status;
+    if (u.summary) c.raw = u.summary.map(textOf).join('');
+    if (u.error) c.error = u.error;
+  }
+  var live = c.status === 'in_progress', failed = c.status === 'failed';
+  c.title.textContent = live ? 'Compacting the conversation' : failed ? 'Compaction failed' + (c.error ? ': ' + c.error : '') :
+    c.status === 'cancelled' ? 'Compaction cancelled' : 'Conversation compacted';
+  c.title.title = c.title.textContent;
+  c.node.classList.toggle('running', live);
+  c.node.classList.toggle('bad', failed);
+  c.node.classList.toggle('empty', !c.raw);
+  c.body.style.display = c.raw ? '' : 'none';
+  MD.render(c.raw, c.body);
+  if (running()) clock(c.node);
+}
 /* The last thing in the chat, but the Thinking row that stands in for
    what's to come. */
 function lastItem(){
@@ -805,6 +846,7 @@ function update(u){
   case 'agent_message_chunk': chunk('agent', u.content, u.messageId); break;
   case 'agent_thought_chunk': chunk('think', u.content, u.messageId); break;
   case 'tool_call': case 'tool_call_update': tool(u); break;
+  case 'compaction_update': case 'compaction_summary_chunk': compaction(u); break;
   case 'plan': plan(u.entries); break;
   case 'current_mode_update': if (st.modes){ st.modes.currentModeId = u.currentModeId; setModes(st.modes); } break;
   case 'config_option_update': if (u.configOptions) setConfig(u.configOptions); break;
