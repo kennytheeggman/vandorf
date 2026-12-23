@@ -16,9 +16,8 @@ Work happens in ideas. An idea is a branch with a worktree of its own (see
 ## Writing vandorf
 
 vcc and grove are written in vandorf. Before you change a `.sys` file, read
-[skills/vandorf/SKILL.md](skills/vandorf/SKILL.md); the other directories in
-`skills/` are for one task each, such as adding a proc or fixing a check
-error. [Contributing](docs/contributing.md) has how to build and test.
+[the language](docs/language.md); [Contributing](docs/contributing.md) has the
+conventions, and how to build and test.
 
 ## Handing work off
 

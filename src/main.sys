@@ -6,8 +6,8 @@
 // builds it and runs its tests. A mistake in the command line fails with a
 // message pointing at --help.
 //
-//   vcc init           sets up a project: vandorf.toml, and the guide and
-//                      skills for agents (--refresh: updates those)
+//   vcc init           sets up a project: vandorf.toml, and a section for
+//                      agents in AGENTS.md (--refresh: updates that)
 //   vcc check          checks the project around the working directory
 //   vcc check --json   the same, its errors as JSON on stdout
 //   vcc graph [proc..] prints each proc's graph, or the named ones', as text

@@ -7,7 +7,7 @@ other's types, interfaces and procs.
 ## Commands
 
 ```
-vcc init [--refresh]     # set up a project here, or update its guide and skills
+vcc init [--refresh]     # set up a project here, or update its AGENTS.md section
 vcc check                # check the project
 vcc build [<bin>]        # generate the libraries, and every bin or just <bin>
 vcc test                 # build, then run each language's test commands
@@ -53,11 +53,8 @@ edges:
 already), for you and for the agents that work on it:
 
 - a `vandorf.toml` to fill in;
-- the guide and the skills for writing vandorf (this repository's
-  [`skills/`](../skills/vandorf/SKILL.md), which are embedded in vcc, so they
-  match its version), in `.claude/skills/`;
-- a short vandorf section in `AGENTS.md`, between two comments that mark it,
-  pointing to them;
+- a short vandorf section in `AGENTS.md`, between two comments that mark it:
+  write the `.sys` first, check it, then build;
 - a `CLAUDE.md` of one line, `@AGENTS.md`, as Claude Code doesn't read
   `AGENTS.md` by itself.
 
@@ -65,10 +62,8 @@ It never overwrites what's there: a file that exists is kept, and the section
 goes after what `AGENTS.md` says already. It prints what it did, and what it
 left to you. Commit what it wrote.
 
-After upgrading vcc, `vcc init --refresh` updates the skills and the section
-to the new version's. `.claude/skills/vandorf/installed.json` records what was
-installed, so files you've edited are kept, and ones you've deleted stay
-deleted. The section is rewritten whole: write outside it.
+After upgrading vcc, `vcc init --refresh` brings the section to the new
+version's, if it's there. It's rewritten whole: write outside it.
 
 After generating a language, `build` runs that language's `post` commands;
 `test` builds everything, then runs each language's `test` commands. They're

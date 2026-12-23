@@ -620,17 +620,16 @@ pub fn manifest_error(text: Str) -> Result<Str, String> {
 
 const USAGE: &str = "\
 usage:
-  vcc init [--refresh]         # set up a project here; --refresh: update its guide and skills
+  vcc init [--refresh]         # set up a project here; --refresh: update its AGENTS.md section
   vcc build [<bin>]            # libraries, and every bin or just <bin>
   vcc test                     # build, then each language's test commands
   vcc check [--json]           # check it; --json: the errors as JSON, on stdout
   vcc graph [<proc>...]        # each proc's nodes and edges (or these procs'), as text
   vcc doc                      # the visualizer document, on stdout
 
-init makes a vandorf.toml, and installs the guide and the skills that teach
-agents vandorf (.claude/skills, and a section in AGENTS.md). It keeps what's
-there. After upgrading vcc, init --refresh updates them, except those you
-changed.
+init makes a vandorf.toml, and a section in AGENTS.md that tells agents how to
+work on it. It keeps what's there. After upgrading vcc, init --refresh updates
+the section.
 
 The others work on the project: the nearest vandorf.toml in the current directory
 or its parents (see the README for its fields). A project's .sys files share
