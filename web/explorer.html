@@ -69,6 +69,10 @@ var data = null, active = { path: null, proc: null, project: null };
    covers (a project's directory, or one file), its changes and which of them
    the stepper is on; null with the diff off. */
 var dx = null;
+/* Whether the next render scrolls to the active row: only once another tab,
+   proc or filter is what changed. Any other render (a row opened or closed,
+   a refresh, the diff's marks) leaves the list where it was. */
+var reveal = false;
 var DX_SIGN = { added: '+', changed: '~', touched: '~', unchecked: '!' };
 var DX_TIP = { added: 'added', changed: 'its diagram changed', touched: 'a func it shows changed its implementation', unchecked: 'doesn\u2019t check on a side' };
 function dxCovers(f){ return !!dx && (dx.project != null ? !!f.project && f.project.dir === dx.project : f.path === dx.path); }
@@ -207,8 +211,11 @@ function render(){
   }
   dir(build(), 0);
   $('tree').innerHTML = h.join('') || '<div class="empty">' + (q ? (showFiles ? 'No procs or files match.' : 'No procs match.') : 'No .sys files under the source directory.') + '</div>';
-  var s = $('tree').querySelector('.row.sel');
-  if (s) s.scrollIntoView({ block: 'nearest' });
+  if (reveal){
+    reveal = false;
+    var s = $('tree').querySelector('.row.sel');
+    if (s) s.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 $('tree').addEventListener('click', function(e){
@@ -234,9 +241,9 @@ $('tree').addEventListener('dblclick', function(e){
   var r = e.target.closest('.row');
   if (r && r.dataset.file) post({ type: 'ide-open', path: r.dataset.file, proc: null, mode: 'text' });
 });
-$('q').addEventListener('input', render);
+$('q').addEventListener('input', function(){ reveal = true; render(); });
 $('q').addEventListener('keydown', function(e){
-  if (e.key === 'Escape'){ $('q').value = ''; render(); }
+  if (e.key === 'Escape'){ $('q').value = ''; reveal = true; render(); }
   if (e.key === 'Enter'){
     var r = $('tree').querySelector('.row[data-kind="proc"]');
     var f = $('tree').querySelector('.row[data-other]');
@@ -316,7 +323,9 @@ window.addEventListener('message', function(e){
   if (m.type === 'ide-diff-marks') setDiff(m);
   if (m.type === 'ide-diff-step') step(m.dir);
   if (m.type === 'ide-active'){
+    var was = active;
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
+    if (active.path !== was.path || active.proc !== was.proc || active.project !== was.project) reveal = true;
     if (m.path) openTo(m.path, m.proc);
     render();
   }
