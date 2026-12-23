@@ -43,7 +43,7 @@ body.dx-on #dxbar{ display:flex }
 #dxbar.loading::after{ content:''; position:absolute; left:0; bottom:0; width:30%; height:2px; background:var(--accent); opacity:0; animation:dxload 1.1s linear .2s infinite }
 @keyframes dxload{ from{ left:-30%; opacity:1 } to{ left:100%; opacity:1 } }
 #dxt.none{ color:var(--mut); font-family:inherit; cursor:default }
-.m-added{ color:var(--dx-add) } .m-removed{ color:var(--dx-del) } .m-modified, .m-changed, .m-touched, .m-unchecked{ color:var(--dx-mod) }
+.m-added{ color:var(--dx-add) } .m-removed, .m-deleted{ color:var(--dx-del) } .m-modified, .m-changed, .m-touched, .m-unchecked{ color:var(--dx-mod) }
 </style>
 </head>
 <body>
@@ -91,7 +91,7 @@ var fx = null, fxBase = '', fxSeq = 0;
 var FX_SIGN = { added: '+', changed: '~', deleted: '\u2212' };
 function loadChanges(){
   var my = ++fxSeq;
-  if (!fxBase){ if (fx){ fx = null; render(); } return; }
+  if (!fxBase){ if (fx){ fx = null; again(); render(); } return; }
   fetch('/api/base/changes?rev=' + encodeURIComponent(fxBase)).then(function(r){ return r.json(); }).then(function(res){
     if (my !== fxSeq || !res.ok) return;
     var next = { files: {}, dirs: {}, key: JSON.stringify(res.files) };
@@ -100,17 +100,20 @@ function loadChanges(){
       next.files[c.path] = c.status;
       var parts = c.path.split('/');
       // Only what the tree lists: not hidden directories, nor builds.
-      if (parts.slice(0, -1).some(function(d){ return d[0] === '.' || d === 'target' || d === 'node_modules'; })) return;
+      if (unlisted(c.path)) return;
       for (var i = 0; i < parts.length; i++) next.dirs[parts.slice(0, i).join('/')] = true;
     });
-    fx = next; render();
+    fx = next; again(); render();
   }).catch(function(){});
 }
+// Whether the tree has no row for a path: it's in a hidden directory, or a
+// build's.
+function unlisted(p){ return p.split('/').slice(0, -1).some(function(d){ return d[0] === '.' || d === 'target' || d === 'node_modules'; }); }
 // Deleted files, listed where they were. Not .sys ones: they have no tab
 // that could show them.
 function goneFiles(){
   return Object.keys(fx ? fx.files : {}).filter(function(p){
-    return fx.files[p] === 'deleted' && !/\.sys$/i.test(p) && !p.split('/').slice(0, -1).some(function(d){ return d[0] === '.' || d === 'target' || d === 'node_modules'; });
+    return fx.files[p] === 'deleted' && !/\.sys$/i.test(p) && !unlisted(p);
   });
 }
 function fxMark(status, title){ return status ? '<span class="dx ' + status + '" title="' + esc(title || status) + '">' + FX_SIGN[status] + '</span>' : ''; }
@@ -132,7 +135,7 @@ function isOpen(key, dflt){ return open && key in open ? open[key] : dflt; }
 function setOpen(key, v){ open = open || {}; open[key] = v; store('vandorf.ex.open', JSON.stringify(open)); }
 
 function load(){
-  fetch('/api/tree').then(function(r){ return r.json(); }).then(function(t){ data = t; follow(); render(); })
+  fetch('/api/tree').then(function(r){ return r.json(); }).then(function(t){ data = t; if (wantOwn != null){ var w = wantOwn; wantOwn = null; ownDiff(w); } again(); render(); })
     .catch(function(e){ $('tree').innerHTML = '<div class="empty">Could not load the file list: ' + esc(e) + '</div>'; });
 }
 
@@ -314,6 +317,12 @@ function under(dir, rel){
   });
   return out.join('/');
 }
+// The directory of the project a file is in, the nearest; null for none.
+function projectOf(p){
+  return Object.keys(projects()).reduce(function(at, d){
+    return (!d || d === '.' || p.indexOf(d + '/') === 0) && (at == null || d.length > at.length) ? d : at;
+  }, null);
+}
 // Where a proc is declared, among the files the diff covers: its file and
 // line, or null.
 function declOf(proc){
@@ -332,7 +341,9 @@ function lineOf(proc){ var d = declOf(proc); return d ? d.line : 0; }
 /* What a diff changed, as the views that show it, each once however many
    changes it shows: a changed proc's diagram, or a file (a .sys file's text,
    for its types and the like) at the change's place, a file's places in
-   order. The changes in files that are gone have no view: gone. */
+   order; then the diffed project's other files that changed, each at its
+   first change, a deleted one as its old text. The changes in .sys files that
+   are gone have no view: gone. */
 function views(m){
   var at = {}, list = [], gone = [], files = [];
   var dir = m.project != null ? m.project : String(m.path || '').replace(/[^/]*$/, '');
@@ -352,8 +363,17 @@ function views(m){
       if (files.indexOf(p) < 0) files.push(p);
       add('file:' + p + ':' + o.at.line, { key: 'file:' + p + ':' + o.kind + ' ' + o.name, path: p, line: o.at.line }, c);
     }
-    else gone.push(c.text);
+    else gone.push({ text: c.text, path: o && (o.kind === 'impl' || o.kind === 'leaf') ? under(dir, o.kind === 'impl' ? o.name.replace(/:[^:]*$/, '') : o.name) : null });
   });
+  // No two views in a file's diff but its implementations' places.
+  Object.keys(fx ? fx.files : {}).forEach(function(p){
+    if (/\.sys$/i.test(p) || unlisted(p) || files.indexOf(p) >= 0) return;
+    var in_ = projectOf(p);
+    if (in_ != null && in_ !== m.project) return;
+    files.push(p);
+    add('file:' + p, { key: 'file:' + p, path: p, line: null }, { text: FX_SIGN[fx.files[p]] + ' ' + p, mark: fx.files[p] });
+  });
+  gone = gone.filter(function(g){ return files.indexOf(g.path) < 0; }).map(function(g){ return g.text; });
   // Procs first, as declared, then the files.
   list.sort(function(a, b){ return files.indexOf(a.path) - files.indexOf(b.path) || (a.line || 0) - (b.line || 0); });
   list.forEach(function(v){
@@ -375,7 +395,7 @@ function follow(){
   if (text && i < 0){
     var here = [];
     dx.views.forEach(function(v, k){
-      if ((v.path || procAt(v)) === active.path) here.push({ i: k, line: v.proc ? lineOf(v.proc) : v.line });
+      if ((v.path || procAt(v)) === active.path) here.push({ i: k, line: v.proc ? lineOf(v.proc) : v.line || 0 });
     });
     here.sort(function(a, b){ return a.line - b.line; });
     var on = here.find(function(h){ return h.i === dx.at && (line == null || h.line === line); });
@@ -385,6 +405,33 @@ function follow(){
   }
   if (i >= 0 && i !== dx.at){ moveTo(i); stepper(); }
 }
+// The last diff's views again, with the files that changed now.
+function again(){
+  if (!dx) return;
+  var v = views(dx.of), i = dxPos ? v.list.findIndex(function(x){ return x.key === dxPos.key; }) : -1;
+  dx.views = v.list; dx.gone = v.gone; dx.at = null;
+  if (i >= 0) moveTo(i);
+  follow(); stepper();
+}
+/* With no tab that has the project's diff, only files' tabs, it's asked for
+   here. fresh: again, though it's in: a file was saved. */
+var ownSeq = 0;
+function ownDiff(project, fresh){
+  if (!dxOn || !fxBase || project == null || (!fresh && dx && dx.project === project)) return;
+  var f = (data ? data.files : []).find(function(x){ return x.project && x.project.dir === project; });
+  if (!f){ if (!data) wantOwn = project; return; }
+  var my = ++ownSeq;
+  setDiff({ loading: true });
+  fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: f.path, base: fxBase }) }).then(function(r){ return r.json(); }).then(function(res){
+    if (my !== ownSeq) return;
+    if (!res.ok || !res.diff){ setDiff({ marks: null, error: res.error || 'no diff' }); return; }
+    var d = res.diff, marks = {};
+    Object.keys(d.procs || {}).forEach(function(q){ marks[q] = d.procs[q].status; });
+    setDiff({ marks: marks, project: project, path: f.path, changes: d.changes, outside: d.outside, describe: res.describe || '', oldChecks: !!(d.old && d.old.checks) });
+  }).catch(function(e){ if (my === ownSeq) setDiff({ marks: null, error: 'diff failed: ' + e }); });
+}
+var wantOwn = null;
 // A tab's diff came in, or is on its way, or failed. The stepper stays on
 // the view it was on, if that's still changed, or goes to the active tab's.
 function setDiff(m){
@@ -394,7 +441,7 @@ function setDiff(m){
   dx = null;
   if (m.marks){
     var v = views(m);
-    dx = { marks: m.marks, project: m.project, path: m.path, views: v.list, gone: v.gone, describe: m.describe, oldChecks: m.oldChecks, at: null };
+    dx = { of: m, marks: m.marks, project: m.project, path: m.path, views: v.list, gone: v.gone, describe: m.describe, oldChecks: m.oldChecks, at: null };
   }
   dxErr = !dx && m.error ? m.error : null;
   if (dx && dxPos){ var i = dx.views.findIndex(function(x){ return x.key === dxPos.key; }); if (i >= 0) moveTo(i); }
@@ -419,7 +466,7 @@ function stepper(){
   n.title = against;
   t.textContent = v ? v.text : list.length ? list.length + ' changed view' + (list.length === 1 ? '' : 's') : dx.gone.length ? 'Only removed files' : 'Nothing changed';
   t.className = v ? 'm-' + v.mark : 'none';
-  t.title = (v ? (v.proc || v.path + ':' + (v.line + 1)) + '\n  ' + v.changes.map(function(c){ return c.text; }).join('\n  ') + '\n' : '') + against;
+  t.title = (v ? (v.proc || v.path + (v.line != null ? ':' + (v.line + 1) : '')) + '\n  ' + v.changes.map(function(c){ return c.text; }).join('\n  ') + '\n' : '') + against;
 }
 // Moves to the next or previous changed view and shows it. keys: with ] or
 // [, so the keyboard goes along, for the next one.
@@ -438,7 +485,7 @@ function show(keys){
   // In the preview tab: the next step replaces it, till it's clicked in.
   // A proc not saved yet is in no file here: it's in the diffed tab's.
   if (v.proc) post({ type: 'ide-open', path: fileOf(v.proc) || dx.path || undefined, proc: v.proc, mode: 'diagram', preview: true, keys: !!keys });
-  else post({ type: 'ide-open', path: v.path, proc: null, line: v.line, mode: 'text', preview: true, keys: !!keys });
+  else post({ type: 'ide-open', path: v.path, proc: null, line: v.line != null ? v.line : undefined, diffGo: v.line != null ? undefined : 0, mode: 'text', preview: true, keys: !!keys });
 }
 $('dxPrev').onclick = function(){ step(-1); };
 $('dxNext').onclick = function(){ step(1); };
@@ -465,7 +512,8 @@ window.addEventListener('message', function(e){
   var m = e.data;
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
   if (m.type === 'ide-refresh'){ load(); loadChanges(); }
-  if (m.type === 'ide-diff-marks') setDiff(m);
+  if (m.type === 'ide-diff-marks'){ ownSeq++; setDiff(m); }
+  if (m.type === 'ide-diff-own') ownDiff(m.project, m.fresh);
   if (m.type === 'ide-diff-on'){ setOn(!!m.on); fxBase = m.base || ''; loadChanges(); }
   if (m.type === 'ide-cursor' && m.path === active.path){ active.line = m.line; follow(); }
   if (m.type === 'ide-diff-step') step(m.dir, true);

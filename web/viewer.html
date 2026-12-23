@@ -317,7 +317,7 @@ function pushDoc(){
    (this file's text as edited) against the base, hands them to the diagram,
    lists the changes beside it with text diffs for what isn't in a graph,
    and tells the IDE which procs changed, for the explorer. */
-var DX = { base: '', describe: '', on: store('vandorf.ide.diff') === '1', diff: null, seq: 0, jumped: false, pending: false };
+var DX = { base: '', describe: '', on: store('vandorf.ide.diff') === '1', diff: null, seq: 0, jumped: false, pending: false, stale: false };
 function setBase(base, describe){
   DX.base = base || ''; DX.describe = describe || '';
   document.body.classList.toggle('has-base', !!DX.base);
@@ -347,7 +347,7 @@ function requestDiff(){
   if (!diffShown() || !S.loaded || !S.path) return;
   var my = ++DX.seq, round = seq;
   DX.waiting = null;
-  DX.pending = true; announceDiff();
+  DX.pending = true; DX.stale = false; announceDiff();
   fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: S.path, source: editor.get(), base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
     if (my !== DX.seq || !diffShown()) return;
@@ -846,7 +846,7 @@ window.addEventListener('message', function(e){
   case 'ide-ifaces': if (!!m.on !== showIfaces) setIfaces(!!m.on); break;
   case 'ide-drawer-side': setDrawerSide(m.side); break;
   // Another file was saved: the panel may be showing a func of it.
-  case 'ide-file-saved': if (drawerSel && $('impCode')) renderDrawer(); break;
+  case 'ide-file-saved': DX.stale = true; if (drawerSel && $('impCode')) renderDrawer(); break;
   case 'ide-goto':
     // A preview tab, moved on in its file.
     // The IDE knows where it sent this tab: saying so again could undo a
@@ -870,12 +870,13 @@ window.addEventListener('message', function(e){
     if (saved != null) S.saved = saved;
     setDirty(m.dirty);
     break;
-  case 'ide-diff-ask': announceDiff(); break;
+  case 'ide-diff-ask': if (DX.stale) requestDiff(); else announceDiff(); break;
   case 'ide-activate':
     S.active = true;
     // Re-announce the status: the IDE shows only the active tab's.
     up({ type: 'ide-status', text: lastStatus.text, cls: lastStatus.cls });
-    announceDiff();
+    // Another file was saved since, maybe an implementation.
+    if (DX.stale && S.shown && S.shown.seq === seq) requestDiff(); else announceDiff();
     if (S.mode === 'text' && cm) setTimeout(function(){ cm.refresh(); }, 0);
     break;
   }

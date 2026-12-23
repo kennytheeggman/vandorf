@@ -255,12 +255,15 @@ function hideDiff(){
   stat('');
   if (!document.body.classList.contains('dx-shown')) return;
   var on = dxEd.getModifiedEditor(), top = on.getVisibleRanges()[0], pos = on.getPosition(), old = dxEd.getModel().original;
+  var shown = pos && on.getVisibleRanges().some(function(r){ return r.startLineNumber <= pos.lineNumber && pos.lineNumber <= r.endLineNumber; });
   dxEd.setModel(null); old.dispose();
   document.body.classList.remove('dx-shown');
   if (S.failed) status($('notice').textContent, 'bad');
   // The same lines stay in view; the removed ones between them go.
   quiet = true; if (pos) ed.setPosition(pos); quiet = false;
   if (top) ed.setScrollTop(ed.getTopForLineNumber(top.startLineNumber));
+  // Unfolded, they may take the cursor's line out of view.
+  if (pos && shown) ed.revealLineInCenterIfOutsideViewport(pos.lineNumber);
 }
 function regions(on){ return { enabled: on, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 }; }
 function setCollapsed(on){

@@ -690,17 +690,20 @@ function tellActive(){
    has no diff of its own, another of its project. */
 var diffTab = null;
 function hasDiff(t){ return t.project != null || isSys(t.path); }
-function askDiff(){
+function askDiff(fresh){
+  var dir = null;
   if (!active || hasDiff(active)){ diffTab = active; if (active) return; }
   else {
-    var info = fileInfo(active.path), dir = info && info.project ? info.project.dir : null;
+    var info = fileInfo(active.path); dir = info && info.project ? info.project.dir : null;
     var inIt = function(x){ var f = x.path && fileInfo(x.path); return hasDiff(x) && dir != null && (x.project != null ? x.project : f && f.project && f.project.dir) === dir; };
     if (diffTab && (tabs.indexOf(diffTab) < 0 || !inIt(diffTab))) diffTab = null;
     diffTab = diffTab || tabs.find(inIt) || null;
     if (diffTab){ post(diffTab.frame.contentWindow, { type: 'ide-diff-ask' }); return; }
   }
-  // None: the explorer keeps what it has, and waits for nothing.
+  // None: the explorer keeps what it has, waits for nothing, and gets the
+  // project's diff itself if that isn't it.
   post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: null, keep: true });
+  if (dir != null) post($('explorer').contentWindow, { type: 'ide-diff-own', project: dir, fresh: !!fresh });
 }
 function activate(t, g){
   g = g || t.group;
@@ -870,6 +873,8 @@ window.addEventListener('message', function(e){
       else if (x !== t && m.path === (x.project && x.project !== '.' ? x.project + '/' : '') + 'vandorf.toml') post(x.frame.contentWindow, { type: 'ide-refresh' });
     });
     loadTree(); post($('explorer').contentWindow, { type: 'ide-refresh' });
+    // An implementation saved in its file's tab changes the project's diff.
+    if (active && !hasDiff(active)) askDiff(true);
     break;
   case 'ide-status':
     if (t !== active) return;
@@ -897,6 +902,7 @@ window.addEventListener('message', function(e){
     diffOn = !!m.on; store('vandorf.ide.diff', diffOn ? '1' : '0');
     tabs.forEach(function(x){ if (x.frame.contentWindow !== e.source) post(x.frame.contentWindow, { type: 'ide-diff-on', on: diffOn }); });
     tellDiffOn();
+    if (active && !hasDiff(active)) askDiff();
     break;
   case 'ide-diff':
     // The active tab's procs that changed: the explorer marks them.
@@ -932,6 +938,7 @@ function loadBase(rev){
     if (same) return;
     tellDiffOn();
     tabs.forEach(function(x){ post(x.frame.contentWindow, { type: 'ide-base', base: b.base, describe: b.describe }); });
+    if (active && !hasDiff(active)) askDiff();
   }).catch(function(){});
 }
 window.addEventListener('message', function(e){
