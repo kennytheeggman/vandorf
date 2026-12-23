@@ -860,10 +860,11 @@ pub fn release(root: Str) -> Result<List<AcpAt>, String> {
     Ok(out.into())
 }
 
-/// A session's stream from offset from, waiting up to 20 s for some, as
-/// JSON text: {"ok", "events": [{"dir", "msg", "at"}], "next", "epoch",
-/// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
-pub fn read(key: Str, session: Str, from: i64, epoch: i64) -> Result<Str, String> {
+/// A session's stream from offset from, as JSON text: {"ok", "events":
+/// [{"dir", "msg", "at"}], "next", "epoch", "closed"}. It waits for some:
+/// up to wait s (0: not at all), and at most 20, as for a negative one. An
+/// epoch that isn't the process's, but 0 (any), reads from 0.
+pub fn read(key: Str, session: Str, from: i64, epoch: i64, wait: i64) -> Result<Str, String> {
     let Some(b) = bridge(&key) else {
         return Ok(
             json!({ "ok": true, "events": [], "next": 0, "epoch": 0, "closed": true })
@@ -877,7 +878,8 @@ pub fn read(key: Str, session: Str, from: i64, epoch: i64) -> Result<Str, String
     } else {
         0
     };
-    let deadline = Instant::now() + READ_WAIT;
+    let deadline = Instant::now()
+        + u64::try_from(wait).map_or(READ_WAIT, |s| Duration::from_secs(s).min(READ_WAIT));
     loop {
         let events: Vec<Value> = st
             .log

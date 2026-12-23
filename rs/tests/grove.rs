@@ -1967,6 +1967,58 @@ fn adopt_sections() {
     );
 }
 
+/// How a section's page reads its stream: with a long poll only while it's on
+/// screen, so hidden ones hold none of the browser's few connections, and
+/// losing and repeating nothing however it's hidden and shown. grove_poll.js
+/// checks it with node; without node the test says so and passes.
+#[test]
+fn sections_poll() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = match Command::new("node").arg(here.join("tests/grove_poll.js")).arg(here.join("../web")).output() {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("sections_poll: skipped, no node ({e})");
+            return;
+        }
+    };
+    assert!(out.status.success(), "grove_poll.js:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+/// A hidden section's reads: with wait=0, a terminal's and a session's
+/// stream give what there is without waiting for more, from the offset
+/// asked for.
+#[test]
+fn reads_without_waiting() {
+    let dir = repo_named("grove-peek-test");
+    fake_agents(&dir.join(".git"), &["fake"]);
+    let (server, port, token) = serve(&dir, &[]);
+    let quick = |path: &str| {
+        let at = std::time::Instant::now();
+        let r = call(port, "GET", path, &token, "");
+        assert!(at.elapsed() < std::time::Duration::from_secs(5), "{path} waited {:?}", at.elapsed());
+        r
+    };
+
+    let (_, t) = call(port, "POST", "/api/term?idea=", &token, "");
+    let tid: String = t.split("\"id\":").nth(1).unwrap_or_else(|| panic!("no terminal: {t}")).chars().take_while(|c| c.is_ascii_digit()).collect();
+    // Past the end of the output: nothing to give.
+    let (status, out) = quick(&format!("/api/term/read?id={tid}&from=1000000&wait=0"));
+    assert_eq!((status, out.as_str()), (200, ""));
+
+    let sid = acp_open(port, &token, "", "fake");
+    acp_prompt(port, &token, "", "fake", &sid, "hello");
+    let mut from = 0;
+    acp_until(port, &token, "", &sid, &mut from, turn_end);
+    let read = |from: u64| -> serde_json::Value { serde_json::from_str(&quick(&format!("/api/acp/read?idea=&agent=fake&session={sid}&from={from}&epoch=0&wait=0")).1).unwrap() };
+    let all = read(0);
+    assert_eq!(said(all["events"].as_array().unwrap()), "hi: hello");
+    let end = read(all["next"].as_u64().unwrap());
+    assert_eq!((end["events"].as_array().unwrap().len(), &end["next"], &end["closed"]), (0, &all["next"], &serde_json::json!(false)));
+
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A terminal is its worktree's: /api/term/mine lists the terminals grove
 /// opened in a node's worktree, and no other node's, so a section's id kept
 /// from before grove restarted (ids start again) never reattaches it to

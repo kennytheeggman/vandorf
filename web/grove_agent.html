@@ -224,7 +224,7 @@ function ask(path, extra){ return api(path, Object.assign({ idea: idea, agent: a
 /* ---- What the stream says, drawn ---- */
 var st;                              // this run of the stream's state
 function reset(){
-  st = { from: 0, epoch: 0, closed: false, turns: {}, last: null, tools: {}, compactions: {}, asks: {}, modes: null, thinking: null, wait: null, at: 0, config: [], can: {}, gen: (st ? st.gen + 1 : 1) };
+  st = { from: 0, epoch: 0, turns: {}, last: null, tools: {}, compactions: {}, asks: {}, modes: null, thinking: null, wait: null, at: 0, config: [], can: {} };
   log.innerHTML = ''; pinned = true; $('plan').style.display = 'none'; $('ctx').style.display = 'none';
   busy();
 }
@@ -949,21 +949,65 @@ function busy(){
 }
 function clock(node){ if (node.classList.contains('running')) node.clock.textContent = took(Date.now() - node.start); }
 
-/* ---- Long polling the stream ---- */
-function pump(gen){
-  if (gen !== st.gen || st.closed) return;
-  fetch('/api/acp/read?' + new URLSearchParams({ idea: idea, agent: agent, session: session, from: st.from, epoch: st.epoch }),
-        { headers: { 'X-Vandorf-Token': TOKEN } }).then(function(r){ return r.json(); }).then(function(j){
-    if (gen !== st.gen) return;
+/* ---- Reading the stream ----
+   poll begins. The same in grove_agent.html and grove_terminal.html.
+   On screen (grove says so with `visible`, and the browser's tab is the one
+   shown) a read waits on the server until there's something: a long poll,
+   which holds a connection, and a browser has only about 6 to a host, for
+   every section and window of grove. So a section that isn't on screen
+   holds none: it reads what there is every PEEK ms, without waiting, which
+   keeps its title and its end known to grove, and shows the rest at once
+   when it's looked at.
+
+   read(wait, signal) does one read, from where the last one ended, and
+   gives the ms until the next (null: no more). It takes what it read in one
+   go, and only if signal isn't aborted, so nothing's lost or read twice
+   when a read is given up. */
+var PEEK = 2000;
+function poller(read){
+  var told = window.parent === window, on = false, going = false, ctl = null, timer = 0;
+  function halt(){ clearTimeout(timer); timer = 0; if (ctl) ctl.abort(); ctl = null; }
+  function next(ms){ timer = setTimeout(go, ms); }
+  function go(){
+    var c = ctl = new AbortController();
+    timer = 0;
+    read(on, c.signal).then(function(ms){
+      if (ctl !== c) return;                          // given up, or started again
+      ctl = null;
+      if (ms === null) going = false; else if (on && !ms) go(); else next(on ? ms : Math.max(ms, PEEK));
+    });
+  }
+  function look(){
+    var now = told && !document.hidden;
+    if (now === on) return;
+    on = now;
+    if (!going) return;
+    halt();
+    if (on) go(); else next(PEEK);
+  }
+  document.addEventListener('visibilitychange', look);
+  look();
+  return {
+    start: function(){ halt(); going = true; go(); },
+    stop: function(){ halt(); going = false; },
+    visible: function(v){ told = v; look(); }
+  };
+}
+/* poll ends. */
+var poll = poller(function(wait, signal){
+  var q = { idea: idea, agent: agent, session: session, from: st.from, epoch: st.epoch };
+  if (!wait) q.wait = 0;
+  return fetch('/api/acp/read?' + new URLSearchParams(q), { headers: { 'X-Vandorf-Token': TOKEN }, signal: signal }).then(function(r){ return r.json(); }).then(function(j){
+    if (signal.aborted) return null;
     if (!j.ok) throw new Error(j.error);
-    if (st.epoch && j.epoch !== st.epoch){ open(); return; }   // a new process: open the session on it
+    if (st.epoch && j.epoch !== st.epoch){ open(); return null; }   // a new process: open the session on it
     st.epoch = j.epoch; st.from = j.next;
     j.events.forEach(event);
     waiting();
-    if (j.closed){ st.closed = true; gone(); return; }
-    pump(gen);
-  }).catch(function(){ setTimeout(function(){ pump(gen); }, 2000); });
-}
+    if (j.closed){ gone(); return null; }
+    return 0;
+  }).catch(function(){ return 2000; });
+});
 function gone(){
   st.turns = {}; settle(); busy();
   var b = el('button', 'outline', 'Start the agent again');
@@ -973,6 +1017,7 @@ function gone(){
 
 /* ---- Opening the section's session ---- */
 function open(){
+  poll.stop();
   reset();
   var at = note('Starting ' + agent + '…');
   return ask('/api/acp/open').then(function(j){
@@ -989,7 +1034,7 @@ function open(){
     setConfig(j.configOptions);
     st.can = j.prompt || {};
     $('attach').style.display = st.can.image || st.can.embeddedContext ? '' : 'none';
-    pump(st.gen);
+    poll.start();
   }).catch(function(e){
     at.remove();
     var box = add(el('div', 'blank'));
@@ -1156,6 +1201,7 @@ window.addEventListener('message', function(e){
   if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.grove !== 1) return;
   var m = e.data;
   if (m.type === 'context' && m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+  if (m.type === 'visible') poll.visible(!!m.visible);
   if (m.type === 'focus') input.focus();
 });
 

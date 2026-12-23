@@ -2,7 +2,7 @@
 // TermGate first.
 //   POST /api/term?cwd=..                 a new terminal, its id
 //   GET  /api/term/list                   the terminals' ids
-//   GET  /api/term/read?id=&from=         output from an offset (X-Next, X-Closed)
+//   GET  /api/term/read?id=&from=&wait=   output from an offset (X-Next, X-Closed)
 //   POST /api/term/input?id=              the body, typed
 //   POST /api/term/resize?id=&cols=&rows=
 //   POST /api/term/kill?id=
@@ -57,15 +57,15 @@ proc TermListRoute(req: HttpRequest): HttpResponse {
 	Term.Idle -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "ids", value = Arr(Ints(xs = Term.List)) }, { key = "idle", value = Arr(Ints(xs = this)) }])));
 }
 
-// Serves GET /api/term/read?id=&from=: the terminal's output from `from`,
-// waiting a while for some.
+// Serves GET /api/term/read?id=&from=&wait=: the terminal's output from
+// `from`, waiting a while for some, or with wait=0 giving what there is.
 proc TermReadRoute(req: HttpRequest): HttpResponse {
 	TermReadRoute -> TermGate(req = this.req);
 	TermGate switch {
 		Shut(r) -> id(r),
 		else -> switch {
 			(!HasId(q = TermReadRoute.req.query)) -> id(ApiErr(msg = "no such terminal")),
-			else -> Term.Read(id = QueryInt(s = { q = TermReadRoute.req.query, k = "id" }), from = QueryInt(s = { q = TermReadRoute.req.query, k = "from" }))
+			else -> Term.Read(id = QueryInt(s = { q = TermReadRoute.req.query, k = "id" }), from = QueryInt(s = { q = TermReadRoute.req.query, k = "from" }), wait = QueryInt(s = { q = TermReadRoute.req.query, k = "wait" }))
 		}
 	};
 	Term.Read switch {
