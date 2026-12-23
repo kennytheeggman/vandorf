@@ -690,6 +690,12 @@ agent's name.
   in the tool call. Otherwise grove enforces only what it does already:
   the agent has `$GROVE_TOKEN`, so it can't merge, discard or `unview
   --yes`.
+- **The note.** An agent that takes additions to its system prompt, and says so
+  (`sessionCapabilities.systemPrompt`, as Claude's does), is told with each
+  session that it's in one of grove's ideas and to run `"$GROVE_BIN" help
+  agents` before handing work out. Its own system prompt stays as it is
+  (`mode: append`). An agent that doesn't say so isn't told: grove never adds
+  to your prompts.
 - **Status.** The bridge sets the node's status, from the messages it
   passes on, and nothing else says what an agent is doing:
   **working** while a turn runs, **attention** on a permission request, an
@@ -777,14 +783,16 @@ an agent (Claude, say) in one of grove's terminals can grow the tree itself:
 ```
 grove list                          # the tree; * marks this one, [..] how one follows its parent
 grove current                       # this node: id, name, branch, worktree, and a pull request's state
-grove branch "try a cache" --run 'claude "make lookups cached"'
+grove branch "try a cache" --acp --prompt "make lookups cached"   # a new idea, with an agent in it
+grove wait <idea>                   # until its agent is done or needs attention
+grove chat <idea>                   # what it last said
+grove prompt <idea> "now add tests" # its next turn
 grove branch "on #42" --from '#42'  # from a viewed pull request
 grove rename "cache, with eviction"
 grove restore <idea>
 grove run -- make test              # in this node's terminal at its prompt
 grove run --idea <idea> --new "npm run dev"
 grove acp --idea <idea> --prompt "make lookups cached"   # an agent's chat in it
-grove branch "try a cache" --acp --prompt "make lookups cached"
 grove rebase                        # onto its parent's latest commit
 grove prs --author any --status failing    # the open pull requests
 grove view 42                       # a node and a worktree for #42
@@ -793,6 +801,7 @@ grove push                          # this pull request's branch
 grove merge '#42' --method squash   # people only
 grove discard <idea>                # people only
 grove help
+grove help agents                   # the guide for agents
 ```
 
 Each command runs in the node whose worktree it's in: HEAD in the
@@ -800,9 +809,9 @@ repository's own, a viewed pull request in the one its branch is checked
 out in (or being rebased in, while a rebase is stopped there), an idea in its own. `--idea` (or `--from` for branch) names another:
 `HEAD`, `#<number>` for a pull request, or an idea's id; a bare
 `#<number>` argument does too. It makes the change itself, through git, gh
-and grove's metadata, so it works with no grove running; all but `run`
-and `acp`, which go to grove's terminals and agents and fail
-without `$GROVE_URL`. Then
+and grove's metadata, so it works with no grove running; all but `run`,
+`acp`, `prompt`, `chat` and `wait`, which go to grove's terminals and agents
+and fail without `$GROVE_URL`. Then
 it tells grove, through `$GROVE_URL` and `$GROVE_TOKEN`. grove sets both in
 its terminals and in the interiors it starts. The page catches up at once
 and says which nodes are new.
@@ -816,16 +825,23 @@ parent: `null` when it's up to date, else `{"state", "why", "seen"}`, state
 such as under a conflict, or a pull request the queue doesn't move), or for a
 pull request that needs someone, `pull` or `by hand`; HEAD's says why it
 can't fast-forward. An idea's `own` is whether it has commits its parent
-doesn't. The queue lives in the running grove, so `list` and `current` ask it through
+doesn't. Its `agent` is what its agent last said: `{"state", "message",
+"seen", "report", "jobEnded"}`, state `working`, `waiting` (on a background job,
+the message), `attention` or `done`, `report` a number that grows with each
+status, `jobEnded` when the job a done followed ended (seconds since 1970, else
+0), or `null` for none. The queue and the statuses
+live in the running grove, so `list` and `current` ask it through
 `$GROVE_URL`: run anywhere else, they show none.
 
 - **branch** makes a new idea from this one's head, with no sections. With
   `--run`, grove opens a terminal in it, kept as one of its sections, and
   types the command there.
   An agent's session can't follow it into another worktree, so the usual
-  move is to start a fresh agent there: `--run 'claude "<prompt>"'`, or
-  `--acp --prompt "<prompt>"` for a chat on grove's agent page (as `acp`
-  below; `--agent` or `--prompt` imply `--acp`), which opens no terminal.
+  move is to start a fresh agent there: `--acp --prompt "<prompt>"`, a chat
+  on grove's agent page (as `acp` below; `--agent` or `--prompt` imply
+  `--acp`), which opens no terminal. One started in a terminal instead
+  (`--run 'claude "<prompt>"'`) has no status, so `wait` can't wait for it
+  and `chat` and `prompt` can't reach it.
 - **run** types a command, and a return, into one of the node's
   terminals: its first terminal section whose shell is at its prompt, else
   a new terminal, kept as one of its sections (the page shows it at once).
@@ -852,6 +868,63 @@ doesn't. The queue lives in the running grove, so `list` and `current` ask it th
   prints the session's id (`"session"` with `--json`). Like `run`, it
   needs grove running, and it waits for the agent to start (up to five
   minutes, for an `npx` that downloads it).
+- **wait** `<idea>` blocks until the idea's agent is **done** or needs
+  **attention** (`--until done`, `attention` or `any`, the default; or `turn`,
+  below), or the
+  idea is **gone** (discarded, merged, or its pull request merged or no
+  longer viewed), and says which. `--timeout` (`90s`, `10m`, `1h30m`) gives
+  up sooner; without it, it waits as long as it takes.
+
+  | Exit code | |
+  |---|---|
+  | 0 | done |
+  | 1 | attention |
+  | 2 | gone |
+  | 3 | timed out |
+  | 4 | grove unreachable: not running, or stopped meanwhile |
+  | 5 | any other error: the command line, or a node with no agent |
+  | 6 | waiting on a background job, with `--until turn` |
+
+  With `--json` it prints `{"ok", "result", "id", "name", "message",
+  "report"}`, `result` being `done`, `attention`, `waiting`, `gone`, `timeout`,
+  `unreachable` or `error`.
+  - It returns at once for an agent that has stopped already. `--next`
+    waits for its next report after this one instead. After `grove prompt`
+    or `grove acp --prompt` a plain `wait` is right: the node says working
+    before they return, so the turn before is never taken for this one.
+  - **Done is the end of a turn**, whatever it ended on: an agent that
+    stopped to ask a question is done too. Read what it said (`grove chat`)
+    before taking its work as finished.
+  - **Background jobs are waited for too.** An agent whose turn is over while a
+    job of its runs on is waiting, not done ([Status](#agents-over-acp)), and
+    often goes on by itself when the job ends. A job that never ends, such as a
+    dev server, is never done: `--timeout` says so, naming the job, and
+    `--until turn` returns at the end of the turn, jobs or not.
+  - **A done right after a job's end has to last** 30 s (`--settle <d>`) before
+    it's taken. Claude goes on when a job ends, but the turn may be told of only
+    at its first output, and until then its node says done. Any other done is
+    taken at once.
+  - An agent's own `grove wait`, run in the background, is a job of the agent's:
+    its idea is waiting until it ends, and isn't rebased.
+  - It only reads, and needs no token: the node stays green or amber for
+    whoever hasn't seen it.
+  - An idea that becomes a pull request while it's waited for is followed
+    to the pull request's node, as its agent's status and chat are.
+  - A node whose agent has no status (none, one in a terminal, or one that
+    hasn't been prompted since grove started) is an error, not a wait.
+- **prompt** `<idea> <text>` sends text to the agent that's in the idea
+  already, as its next turn, without waiting for the answer (`grove wait`
+  does): to the session used last, or `--session`'s. A session that isn't
+  open, as after grove restarted, is loaded first. The agent sees it as it
+  would what you type on its page, so say who it's from if that matters.
+- **chat** `<idea>` prints what the agent last said since its last prompt,
+  and whether it's still working, has background jobs running (which it names), or
+  waits for a permission (which only a
+  person can answer, on its page); `--all` the whole chat, tool calls as a
+  line each. `--session` as for `prompt`. With `--json`: `{"idea", "agent",
+  "session", "state" (working, asking, waiting on a background job, or idle),
+  "asking", "jobs", "answer",
+  "stop"}`, and with `--all` `"chat"`, each `{"who", "text"}`.
 - **status** is deprecated: it does nothing, prints nothing (but with
   `--json`) and succeeds, whatever its arguments and wherever it's run, so
   hooks set up for it before don't fail. They can be removed. grove takes
@@ -921,19 +994,26 @@ path. Scripts and agents that may run where `PATH` has been reset again
 
 The routes behind it:
 
-- `POST /api/agent/notify {idea, open, run, rebase}`, with the agents'
+- `POST /api/agent/notify {idea, open, run, rebase, was}`, with the agents'
   token: counts a change, and with `open` opens a terminal in the idea,
-  typing `run`; with `rebase` (the idea was rebased), queues its children.
+  typing `run`; with `rebase` (the idea was rebased), queues its children;
+  with `was` (the idea a pull request was opened from), gives the pull
+  request's node that idea's agents.
 - `POST /api/agent/run {idea, cmd, new}`, with the agents' token: types
   `cmd` into a terminal of the idea as above, answering `{idea, opened}`.
 - `POST /api/agent/acp {idea, agent, prompt}`, with the agents' token:
   starts a session of `agent` (`claude` if it's empty) in the idea, keeps
   it in its sections and sends it `prompt` unless that's empty, answering
   `{idea, agent, session, prompted}`.
+- `POST /api/agent/prompt {idea, session, prompt}` and `POST
+  /api/agent/chat {idea, session, all}`, with the agents' token: a turn in
+  a session the idea has, and what was said in one (`""` for the one used
+  last), as `grove prompt` and `grove chat` above.
 - `POST /api/agent/follow {}`, with the agents' token: where each node
-  stands in the queue, by id, for `grove list` and `grove current`.
+  stands in the queue (`follow`) and what its agents last said (`agents`),
+  by id, for `grove list` and `grove current`.
 - `GET /api/ideas/wait?v=`: the count of changes, as soon as it isn't `v`
-  (up to 25 s). The page long-polls it.
+  (up to 25 s). The page long-polls it, and so does `grove wait`.
 - `GET /api/term/mine?idea=`, with the session's token: the ids of the
   terminals grove opened in the node's worktree since it started, which
   terminal sections check before reattaching.
@@ -946,10 +1026,14 @@ branch}`, `/api/prs/open {id, branch, title, body, draft}`,
 `/api/prs/push {id}`, `/api/prs/pull {id}`, and `/api/prefs {key,
 value}`.
 
-To have Claude use these on its own, tell it in a `CLAUDE.md`, for example:
-"If `$GROVE_URL` is set, you're in a grove idea: see `"$GROVE_BIN" help`,
-and branch with `"$GROVE_BIN" branch <name> --run 'claude \"<prompt>\"'` to
-try an alternative in parallel."
+**`grove help agents`** prints a guide for agents: handing work out to ideas,
+waiting for it in the background, reading what came of it, and what's left to
+people. It's built into grove, so there's nothing to install or commit in a
+repository whose other contributors may not use grove. grove tells the agents
+it starts to read it, if they let it
+([Agents over ACP](#agents-over-acp)). For others, say it in your own
+instructions, for example in a `CLAUDE.md`: "If `$GROVE_URL` is set, you're in
+a grove idea: run `"$GROVE_BIN" help agents` before handing work out."
 
 ## Not yet
 

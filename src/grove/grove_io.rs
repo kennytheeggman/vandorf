@@ -660,14 +660,59 @@ pub fn notify_wait(path: Str, body: Str, secs: i64) -> Result<ResString, String>
     )
 }
 
+/// GETs path from the grove at $GROVE_URL, with no token, waiting up to secs
+/// seconds for its answer: the answer's body, or why there's none.
+pub fn get(path: Str, secs: i64) -> Result<ResString, String> {
+    Ok(
+        match ask("GET", &path, "", Duration::from_secs(secs.max(1) as u64)) {
+            Ok(b) => ResString::Ok(b.into()),
+            Err(e) => err_str(e),
+        },
+    )
+}
+
+/// Does nothing for ms milliseconds.
+pub fn pause(ms: i64) -> Result<bool, String> {
+    std::thread::sleep(Duration::from_millis(ms.max(0) as u64));
+    Ok(true)
+}
+
+/// Exits with code, ending the proc that called it.
+pub fn exit(code: i64) -> Result<(), String> {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    std::process::exit(code as i32)
+}
+
+/// Prints text on stdout, then exits with code, ending the proc that called
+/// it.
+pub fn exit_with(text: Str, code: i64) -> Result<(), String> {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{text}");
+    exit(code)
+}
+
 fn post(path: &str, body: &str, answer: Duration) -> Result<String, String> {
+    ask("POST", path, body, answer)
+}
+
+/// A request to the grove at $GROVE_URL: with the agents' token for a POST,
+/// without it for a GET.
+fn ask(method: &str, path: &str, body: &str, answer: Duration) -> Result<String, String> {
     use std::io::Write;
     use std::net::{TcpStream, ToSocketAddrs};
     let url = std::env::var("GROVE_URL").unwrap_or_default();
     if url.is_empty() {
         return Err("no $GROVE_URL: not run in one of grove's terminals".into());
     }
-    let token = std::env::var("GROVE_TOKEN").unwrap_or_default();
+    let token = if method == "GET" {
+        String::new()
+    } else {
+        format!(
+            "X-Vandorf-Token: {}\r\n",
+            std::env::var("GROVE_TOKEN").unwrap_or_default()
+        )
+    };
     let host = url
         .strip_prefix("http://")
         .ok_or_else(|| format!("$GROVE_URL isn't an http:// URL: {url}"))?
@@ -683,7 +728,7 @@ fn post(path: &str, body: &str, answer: Duration) -> Result<String, String> {
     let _ = c.set_read_timeout(Some(answer));
     let _ = c.set_write_timeout(Some(wait));
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nX-Vandorf-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{token}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     c.write_all(req.as_bytes())
@@ -757,9 +802,15 @@ pub fn set_status(id: Str, state: Str, message: Str) -> Result<i64, String> {
     if state.is_empty() {
         m.remove(&*id);
     } else {
+        let job_ended = match m.get(&*id) {
+            Some(was) if &*state == "done" && &*was.state == "waiting" => now(0)?,
+            Some(was) if &*state == "done" && &*was.state == "done" => was.job_ended,
+            _ => 0,
+        };
         m.insert(
             id.to_string(),
             AgentStatus {
+                job_ended,
                 state,
                 message,
                 seen: false,
@@ -768,6 +819,14 @@ pub fn set_status(id: Str, state: Str, message: Str) -> Result<i64, String> {
         );
     }
     Ok(m.len() as i64)
+}
+
+/// Gives idea from's status to node to, unless it has none.
+pub(super) fn move_status(from: &str, to: &str) {
+    let mut m = statuses_map().lock().unwrap();
+    if let Some(a) = m.remove(from) {
+        m.insert(to.to_string(), a);
+    }
 }
 
 /// Marks an idea's done or attention status seen; whether it changed.

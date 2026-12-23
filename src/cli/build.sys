@@ -9,29 +9,63 @@ type OutFile = { path: string, text: string, kind: string };
 // same span shows once.
 func RenderErrors(errors: []Diag, paths: []string, srcs: []string): string = "cli_leaf.rs:render_errors";
 
+// What checking the project around the working directory found: it's fine,
+// its files' errors, or why there was nothing to check (no manifest, or one
+// that's wrong).
+type Checking = enum { Fine(Checked), Wrong({ errors: []Diag, paths: []string, srcs: []string }), NotLoaded(Diag) };
+
 // Finds the vandorf.toml at or above the working directory, loads its
-// project, then parses and checks every file. Returns the project and its
-// checked program, or every parse error (or else every check error) rendered
-// with its file and line.
-proc CheckProject(n: int): Res<Checked> {
-	CheckProject -> Fs.Cwd(n = 0);
+// project, then parses and checks every file: the project and its checked
+// program, or every parse error (or else every check error).
+proc CheckFiles(n: int): Checking {
+	CheckFiles -> Fs.Cwd(n = 0);
 	Fs.Cwd -> FindUp(s = { dir = this, marker = "vandorf.toml" });
 	FindUp switch {
-		(this == "") -> id(Err({ msg = "no vandorf.toml in " + Fs.Cwd + " or its parents", span = { at = 0, end = 0, file = 0 } })),
+		(this == "") -> id(NotLoaded({ msg = "no vandorf.toml in " + Fs.Cwd + " or its parents", span = { at = 0, end = 0, file = 0 } })),
 		else -> LoadProject(path = JoinP(a = this, b = "vandorf.toml"))
 	};
 	LoadProject switch {
 		Ok(p) -> ParseAll(s = { srcs = p.srcs, i = 0, file = { types = [], interfaces = [], nodes = [] }, errors = [] }),
-		Err(e) -> id(Err(e))
+		Err(e) -> id(NotLoaded(e))
 	};
 	ParseAll switch {
-		(this.errors.len > 0) -> id(Err({ msg = RenderErrors(errors = this.errors, paths = UnwrapP(r = LoadProject).paths, srcs = UnwrapP(r = LoadProject).srcs), span = { at = 0, end = 0, file = 0 } })),
+		(this.errors.len > 0) -> id(this.errors) as Errors,
 		else -> Analyze(s = { srcs = UnwrapP(r = LoadProject).srcs, file = this.file })
 	};
 	Analyze switch {
-		(this.errors.len > 0) -> id(Err({ msg = RenderErrors(errors = this.errors, paths = UnwrapP(r = LoadProject).paths, srcs = UnwrapP(r = LoadProject).srcs), span = { at = 0, end = 0, file = 0 } })),
-		else -> id(Ok({ project = UnwrapP(r = LoadProject), prog = this.prog }))
+		(this.errors.len > 0) -> id(this.errors) as Errors,
+		else -> id(Fine({ project = UnwrapP(r = LoadProject), prog = this.prog }))
 	};
+	Errors -> id(Wrong({ errors = this, paths = UnwrapP(r = LoadProject).paths, srcs = UnwrapP(r = LoadProject).srcs }));
+}
+
+// Checks the project (CheckFiles), its errors rendered with their file and
+// line.
+proc CheckProject(n: int): Res<Checked> {
+	CheckProject -> CheckFiles(n = 0);
+	CheckFiles switch {
+		Fine(c) -> id(Ok(c)),
+		Wrong(w) -> id(Err({ msg = RenderErrors(errors = w.errors, paths = w.paths, srcs = w.srcs), span = { at = 0, end = 0, file = 0 } })),
+		NotLoaded(e) -> id(Err(e))
+	};
+}
+
+// `vcc check --json`'s output: {"ok", "files", "procs", "errors"}, each
+// error {"file", "line", "col", "endLine", "endCol", "at", "end",
+// "message"}: lines and columns from 1, the end just past the span, at and
+// end its byte offsets; file is "" and the rest left out when the project
+// couldn't be loaded.
+func CheckReport(c: Checking): Json = "cli_leaf.rs:check_report";
+
+// `vcc check --json`: prints what checking the project found as JSON
+// (CheckReport), and fails without a word more if it isn't fine.
+proc CheckJson(n: int): void {
+	CheckJson -> CheckFiles(n = 0);
+	CheckFiles switch {
+		Fine(_) -> Console.Out(text = Compact(j = CheckReport(c = this))),
+		else -> Console.Out(text = Compact(j = CheckReport(c = this))) as Wrongs
+	};
+	Wrongs -> Console.Exit(code = 1);
 }
 
 func UnwrapP(r: Res<Project>): Project = "cli_leaf.rs:unwrap_p";

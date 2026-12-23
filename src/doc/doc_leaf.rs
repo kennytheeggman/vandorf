@@ -354,15 +354,20 @@ fn show_params(ps: &List<Member>) -> String {
 /// A func's or proc's signature as written, `(a: int): string`; an
 /// instance's is what it instances'. Other nodes have none.
 fn sig_of(prog: &Program, n: i64) -> Option<String> {
-    match &prog.nodes[n as usize].kind {
+    signature(&prog.nodes, n)
+}
+
+/// As sig_of, of the program's nodes.
+pub(super) fn signature(nodes: &List<NodeDecl>, n: i64) -> Option<String> {
+    match &nodes[n as usize].kind {
         NodeKind::Func(f) => Some(format!("{}: {}", show_params(&f.params), show_ty(&f.ret))),
         NodeKind::Proc(p) => {
-            let NodeKind::Sig(s) = &prog.nodes[p.entry as usize].kind else {
+            let NodeKind::Sig(s) = &nodes[p.entry as usize].kind else {
                 return None;
             };
             Some(format!("{}: {}", show_params(&s.params), show_ty(&p.ret)))
         }
-        NodeKind::Alias(b) => sig_of(prog, *b),
+        NodeKind::Alias(b) => signature(nodes, *b),
         _ => None,
     }
 }

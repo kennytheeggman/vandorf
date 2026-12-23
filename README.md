@@ -50,6 +50,9 @@ vcc build                        # generate Go and Rust, build both
 ide                              # the IDE on http://127.0.0.1:8080
 ```
 
+`vcc init` starts a project of your own (see
+[Projects](docs/projects.md#commands)).
+
 A project is a `vandorf.toml` naming its source directories and what to
 build; every command works on the nearest one, or on `-C <dir>`. A first
 project, with a Rust crate in `rs/` for the generated code to live in:
@@ -178,6 +181,8 @@ Area collect each (Area) -> Step(f = { xs = this, r = { count = 0, total = 0.0, 
   expressions, maps, for each and spawns.
 - [Projects](docs/projects.md): `vandorf.toml`, the commands, implementations,
   generated code, executables and HTTP servers.
+- `vcc help language` ([here](src/cli/language_guide.md)): writing vandorf, said
+  shortly, for agents and people.
 - [The IDE](docs/ide.md).
 - [grove](docs/grove.md), the idea tree.
 - [Architecture](docs/architecture.md): how vcc is put together.

@@ -620,14 +620,17 @@ pub fn manifest_error(text: Str) -> Result<Str, String> {
 
 const USAGE: &str = "\
 usage:
+  vcc init                     # start a project here: a vandorf.toml to fill in
   vcc build [<bin>]            # libraries, and every bin or just <bin>
   vcc test                     # build, then each language's test commands
-  vcc check
+  vcc check [--json]           # check it; --json: the errors as JSON, on stdout
+  vcc graph [<proc>...]        # each proc's nodes and edges (or these procs'), as text
   vcc doc                      # the visualizer document, on stdout
+  vcc help language            # the guide to the language (below)
 
-Each works on the project: the nearest vandorf.toml in the current directory
-or its parents (see the README for its fields). A project's .sys files share
-one namespace. -C <dir>, anywhere in a command, runs it as if started in <dir>.
+All but init and help work on the project: the nearest vandorf.toml in the
+current directory or its parents (see the README for its fields). A project's
+.sys files share one namespace. -C <dir>, anywhere in a command, runs it as if started in <dir>.
 
 build generates what the manifest configures: [go] and [rust] libraries (the
 types and the procs), an executable per [bin.<name>] running its entry proc
@@ -639,6 +642,10 @@ language, build runs that language's `post` commands; test runs each
 language's `test` commands. They run in the manifest's directory; the first
 that fails fails the command.
 
+vcc help language prints a guide to writing vandorf, for people and agents: the
+workflow; the language, each rule with the error it gives; idioms; and projects,
+with vandorf.toml and how to implement funcs in Rust and Go.
+
 The IDE is the ide executable built alongside vcc: ide [--addr 127.0.0.1:8080],
 on the working directory. It offers terminals only when listening on a
 loopback address.";
@@ -647,6 +654,11 @@ loopback address.";
 /// a bad command line points at.
 pub fn usage(_n: i64) -> Result<Str, String> {
     Ok(USAGE.into())
+}
+
+/// The guide to writing vandorf, for `vcc help language`.
+pub fn language_guide(_n: i64) -> Result<Str, String> {
+    Ok(include_str!("language_guide.md").into())
 }
 
 /// Finds the first argument after the command that starts with `-`, a flag
@@ -763,6 +775,86 @@ pub fn render_errors(errors: List<Diag>, paths: List<Str>, srcs: List<Str>) -> R
         );
     }
     Ok(out.join("\n\n").into())
+}
+
+/// `vcc check --json`'s output: {"ok", "files", "procs", "errors"}, each
+/// error {"file", "line", "col", "endLine", "endCol", "at", "end",
+/// "message"}: lines and columns from 1, the end just past the span, at and
+/// end its byte offsets; file is "" and the rest left out when the project
+/// couldn't be loaded.
+pub fn check_report(c: Checking) -> Result<Json, String> {
+    let num = |n: usize| Json::Num(n as i64);
+    let obj = |fs: Vec<(&str, Json)>| {
+        Json::Obj(
+            fs.into_iter()
+                .map(|(k, value)| JsonField {
+                    key: k.into(),
+                    value,
+                })
+                .collect(),
+        )
+    };
+    let place = |text: &str, i: usize| {
+        let start = text[..i].rfind('\n').map_or(0, |n| n + 1);
+        (
+            text[..i].matches('\n').count() + 1,
+            text[start..i].chars().count() + 1,
+        )
+    };
+    let (files, procs, errors) = match &c {
+        Checking::Fine(c) => (
+            c.project.paths.len(),
+            c.prog
+                .nodes
+                .iter()
+                .filter(|n| matches!(n.kind, NodeKind::Proc(_)))
+                .count(),
+            vec![],
+        ),
+        Checking::NotLoaded(e) => (
+            0,
+            0,
+            vec![obj(vec![
+                ("file", Json::Str("".into())),
+                ("message", Json::Str(e.msg.clone())),
+            ])],
+        ),
+        Checking::Wrong(w) => {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = vec![];
+            for e in w.errors.iter() {
+                if !seen.insert((e.span.file, e.span.at, e.span.end, e.msg.clone())) {
+                    continue;
+                }
+                let text = w
+                    .srcs
+                    .get(e.span.file as usize)
+                    .cloned()
+                    .unwrap_or_default();
+                let at = floor(&text, (e.span.at.max(0) as usize).min(text.len()));
+                let end = floor(&text, (e.span.end.max(0) as usize).clamp(at, text.len()));
+                let ((line, col), (end_line, end_col)) = (place(&text, at), place(&text, end));
+                let file = w.paths.get(e.span.file as usize).cloned();
+                out.push(obj(vec![
+                    ("file", Json::Str(file.unwrap_or_default())),
+                    ("line", num(line)),
+                    ("col", num(col)),
+                    ("endLine", num(end_line)),
+                    ("endCol", num(end_col)),
+                    ("at", num(at)),
+                    ("end", num(end)),
+                    ("message", Json::Str(e.msg.clone())),
+                ]));
+            }
+            (w.paths.len(), 0, out)
+        }
+    };
+    Ok(obj(vec![
+        ("ok", Json::Bool(errors.is_empty())),
+        ("files", num(files)),
+        ("procs", num(procs)),
+        ("errors", Json::Arr(errors.into())),
+    ]))
 }
 
 /// Fails the command with msg, dropping a rendered diagnostic's first `error:

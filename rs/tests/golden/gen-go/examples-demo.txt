@@ -1460,7 +1460,7 @@ type Fold struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 // Tag is one of "Lit", "Neg", "Add"; the field it names holds the payload.
 type Expr struct {
 	Tag string
@@ -1470,7 +1470,7 @@ type Expr struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type ExprAdd struct {
 	L *Expr
 	R *Expr
@@ -3054,7 +3054,7 @@ type Fold struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 // Tag is one of "Lit", "Neg", "Add"; the field it names holds the payload.
 type Expr struct {
 	Tag string
@@ -3064,7 +3064,7 @@ type Expr struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type ExprAdd struct {
 	L *Expr
 	R *Expr
@@ -4641,7 +4641,7 @@ type Fold struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 // Tag is one of "Lit", "Neg", "Add"; the field it names holds the payload.
 type Expr struct {
 	Tag string
@@ -4651,7 +4651,7 @@ type Expr struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type ExprAdd struct {
 	L *Expr
 	R *Expr
@@ -6230,7 +6230,7 @@ type Fold struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 // Tag is one of "Lit", "Neg", "Add"; the field it names holds the payload.
 type Expr struct {
 	Tag string
@@ -6240,7 +6240,7 @@ type Expr struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type ExprAdd struct {
 	L *Expr
 	R *Expr
@@ -7818,7 +7818,7 @@ type Fold struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 // Tag is one of "Lit", "Neg", "Add"; the field it names holds the payload.
 type Expr struct {
 	Tag string
@@ -7828,7 +7828,7 @@ type Expr struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type ExprAdd struct {
 	L *Expr
 	R *Expr
@@ -9406,7 +9406,7 @@ type Fold struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 // Tag is one of "Lit", "Neg", "Add"; the field it names holds the payload.
 type Expr struct {
 	Tag string
@@ -9416,7 +9416,7 @@ type Expr struct {
 }
 
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type ExprAdd struct {
 	L *Expr
 	R *Expr

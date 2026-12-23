@@ -1,16 +1,21 @@
 // Runs vcc's command line: takes out the `-C <dir>`s and changes into each,
-// then runs the command on the project around the working directory. `check`
-// prints how many files and procs it has, `doc` prints its visualizer
+// then runs the command on the project around the working directory. `init`
+// sets a project up, `check` prints how many files and procs it has (`--json`: its errors as JSON),
+// `graph` prints procs' nodes and edges as text, `doc` its visualizer
 // document, `build` generates its Go and Rust (and builds them), `test`
 // builds it and runs its tests. A mistake in the command line fails with a
 // message pointing at --help.
 //
+//   vcc init           starts a project: a vandorf.toml to fill in
 //   vcc check          checks the project around the working directory
+//   vcc check --json   the same, its errors as JSON on stdout
+//   vcc graph [proc..] prints each proc's graph, or the named ones', as text
 //   vcc doc            prints its visualizer document
 //   vcc build [bin]    generates its Go and Rust (and every bin, or just
 //                      bin), running each language's post commands
 //   vcc test           builds it all, then runs each language's test commands
 //   vcc --help         prints the usage
+//   vcc help language  prints the guide to writing vandorf
 //
 // -C <dir>, anywhere and any number of times, runs the command as if started
 // in <dir>. What a command prints is said explicitly (Console.Out and
@@ -32,23 +37,38 @@ proc Vcc(argv: []string): void {
 	// Builds vcc's usage text, the commands and options, which --help prints and
 	// a bad command line points at.
 	func Help(n: int): string = "cli/cli_leaf.rs:usage";
+	// The guide to writing vandorf, for `vcc help language`.
+	func LanguageGuide(n: int): string = "cli/cli_leaf.rs:language_guide";
 	// Finds the first argument after the command that starts with `-`, a flag
 	// vcc doesn't know; "" if there's none.
 	func FirstFlag(args: []string): string = "cli/cli_leaf.rs:first_flag";
 	// The command, without its -Cs.
 	Cmd switch {
 		(this.len == 0) -> Usage(msg = Help(n = 0)) as NoCommand,
+		(this.len == 2 && this[0] == "help" && this[1] == "language") -> Console.Out(text = LanguageGuide(n = 0)) as Guide,
+		(this.len > 1 && this[0] == "help") -> Usage(msg = "no help on " + this[1] + ", only on language (see vcc --help)") as NoTopic,
 		(this[0] == "-h" || this[0] == "--help" || this[0] == "help") -> Console.Out(text = Help(n = 0)),
+		(this.len == 2 && this[0] == "check" && this[1] == "--json") -> CheckJson(n = 0),
+		(this.len == 1 && this[0] == "init") -> InitProject(n = 0),
 		(FirstFlag(args = this) != "") -> Usage(msg = "unknown flag " + FirstFlag(args = this) + " (see vcc --help)") as BadFlag,
 		(this.len == 1 && this[0] == "check") -> CheckProject(n = 0) as ForCheck,
+		(this[0] == "graph") -> CheckProject(n = 0) as ForGraph,
 		(this.len == 1 && this[0] == "doc") -> CheckProject(n = 0) as ForDoc,
 		(this.len >= 1 && this.len <= 2 && this[0] == "build") -> CheckProject(n = 0) as ForBuild,
 		(this.len == 1 && this[0] == "test") -> CheckProject(n = 0) as ForTest,
-		(this[0] == "check" || this[0] == "doc" || this[0] == "build" || this[0] == "test") -> Usage(msg = "too many arguments for " + this[0] + " (see vcc --help)") as TooMany,
+		(this[0] == "init" || this[0] == "check" || this[0] == "doc" || this[0] == "build" || this[0] == "test") -> Usage(msg = "too many arguments for " + this[0] + " (see vcc --help)") as TooMany,
 		else -> Usage(msg = "unknown command " + this[0] + " (see vcc --help)")
 	};
 	ForCheck switch {
 		Ok(c) -> Console.Note(line = "ok: " + Itoa(i = c.project.paths.len) + " files, " + Itoa(i = Procs(nodes = c.prog.nodes).len) + " procs"),
+		Err(e) -> Usage(msg = e.msg)
+	};
+	ForGraph switch {
+		Ok(c) -> GraphOfProcs(s = { c = c, names = Tail(xs = Cmd) }),
+		Err(e) -> Usage(msg = e.msg)
+	};
+	GraphOfProcs switch {
+		Ok(text) -> Console.Out(text = text) as Graphed,
 		Err(e) -> Usage(msg = e.msg)
 	};
 	ForDoc switch {

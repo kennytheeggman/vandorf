@@ -40,4 +40,6 @@ interface Console {
 	func Out(text: string): void = "io.rs:print_out";
 	// Prints a command's closing note on stderr, ending the proc that called it.
 	func Note(line: string): void = "io.rs:eprint_note";
+	// Exits with code, for a command that has said why already.
+	func Exit(code: int): void = "io.rs:exit";
 }

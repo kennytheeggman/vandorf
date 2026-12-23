@@ -1,0 +1,16 @@
+// `vcc init`: starts a project, writing the vandorf.toml it needs.
+
+// A new project's vandorf.toml, named after its directory.
+func StarterManifest(root: string): string = "init_leaf.rs:starter_manifest";
+
+// Writes a vandorf.toml in the working directory, to be filled in, unless
+// there's one there or above it, which is left as it is. Says which.
+proc InitProject(n: int): void {
+	InitProject -> Fs.Cwd(n = 0);
+	Fs.Cwd -> FindUp(s = { dir = this, marker = "vandorf.toml" });
+	FindUp switch {
+		(this != "") -> Console.Note(line = "this is a project already: " + JoinP(a = this, b = "vandorf.toml")) as Kept,
+		else -> Fs.Write(path = JoinP(a = Fs.Cwd, b = "vandorf.toml"), text = StarterManifest(root = Fs.Cwd))
+	};
+	Fs.Write -> Console.Note(line = "wrote vandorf.toml");
+}

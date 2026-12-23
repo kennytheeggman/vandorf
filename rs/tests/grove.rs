@@ -240,7 +240,7 @@ fn call(port: u16, method: &str, path: &str, token: &str, body: &str) -> (u16, S
     c.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
     write!(c, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Vandorf-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut raw = String::new();
-    c.read_to_string(&mut raw).unwrap();
+    c.read_to_string(&mut raw).unwrap_or_else(|e| panic!("{method} {path} on {port}: {e}"));
     let status = raw.split(' ').nth(1).unwrap().parse().unwrap();
     (status, raw.split_once("\r\n\r\n").map_or("", |x| x.1).to_string())
 }
@@ -2074,7 +2074,9 @@ fn terminals_are_their_own_worktrees() {
 /// <dir>/say, a message a line, or exits at a line `exit`).
 ///
 /// session/close ends the session's turn and what it ran, unless there's a
-/// <dir>/no-close, when it doesn't offer it. In a worktree with a file
+/// <dir>/no-close, when it doesn't offer it; with a <dir>/system-prompt it
+/// says it takes additions to its system prompt. The last session/new's and
+/// session/load's params go to <dir>/new-params and <dir>/load-params. In a worktree with a file
 /// `early`, session/new is answered only after an update and a file read
 /// for the new session; the read's answer goes to <dir>/early-answer.
 #[test]
@@ -2129,12 +2131,16 @@ fn fake_acp_agent() {
                 // Without it, Claude's replays a compaction as a user message.
                 assert!(params["clientCapabilities"]["session"]["compaction"].is_object());
                 assert_eq!(params["clientCapabilities"]["_meta"]["jetbrains"]["air"], json!({"version": 1, "capabilities": ["asyncTasks"]}));
-                let can = if dir.join("no-close").exists() { json!({"list": {}}) } else { json!({"list": {}, "close": {}}) };
+                let mut can = if dir.join("no-close").exists() { json!({"list": {}}) } else { json!({"list": {}, "close": {}}) };
+                if dir.join("system-prompt").exists() {
+                    can["systemPrompt"] = json!({"mode": {"override": {}}});
+                }
                 std::fs::write(dir.join("cwd"), std::env::current_dir().unwrap().display().to_string()).unwrap();
                 reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": can, "promptCapabilities": {"image": true, "embeddedContext": true}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
             }
             "session/new" => {
                 assert_eq!(params["_meta"]["claudeCode"]["options"]["promptSuggestions"], false);
+                std::fs::write(dir.join("new-params"), params.to_string()).unwrap();
                 sessions += 1;
                 let sid = format!("s{sessions}-{}", std::process::id());
                 std::fs::write(dir.join(format!("{sid}.jsonl")), "").unwrap();
@@ -2147,6 +2153,7 @@ fn fake_acp_agent() {
                 reply(json!({"sessionId": sid, "modes": modes, "configOptions": options("small")}))
             }
             "session/load" => {
+                std::fs::write(dir.join("load-params"), params.to_string()).unwrap();
                 let sid = params["sessionId"].as_str().unwrap();
                 let Ok(chat) = std::fs::read_to_string(dir.join(format!("{sid}.jsonl"))) else {
                     send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": format!("no session {sid}")}}));
@@ -3590,4 +3597,331 @@ fn the_first_run_checks_head_first() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&origin);
     let _ = std::fs::remove_dir_all(&other);
+}
+
+/// What one of grove's terminals gives an agent: $GROVE_URL and
+/// $GROVE_TOKEN.
+fn agent_env(dir: &Path, port: u16, token: &str) -> (String, String) {
+    let envs = dir.join(".git/env.txt");
+    let _ = std::fs::remove_file(&envs);
+    type_in_terminal(port, token, "", &format!("env | grep ^GROVE_TOKEN= > {}", envs.display()));
+    let text = read_soon(&envs);
+    (format!("http://127.0.0.1:{port}"), text.trim()["GROVE_TOKEN=".len()..].to_string())
+}
+
+/// Runs a grove command, giving its exit code, stdout and stderr.
+fn grove_code(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_grove"))
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GROVE_URL")
+        .env_remove("GROVE_TOKEN")
+        .env_remove("GROVE_REPO")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    (out.status.code().unwrap(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+}
+
+#[test]
+fn agents_work_is_collected_from_the_command_line() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-collect-test");
+    let fake = fake_agents(&dir.join(".git"), &["fake"]);
+    let parse = |t: &str| -> Value { serde_json::from_str(t.trim()).unwrap_or_else(|e| panic!("{e}: {t}")) };
+
+    // The command line, and no grove to ask.
+    for (args, why) in [
+        (&["wait"][..], "grove wait takes an idea's id, #<number> or HEAD"),
+        (&["wait", "x", "--until", "later"], "--until is done, attention, any or turn, not later"),
+        (&["wait", "x", "--timeout", "soon"], "--timeout is a time such as 90s, 10m or 1h30m, not soon"),
+        (&["wait", "x", "--settle", "soon"], "--settle is a time such as 90s, 10m or 1h30m, not soon"),
+        (&["wait", "x", "--all"], "grove wait takes no --all"),
+    ] {
+        let (code, out, e) = grove_code(&dir, &[], args);
+        assert!(code == 5 && out.is_empty() && e.contains(why), "{args:?}: {code} {out} {e}");
+    }
+    let (code, _, e) = grove_code(&dir, &[], &["prompt", "x"]);
+    assert!(code == 1 && e.contains("a node and the text to send"), "{e}");
+    let (code, _, e) = grove_code(&dir, &[], &["wait", "x"]);
+    assert!(code == 4 && e.contains("grove wait asks the running grove: no $GROVE_URL"), "{code} {e}");
+    let (code, _, e) = grove_code(&dir, &[], &["chat", "x"]);
+    assert!(code == 1 && e.contains("so it needs grove running"), "{e}");
+
+    let (server, port, token) = serve(&dir, &[]);
+    let (url, agent) = agent_env(&dir, port, &token);
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+    let run = |args: &[&str]| grove_code(&dir, &env, args);
+    let node = |id: &str, args: &[&str]| {
+        let tree = parse(&run(args).1);
+        if args[0] == "current" { tree } else { tree["ideas"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone() }
+    };
+
+    // An idea with no agent has nothing to wait for.
+    let quiet = id_of(&run(&["branch", "quiet", "--json"]).1);
+    let (code, out, _) = run(&["wait", &quiet, "--json"]);
+    assert_eq!((code, &parse(&out)["result"]), (5, &json!("error")), "{out}");
+    assert!(out.contains("has no agent to wait for"), "{out}");
+    assert!(run(&["chat", &quiet]).2.contains("it has no agent's session: grove acp starts one"));
+    assert_eq!(run(&["wait", "nope"]).0, 2);
+
+    // A working one: the status is the running grove's, also on the command
+    // line, and a wait runs out of time. No token is needed.
+    let a = id_of(&run(&["branch", "a", "--agent", "fake", "--prompt", "hold", "--json"]).1);
+    assert_eq!(node(&a, &["list", "--json"])["agent"]["state"], "working");
+    assert_eq!(node(&a, &["current", "--idea", &a, "--json"])["agent"]["state"], "working");
+    assert!(run(&["list"]).1.contains("a  [agent working]"), "{}", run(&["list"]).1);
+    assert!(run(&["current", "--idea", &a]).1.contains("\nagent:     working"));
+    let (code, out, _) = grove_code(&dir, &env[..1], &["wait", &a, "--timeout", "1"]);
+    assert_eq!((code, out.trim()), (3, format!("timed out waiting for {a} (a): its agent's last status is working").as_str()));
+    let sid = parse(&run(&["chat", &a, "--json"]).1)["session"].as_str().unwrap().to_string();
+    assert_eq!(run(&["chat", &a]).1.trim(), "[still working]");
+
+    // One that ends while it's waited for.
+    let waiting = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_grove"));
+        c.args(args).current_dir(&dir).env("GROVE_URL", &url).env_remove("GROVE_TOKEN").env_remove("GROVE_REPO");
+        c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let ended = |c: std::process::Child| {
+        let o = c.wait_with_output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let w = waiting(&["wait", &a, "--timeout", "30"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    post_json(port, &token, "/api/acp/cancel", json!({"idea": a, "agent": "fake", "session": sid}));
+    assert_eq!(ended(w), (0, format!("done: {a} (a): cancelled")));
+    // Waiting marks nothing seen; a stopped one answers at once, but not with
+    // --next.
+    assert_eq!(node(&a, &["list", "--json"])["agent"]["seen"], false);
+    assert_eq!(run(&["wait", &a, "--until", "done"]).0, 0);
+    assert_eq!(run(&["wait", &a, "--next", "--timeout", "1"]).0, 3);
+
+    // A prompt in its session: whoever waits right after sees that turn's
+    // end, never the last one's.
+    for i in 0..5 {
+        let text = format!("hello {i}");
+        let (code, out, e) = run(&["prompt", &a, &text]);
+        assert_eq!((code, out.trim()), (0, format!("sent it to session {sid} in {a}").as_str()), "{e}");
+        assert_eq!(run(&["wait", &a, "--timeout", "20"]).0, 0);
+        assert_eq!(run(&["chat", &a]).1.trim(), format!("hi: {text}"));
+    }
+
+    // One that stops for a permission: attention, and what it asks.
+    assert_eq!(run(&["prompt", &a, "ask"]).0, 0);
+    let (code, out, _) = run(&["wait", &a, "--timeout", "20", "--json"]);
+    let said = parse(&out);
+    assert_eq!((code, &said["result"], &said["message"]), (1, &json!("attention"), &json!("wants to: edit a.txt")));
+    assert_eq!(run(&["wait", &a, "--until", "done", "--timeout", "1"]).0, 3);
+    let chat = parse(&run(&["chat", &a, "--json"]).1);
+    assert_eq!((&chat["state"], &chat["asking"]), (&json!("asking"), &json!("edit a.txt")));
+    assert!(run(&["chat", &a]).1.contains("[waiting for permission to: edit a.txt; a person answers it in grove]"));
+    let w = waiting(&["wait", &a, "--next", "--until", "done", "--timeout", "30"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut from = 0;
+    let asks = |e: &Value| e["msg"]["method"] == "session/request_permission";
+    let ev = acp_until(port, &token, &a, &sid, &mut from, asks);
+    let id = ev.last().unwrap()["msg"]["id"].to_string();
+    post_json(port, &token, "/api/acp/permission", json!({"idea": a, "agent": "fake", "session": sid, "id": id, "option": "allow"}));
+    assert_eq!(ended(w), (0, format!("done: {a} (a)")));
+    let all = run(&["chat", &a, "--all"]).1;
+    assert!(all.starts_with("> hold\n\n[cancelled]\n\n> hello 0\n\nhi: hello 0\n\n> hello 1\n\n") && all.trim_end().ends_with("> ask\n\nselected allow"), "{all}");
+
+    // The one used last is the one meant, unless a session is named.
+    let sid2 = parse(&run(&["acp", "--idea", &a, "--agent", "fake", "--prompt", "hello two", "--json"]).1)["session"].as_str().unwrap().to_string();
+    assert_eq!(run(&["wait", &a, "--timeout", "20"]).0, 0);
+    assert_eq!(run(&["chat", &a]).1.trim(), "hi: hello two");
+    assert_eq!(run(&["chat", &a, "--session", &sid]).1.trim(), "selected allow");
+    assert_eq!(run(&["prompt", &a, "--session", &sid, "hello one"]).0, 0);
+    assert_eq!(run(&["wait", &a, "--timeout", "20"]).0, 0);
+    assert_eq!(run(&["chat", &a]).1.trim(), "hi: hello one");
+    assert!(run(&["chat", &quiet, "--session", &sid]).2.contains(&format!("it has no session {sid}")));
+    // The routes take the agents' token only.
+    for path in ["/api/agent/prompt", "/api/agent/chat"] {
+        assert_eq!(call(port, "POST", path, &token, &json!({"idea": a, "prompt": "x"}).to_string()).0, 403);
+    }
+
+    // Discarded while it's waited for: gone.
+    let b = id_of(&run(&["branch", "b", "--agent", "fake", "--prompt", "hold", "--json"]).1);
+    let w = waiting(&["wait", &b, "--timeout", "30"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    post_json(port, &token, "/api/ideas/discard", json!({"id": b}));
+    assert_eq!(ended(w), (2, format!("gone: {b} (b): discarded")));
+
+    // grove going while it's waited for: unreachable. Started again, it loads
+    // the session to read or to prompt it.
+    assert_eq!(run(&["prompt", &a, "--session", &sid2, "hold"]).0, 0);
+    let w = waiting(&["wait", &a, "--timeout", "30"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    drop(server);
+    assert_eq!(ended(w).0, 4);
+    let (_server, port, token) = serve(&dir, &[]);
+    let (url, agent) = agent_env(&dir, port, &token);
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+    assert_eq!(grove_code(&dir, &env, &["wait", &a]).0, 5, "no status since grove started");
+    assert_eq!(grove_code(&dir, &env, &["chat", &a, "--session", &sid]).1.trim(), "hi: hello one");
+    assert_eq!(grove_code(&dir, &env, &["prompt", &a, "--session", &sid, "hello back"]).0, 0);
+    assert_eq!(grove_code(&dir, &env, &["wait", &a, "--timeout", "20"]).0, 0);
+    assert_eq!(grove_code(&dir, &env, &["chat", &a]).1.trim(), "hi: hello back");
+
+    drop(_server);
+    assert!(fake.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// An agent whose idea becomes a pull request while it works: its status and
+// its chat go on under the pull request, and whoever waits for it does too.
+#[test]
+fn an_agent_goes_with_its_idea_into_a_pull_request() {
+    let p = Prs::new("grove-collect-pr-test");
+    fake_agents(&p.dir.join(".git"), &["fake"]);
+    let (a, wt) = p.idea("cache", "");
+    let (url, agent) = agent_env(&p.dir, p.port, &p.token);
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str()), ("PATH", p.path.as_str()), ("FAKE_GH", p.gh.to_str().unwrap())];
+    let run = |args: &[&str]| grove_code(&wt, &env, args);
+    let sid: serde_json::Value = serde_json::from_str(&run(&["acp", "--agent", "fake", "--prompt", "hold", "--json"]).1).unwrap();
+    let sid = sid["session"].as_str().unwrap().to_string();
+    let w = Command::new(env!("CARGO_BIN_EXE_grove")).args(["wait", &a, "--timeout", "40"]).current_dir(&p.dir).env("GROVE_URL", &url).env_remove("GROVE_REPO")
+        .stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::write(p.gh.join("pr-create"), "https://github.com/o/r/pull/9\n").unwrap();
+    p.open(&[(9, "cache", "main")]);
+    let (code, out, e) = run(&["open-pr", "--title", "Cache"]);
+    assert_eq!(code, 0, "{out}{e}");
+    assert_eq!(p.node("pr@9")["agent"]["state"], "working");
+    post_json(p.port, &p.token, "/api/acp/cancel", serde_json::json!({"idea": "pr@9", "agent": "fake", "session": sid}));
+    let out = w.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.starts_with("done: #9 (") && text.ends_with("): cancelled"), "{text}");
+    assert_eq!(run(&["prompt", "#9", "hello pr"]).0, 0);
+    assert_eq!(run(&["wait", "#9", "--timeout", "20"]).0, 0);
+    assert_eq!(run(&["chat", "#9"]).1.trim(), "hi: hello pr");
+}
+
+// The guide for agents: printed anywhere, with no grove and no repository.
+// Every command and flag it names is in grove's usage.
+#[test]
+fn the_guide_for_agents_is_built_in() {
+    let anywhere = std::env::temp_dir();
+    let (ok, guide) = grove(&anywhere, &[], &["help", "agents"]);
+    assert!(ok && guide.starts_with("# grove, for agents\n"), "{guide}");
+    let help = grove(&anywhere, &[], &["help"]).1;
+    assert!(help.contains("help [agents]"));
+    for part in guide.split("\"$GROVE_BIN\"").skip(1) {
+        let line = part.split(['\n', '`']).next().unwrap();
+        for word in line.split_whitespace().filter(|w| *w != "<command>").take(1).chain(line.split_whitespace().filter(|w| w.starts_with("--"))) {
+            assert!(help.contains(word.trim_end_matches(')')), "{word} in {line}");
+        }
+    }
+    let (code, _, e) = grove_code(&anywhere, &[], &["help", "me"]);
+    assert!(code == 1 && e.contains("no help on me, only on agents"), "{e}");
+}
+
+// An agent that says it takes additions to its system prompt is told it's in
+// grove, in each session, new or loaded; one that doesn't say so isn't, and
+// neither's prompts are touched.
+#[test]
+fn agents_that_take_a_system_prompt_are_told_where_they_are() {
+    for takes in [true, false] {
+        let dir = repo_named(&format!("grove-note-{takes}-test"));
+        let fake = fake_agents(&dir.join(".git"), &["fake"]);
+        if takes {
+            std::fs::write(fake.join("system-prompt"), "").unwrap();
+        }
+        let params = |file: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(fake.join(file)).unwrap()).unwrap() };
+        let told = |p: serde_json::Value| {
+            if !takes {
+                return assert!(p.get("systemPrompt").is_none(), "{p}");
+            }
+            assert_eq!((&p["systemPrompt"]["mode"], &p["systemPrompt"]["content"][0]["type"]), (&"append".into(), &"text".into()), "{p}");
+            assert!(p["systemPrompt"]["content"][0]["text"].as_str().unwrap().contains("`\"$GROVE_BIN\" help agents`"), "{p}");
+        };
+        let (server, port, token) = serve(&dir, &[]);
+        let (url, agent) = agent_env(&dir, port, &token);
+        let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+        let a = id_of(&grove_code(&dir, &env, &["branch", "a", "--agent", "fake", "--prompt", "hello", "--json"]).1);
+        assert_eq!(grove_code(&dir, &env, &["wait", &a, "--timeout", "20"]).0, 0);
+        told(params("new-params"));
+        assert_eq!(grove_code(&dir, &env, &["chat", &a, "--all"]).1.trim(), "> hello\n\nhi: hello");
+        drop(server);
+
+        let (server, port, token) = serve(&dir, &[]);
+        let (url, agent) = agent_env(&dir, port, &token);
+        let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+        assert_eq!(grove_code(&dir, &env, &["chat", &a]).1.trim(), "hi: hello");
+        told(params("load-params"));
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// Background jobs and the agent's own turns, as whoever waits for it sees
+// them: a job is waited for, and the done between a job's end and the turn
+// it sets off isn't taken for the end.
+#[test]
+fn waiting_for_an_agent_waits_for_its_jobs() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-wait-jobs-test");
+    let fake = fake_agents(&dir.join(".git"), &["fake"]);
+    let (_server, port, token) = serve(&dir, &[]);
+    let (url, agent) = agent_env(&dir, port, &token);
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+    let run = |args: &[&str]| grove_code(&dir, &env, args);
+    let say = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(fake.join("say.new"), text).unwrap();
+        std::fs::rename(fake.join("say.new"), fake.join("say")).unwrap();
+    };
+    let waiting = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_grove")).args(args).current_dir(&dir).env("GROVE_URL", &url).env_remove("GROVE_TOKEN").env_remove("GROVE_REPO")
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let ended = |c: std::process::Child| {
+        let o = c.wait_with_output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let a = id_of(&run(&["branch", "a", "--agent", "fake", "--prompt", "job j1", "--json"]).1);
+    let is = |state: &str, message: &str| assert_eq!(status_soon(port, &a, state), (state.to_string(), message.to_string()));
+    is("waiting", "run j1");
+
+    // Its turn is over and a job runs on: not done, which a timeout and the
+    // chat explain, naming the job. --until turn doesn't wait for it.
+    assert_eq!(run(&["wait", &a, "--timeout", "1"]), (3, format!("timed out waiting for {a} (a): its agent's last status is waiting on a background job: run j1\n"), String::new()));
+    let (code, out, _) = run(&["wait", &a, "--until", "turn", "--json"]);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &said["result"], &said["message"]), (6, &json!("waiting"), &json!("run j1")));
+    assert_eq!(run(&["wait", &a, "--until", "turn"]).1, format!("waiting: {a} (a): run j1\n"));
+    assert_eq!(run(&["chat", &a]).1.trim(), "started\n\n[its turn is over; still running in the background: run j1]");
+    assert!(run(&["list"]).1.contains("a  [agent waiting: run j1]"));
+    let sid = serde_json::from_str::<Value>(&run(&["chat", &a, "--json"]).1).unwrap()["session"].as_str().unwrap().to_string();
+
+    // The job ends, and the turn that sets off is told of only later: neither
+    // who waits already nor who starts to in between takes the done.
+    let w = waiting(&["wait", &a, "--timeout", "40"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    say(&[task_state(&sid, "j1", "completed")]);
+    is("done", "");
+    let (code, out, _) = run(&["wait", &a, "--timeout", "2"]);
+    assert_eq!((code, out.trim()), (3, format!("timed out waiting for {a} (a): a background job of its agent's just ended, which may start a turn").as_str()));
+    say(&[task_spawned(&sid, "t1", "turn")]);
+    is("working", "");
+    assert_eq!(run(&["wait", &a, "--timeout", "1"]).0, 3);
+    assert_eq!(run(&["chat", &a, "--json"]).1.matches("\"working\"").count(), 1);
+    // The end of that turn is the end, at once.
+    say(&[task_state(&sid, "t1", "completed")]);
+    assert_eq!(ended(w), (0, format!("done: {a} (a)")));
+    assert_eq!(run(&["wait", &a, "--timeout", "2"]).0, 0);
+
+    // A job that sets nothing off: done once that has lasted.
+    say(&[task_spawned(&sid, "j2", "shell")]);
+    is("waiting", "run j2");
+    say(&[task_state(&sid, "j2", "completed")]);
+    is("done", "");
+    let began = std::time::Instant::now();
+    assert_eq!(run(&["wait", &a, "--settle", "3", "--timeout", "20"]).0, 0);
+    assert!(began.elapsed() > std::time::Duration::from_millis(1000), "{:?}", began.elapsed());
+    assert_eq!(run(&["wait", &a, "--settle", "0"]).0, 0);
+    assert_eq!(run(&["wait", &a, "--until", "turn"]).0, 0);
+    assert_eq!(run(&["chat", &a]).1.trim(), "started");
 }

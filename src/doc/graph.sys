@@ -1,0 +1,37 @@
+// Procs' graphs as text, for `vcc graph`: compact lists of nodes and edges
+// written as the language writes them, read off the same grids the diagram
+// draws (document.sys), so the two can't disagree.
+
+// The procs named (nested ones as P.Q), in the order given, or every proc
+// for none; an error naming one there isn't.
+func ProcsNamed(nodes: []NodeDecl, names: []string): Res<[]int> = "graph_leaf.rs:procs_named";
+// A proc's signature and where it's declared: `proc P(a: int): T  // f.sys:3`.
+func ProcHeader(nodes: []NodeDecl, pid: int, paths: []string, srcs: []string): string = "graph_leaf.rs:proc_header";
+// A proc's grid (GridJson) as text under its header: its nodes that aren't
+// ids or its signature node, each with its signature and what implements
+// it, or what it instances; then its edges, one per call an edge can end in,
+// in the diagram's order: `A -> B(x = this)`, `A [when] -> B(..)` for a
+// switch's arms, `for each`, `collect each`, `spawn`, `detach` and `join`
+// before the arrow for those, and `// loop` after a back edge.
+func GraphText(header: string, grid: Json): string = "graph_leaf.rs:graph_text";
+// The items of xs after the first.
+func Tail(xs: []string): []string = "graph_leaf.rs:tail";
+
+// The graphs of a project's procs (ProcsNamed) as text, a blank line apart.
+proc GraphOfProcs(s: { c: Checked, names: []string }): Res<string> {
+	GraphOfProcs -> ProcsNamed(nodes = this.s.c.prog.nodes, names = this.s.names);
+	ProcsNamed switch {
+		Ok(pids) -> GraphEach(s = { c = GraphOfProcs.s.c, procs = pids, i = 0, acc = [] }),
+		Err(e) -> id(Err(e))
+	};
+	GraphEach -> id(Ok(Join(parts = this, sep = "\n\n")));
+}
+
+// Lays out and writes each proc in turn.
+proc GraphEach(s: { c: Checked, procs: []int, i: int, acc: []string }): []string {
+	GraphEach switch {
+		(this.s.i == this.s.procs.len) -> id(this.s.acc),
+		else -> Grids(s = { prog = this.s.c.prog, procs = [this.s.procs[this.s.i]], i = 0, acc = [:] })
+	};
+	Grids -> GraphEach(s = { ..GraphEach.s, i = GraphEach.s.i + 1, acc = GraphEach.s.acc + [GraphText(header = ProcHeader(nodes = GraphEach.s.c.prog.nodes, pid = GraphEach.s.procs[GraphEach.s.i], paths = GraphEach.s.c.project.paths, srcs = GraphEach.s.c.project.srcs), grid = this.values[0])] });
+}

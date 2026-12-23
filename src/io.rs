@@ -136,6 +136,13 @@ pub fn print_out(text: Str) -> Result<(), String> {
     Ok(())
 }
 
+/// Exits with code, for a command that has said why already.
+pub fn exit(code: i64) -> Result<(), String> {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    std::process::exit(code as i32)
+}
+
 /// Prints a command's closing note on stderr, ending the proc that called it.
 pub fn eprint_note(line: Str) -> Result<(), String> {
     eprintln!("{line}");

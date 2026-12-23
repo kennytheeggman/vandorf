@@ -116,6 +116,17 @@ interface Acp {
 	// up to wait s (0: not at all), and at most 20, as for a negative one. An
 	// epoch that isn't the process's, but 0 (any), reads from 0.
 	func Read(key: string, session: string, from: int, epoch: int, wait: int): string = "acp_io.rs:read";
+	// The sessions of root's open on processes that run, the one with the
+	// latest message first.
+	func Recent(root: string): []string = "acp_io.rs:recent";
+	// A session's whole stream as it is now, as JSON text: {"events":
+	// [{"dir", "msg"}], "running", "jobs"}: whether a turn of its runs,
+	// prompted or the agent's own, and the task ids of its background jobs.
+	func Chat(key: string, session: string): string = "acp_io.rs:chat";
+	// Gives node from's sessions and status to node to, which it has become (a
+	// pull request opened from an idea), so what its agents do shows there.
+	// Gives how many sessions moved.
+	func Moved(from: string, to: string): int = "acp_io.rs:moved";
 	// The ids (as JSON text) of a session's permission requests still waiting
 	// for an answer.
 	func Asking(key: string, session: string): []string = "acp_io.rs:asking";
@@ -208,11 +219,14 @@ func ListParams(cwd: string): string = "bridge_leaf.rs:list_params";
 func TitleIn(list: string, session: string): string = "bridge_leaf.rs:title_in";
 // session/new's params: the worktree as cwd, no MCP servers, and for
 // Claude's agent, no suggestions of a next prompt: it makes them for clients
-// of the AIR extension, at a request a turn, and grove shows none.
-func NewSessionParams(cwd: string): string = "bridge_leaf.rs:new_session_params";
+// of the AIR extension, at a request a turn, and grove shows none. If
+// initialize's result says the agent takes additions to its system prompt
+// (sessionCapabilities.systemPrompt), also a note that it's in grove and how
+// to read the guide for agents.
+func NewSessionParams(cwd: string, init: string): string = "bridge_leaf.rs:new_session_params";
 // session/load's params: the session, the worktree as cwd, no MCP servers,
-// and no suggestions, as for a new one (NewSessionParams).
-func LoadSessionParams(cwd: string, session: string): string = "bridge_leaf.rs:load_session_params";
+// and the rest as for a new one (NewSessionParams).
+func LoadSessionParams(cwd: string, session: string, init: string): string = "bridge_leaf.rs:load_session_params";
 // session/prompt's params from the page's request (JSON text): its
 // "prompt", ACP content blocks (text, image, resource, resource_link; any
 // other kind is left out), or else its "text" as one text block.
@@ -368,7 +382,7 @@ proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): R
 		Ok(init) -> switch {
 			(InitProblem(init = init) != "") -> id(Err(GroveErr(msg = It.name + ": " + InitProblem(init = init)))),
 			(It.shared && !CanClose(init = init)) -> id(Err(GroveErr(msg = It.name + " can't be shared between ideas: it doesn't close sessions (session/close). Take `shared` out of its manifest"))),
-			(AcpOpen.s.session == "") -> Acp.NewSession(key = At.key, params = NewSessionParams(cwd = At.wt), root = At.wt, idea = AcpOpen.s.idea) as New,
+			(AcpOpen.s.session == "") -> Acp.NewSession(key = At.key, params = NewSessionParams(cwd = At.wt, init = init), root = At.wt, idea = AcpOpen.s.idea) as New,
 			else -> Acp.State(key = At.key, session = AcpOpen.s.session, root = At.wt)
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot start " + It.name + ": " + e.msg)))
@@ -386,7 +400,7 @@ proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): R
 		else -> Acp.Claim(key = At.key, session = AcpOpen.s.session, root = At.wt, idea = AcpOpen.s.idea)
 	};
 	Acp.Claim switch {
-		Ok(_) -> Acp.Call(key = At.key, method = "session/load", params = LoadSessionParams(cwd = At.wt, session = AcpOpen.s.session)) as Load,
+		Ok(_) -> Acp.Call(key = At.key, method = "session/load", params = LoadSessionParams(cwd = At.wt, session = AcpOpen.s.session, init = UnwrapR2(r = Acp.Await))) as Load,
 		Err(e) -> id(Err(GroveErr(msg = "cannot load the session: " + e.msg)))
 	};
 	Load switch {

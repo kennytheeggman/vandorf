@@ -550,30 +550,44 @@ proc Freed(s: { id: string, dir: string }): int {
 // Where each node stands as JSON: an object by id, each {state, why,
 // parent, head, seen}.
 func StandingsJson(m: map[string]Standing): Json = "follow_leaf.rs:standings_json";
+// What agents last said of each node as JSON: an object by id, each {state,
+// message, seen, report}.
+func AgentsJson(m: map[string]AgentStatus): Json = "follow_leaf.rs:agents_json";
+// What agents last said of each node, from the running grove's answer to
+// /api/agent/follow ("agents": AgentsJson); none if it couldn't be asked or
+// said something else.
+func AgentsOf(r: Res<Json>): map[string]AgentStatus = "follow_leaf.rs:agents_of";
 // Where each node stands, from the running grove's answer to
 // /api/agent/follow ({"ok", "follow": StandingsJson}); none if it couldn't
 // be asked or said something else.
 func StandingsOf(r: Res<Json>): map[string]Standing = "follow_leaf.rs:standings_of";
 
-// Where each node stands in the running grove's queue, for the command
-// line, whose own process has none: asked through $GROVE_URL
+// What only the running grove knows of the tree's nodes: where each stands
+// in its queue, and what its agents last said.
+type Live = { follows: map[string]Standing, agents: map[string]AgentStatus };
+
+// Where each node stands in the running grove's queue and what its agents
+// said, for the command line, whose own process has neither: asked through $GROVE_URL
 // (/api/agent/follow); none when grove can't be asked (it isn't running, or
 // this isn't one of its terminals).
-proc Standings(n: int): map[string]Standing {
+proc Standings(n: int): Live {
 	Standings -> Grove.Notify(path = "/api/agent/follow", body = "{}");
 	Grove.Notify switch {
-		Ok(text) -> id(StandingsOf(r = ParseJson(text = text))),
-		Err(_) -> id(StandingsOf(r = Err(GroveErr(msg = "grove isn't running"))))
+		Ok(text) -> ParseJson(text = text),
+		Err(_) -> id({ follows = [:], agents = [:] })
 	};
+	ParseJson -> id({ follows = StandingsOf(r = this), agents = AgentsOf(r = this) });
 }
 
 // Serves POST /api/agent/follow {}, with the agents' token: where each node
-// stands in the queue (StandingsJson), for grove list and grove current.
+// stands in the queue (StandingsJson) and what its agents last said
+// (AgentsJson), for grove list and grove current.
 proc FollowRoute(req: HttpRequest): HttpResponse {
 	FollowRoute -> AgentGate(req = this.req);
 	AgentGate switch {
 		Shut(r) -> id(r),
 		else -> Follow.All(n = 0)
 	};
-	Follow.All -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "follow", value = StandingsJson(m = this) }])));
+	Follow.All -> Grove.Statuses(n = 0);
+	Grove.Statuses -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "follow", value = StandingsJson(m = Follow.All) }, { key = "agents", value = AgentsJson(m = this) }])));
 }
