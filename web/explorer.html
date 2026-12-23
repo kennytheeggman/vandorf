@@ -284,8 +284,9 @@ function show(){
   var c = dx && dx.at != null ? dx.changes[dx.at] : null;
   if (!c) return;
   stepper();
-  if (c.proc) post({ type: 'ide-open', proc: c.proc, mode: 'diagram', diffGo: c.key });
-  else if (active.path) post({ type: 'ide-open', path: active.path, proc: active.proc, mode: 'diagram', diffGo: c.key });
+  // In the preview tab: the next step replaces it, till it's clicked in.
+  if (c.proc) post({ type: 'ide-open', proc: c.proc, mode: 'diagram', diffGo: c.key, preview: true });
+  else if (active.path) post({ type: 'ide-open', path: active.path, proc: active.proc, mode: 'diagram', diffGo: c.key, preview: true });
 }
 $('dxPrev').onclick = function(){ step(-1); };
 $('dxNext').onclick = function(){ step(1); };

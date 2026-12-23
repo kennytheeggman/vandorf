@@ -147,6 +147,8 @@ function up(m){ if (embedded) host.postMessage(m, location.origin); }
 function focusTab(){ up({ type: 'ide-focus' }); }
 window.addEventListener('focus', focusTab);
 document.addEventListener('pointerdown', focusTab, true);
+// A click in the text keeps a preview tab, as one in the diagram does.
+$('editorWrap').addEventListener('pointerdown', function(){ up({ type: 'ide-pin' }); }, true);
 function toViz(m){ try { $('viz').contentWindow.postMessage(m, location.origin); } catch (e) {} }
 
 var S = {
@@ -247,12 +249,15 @@ var seq = 0, timer = null;
 function compile(){
   var my = ++seq, source = editor.get();
   status('Compiling…');
+  // The diff needs nothing of the compile: asked now, beside it, not after.
+  requestDiff();
   var req = function(previews){
     return fetch('/api/compile', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: S.path, source: source, previews: previews }) }).then(function(r){ return r.json(); });
   };
   req(false).then(function(res){
     if (my !== seq) return;
+    S.shown = { seq: my, ok: !!res.ok };
     show(res);
     if (res.ok) return req(true).then(function(full){ if (my === seq && full.ok) codegenStatus(full); });
   }).catch(function(e){ if (my === seq) status('Network error: ' + e, 'bad'); });
@@ -297,7 +302,7 @@ function show(res){
   }
   pushDoc();
   if (drawerSel) renderDrawer();
-  requestDiff();
+  if (DX.waiting){ var f = DX.waiting; DX.waiting = null; f(); }
 }
 function pushDoc(){
   if (!S.good || !S.vizReady) return;
@@ -335,12 +340,24 @@ $('bDiff').onclick = function(){
   applyDiff();
   up({ type: 'ide-diff-toggle', on: DX.on });
 };
+// Asked beside the compile of the same text (round): its marks wait for
+// that compile's diagram, and go with it if it fails, keeping the last.
 function requestDiff(){
   if (!diffShown() || !S.loaded || !S.path) return;
-  var my = ++DX.seq;
+  var my = ++DX.seq, round = seq;
+  DX.waiting = null;
   fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: S.path, source: editor.get(), base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
     if (my !== DX.seq || !diffShown()) return;
+    var done = function(){
+      if (my !== DX.seq || !diffShown() || !S.shown || S.shown.seq !== round || !S.shown.ok) return;
+      diffArrived(res);
+    };
+    if (S.shown && S.shown.seq === round) done();
+    else DX.waiting = done;
+  }).catch(function(e){ if (my === DX.seq) announceDiff('diff failed: ' + e); });
+}
+function diffArrived(res){
     if (!res.ok){ DX.diff = null; announceDiff(res.error || 'no diff'); return; }
     DX.diff = res.diff;
     if (res.describe) DX.describe = res.describe;
@@ -349,7 +366,6 @@ function requestDiff(){
     if (DX.goKey) goKey(DX.goKey);
     else if (!DX.jumped){ DX.jumped = true; openFirst(); }
     else if (DX.text != null && drawerSel && drawerSel.kind === 'outside') showText(DX.text);
-  }).catch(function(e){ if (my === DX.seq) announceDiff('diff failed: ' + e); });
 }
 // The diff, for the explorer: the procs that changed (status by qualified
 // name), and the changes it steps through, each with the proc that shows it
@@ -862,7 +878,7 @@ window.addEventListener('message', function(e){
   if (e.origin !== location.origin || !e.data || typeof e.data.type !== 'string') return;
   var m = e.data;
   if (e.source === $('viz').contentWindow){
-    if (m.type === 'vandorf-viz-focus') focusTab();
+    if (m.type === 'vandorf-viz-focus'){ focusTab(); up({ type: 'ide-pin' }); }
     if (m.type === 'vandorf-viz-ready'){ S.vizReady = true; if (S.theme) toViz({ type: 'vandorf-theme', theme: S.theme }); toViz({ type: 'vandorf-ifaces', on: showIfaces }); pushDoc(); if (DX.diff) toViz({ type: 'vandorf-diff', diff: DX.diff, on: diffShown() }); }
     if (m.type === 'vandorf-open-proc') up({ type: 'ide-open', proc: m.proc, newTab: true, mode: 'diagram' });
     if (m.type === 'vandorf-select'){

@@ -50,6 +50,8 @@ iframe{ border:0; width:100%; height:100%; display:block; background:var(--bg) }
 .tab.on{ background:var(--bg); color:var(--ink) }
 .editor-group.focused .tab.on::after{ content:""; position:absolute; left:0; right:0; top:0; height:2px; background:var(--accent) }
 .tab .t{ overflow:hidden; text-overflow:ellipsis }
+/* A preview tab (the diff's stepper opens one): the next step replaces it. */
+.tab.preview .t, .tab.preview .f{ font-style:italic }
 .tab .f{ font-size:11px; color:var(--mut) }
 .tab .x{ width:20px; height:20px; padding:0; font-size:14px; color:var(--mut) }
 .tab .x:hover{ background:var(--line); color:var(--ink) }
@@ -377,7 +379,7 @@ function saveTabs(){
     }
     if (node === activeGroup) focusPath = path;
     return {
-      tabs: node.tabs.map(function(t){ return t.project != null ? { project: t.project } : { path: t.path, proc: t.proc, mode: t.mode }; }),
+      tabs: node.tabs.map(function(t){ return t.project != null ? { project: t.project } : { path: t.path, proc: t.proc, mode: t.mode, preview: t.preview || undefined }; }),
       active: node.tabs.indexOf(node.active),
     };
   }
@@ -556,9 +558,9 @@ function createFrame(t, host, popped){
   t.frame.src = (isProject ? '/project?dir=' + encodeURIComponent(t.project) : (isSys(t.path) ? '/viewer' : '/file') + '?tab=' + t.id) + (popped ? '&popout=1' : '');
   host.appendChild(t.frame);
 }
-function addTab(o, g){
+function addTab(o, g, at){
   var isProject = o.project != null;
-  var t = { id: ++seq, project: o.project, path: o.path || null, proc: o.proc || null, group: g,
+  var t = { id: ++seq, project: o.project, path: o.path || null, proc: o.proc || null, group: g, preview: !!o.preview && !isProject,
             key: isProject ? projectKey(o.project) : keyOf(o.path, o.proc),
             mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line, diffGo: o.diffGo };
   t.el = document.createElement('div');
@@ -575,6 +577,7 @@ function addTab(o, g){
     else { activate(t); if (t.popup) t.popup.win.focus(); }
   };
   t.el.onauxclick = function(e){ if (e.button === 1){ e.preventDefault(); close(t); } };
+  t.el.ondblclick = function(e){ if (!e.target.closest('.x')) pin(t); };
   t.el.ondragstart = function(e){
     dragged = t;
     e.dataTransfer.setData('text/plain', t.el.title);
@@ -582,11 +585,12 @@ function addTab(o, g){
     document.body.classList.add('dragging');
   };
   t.el.ondragend = clearTabDrag;
-  var at = g.active ? g.tabs.indexOf(g.active) + 1 : g.tabs.length;
+  if (at == null) at = g.active ? g.tabs.indexOf(g.active) + 1 : g.tabs.length;
   tabs.push(t);
   g.tabs.splice(at, 0, t);
   place(g.nav, t.el, g.nav.children[at]);
   createFrame(t, g.frames, false);
+  t.el.classList.toggle('preview', t.preview);
   label(t);
   return t;
 }
@@ -595,10 +599,41 @@ function open(o, g){
   g = g || activeGroup;
   var key = o.project != null ? projectKey(o.project) : keyOf(o.path, o.proc);
   var t = !o.newTab && g.tabs.find(function(x){ return x.key === key; });
+  // Opening a preview tab for good makes it a normal one.
+  if (t && !o.preview) pin(t);
+  if (!t && o.preview){
+    var p = g.tabs.find(function(x){ return x.preview; });
+    if (p && p.path === o.path && !p.popup){
+      // The same file: the preview tab goes there itself, as its viewer
+      // steps (ide-tab-state says where it went).
+      t = p;
+    } else if (p){
+      // Another file: a new preview tab takes its place.
+      var at = g.tabs.indexOf(p);
+      discard(p);
+      return activate(addTab(o, g, at));
+    }
+  }
   if (!t) return activate(addTab(o, g));
   activate(t);
   if (o.line != null || o.mode || o.diffGo) post(t.frame.contentWindow, { type: 'ide-goto', line: o.line, mode: o.mode, diffGo: o.diffGo });
   if (t.popup) t.popup.win.focus();
+}
+
+// A preview tab becomes a normal one: the diff's next step opens another.
+function pin(t){
+  if (!t || !t.preview) return;
+  t.preview = false;
+  t.el.classList.remove('preview');
+  saveTabs();
+}
+// Drops a preview tab for the one replacing it; it's never dirty (an edit
+// pins it), so nothing asks.
+function discard(t){
+  tabs.splice(tabs.indexOf(t), 1);
+  removeFromGroup(t);
+  t.el.remove(); t.frame.remove();
+  releasePopup(t);
 }
 
 function label(t){
@@ -664,6 +699,7 @@ function close(t){
 }
 
 function popOut(t){
+  pin(t);
   var win = window.open('', '_blank', 'popup,width=1000,height=720');
   if (!win){
     $('status').textContent = 'Allow pop-ups for this IDE to open a separate window.';
@@ -745,6 +781,9 @@ window.addEventListener('message', function(e){
   case 'ide-focus':
     if (t && t !== active) activate(t);
     break;
+  case 'ide-pin':
+    // A click in a tab's diagram or text: a preview tab is kept.
+    pin(t); break;
   case 'ide-tab-state':
     if (!t) return;
     if (m.mode) t.mode = m.mode;
@@ -759,6 +798,7 @@ window.addEventListener('message', function(e){
     if (!t || !t.path) return;
     // An edit in one tab: every other tab on the file follows it.
     edits.set(t.path, m.text);
+    if (m.dirty) pin(t);
     if (m.dirty) buffers[t.path] = m.text; else delete buffers[t.path];
     saveBuffers();
     tabs.forEach(function(x){

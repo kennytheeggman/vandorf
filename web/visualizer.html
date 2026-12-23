@@ -1292,9 +1292,14 @@ function dxFocus(id, kind){
     stageEl.querySelector('[data-nid=' + q + ']') || stageEl.querySelector('.eg[data-eid=' + q + '] path.e') || stageEl.querySelector('[data-tomb=' + q + ']');
   if (!el) return false;
   var r = el.getBoundingClientRect(), vr = viewport.getBoundingClientRect();
-  view.x += vr.left + vr.width / 2 - (r.left + r.width / 2);
-  view.y += vr.top + vr.height / 2 - (r.top + r.height / 2);
-  applyView();
+  // Centred only if it isn't all in view: a fitted diagram stays fitted.
+  var M = 8, seen = r.left >= vr.left + M && r.right <= vr.right - M && r.top >= vr.top + M && r.bottom <= vr.bottom - M;
+  if (!seen){
+    view.x += vr.left + vr.width / 2 - (r.left + r.width / 2);
+    view.y += vr.top + vr.height / 2 - (r.top + r.height / 2);
+    fitted = false;
+    applyView();
+  }
   Array.prototype.forEach.call(stageEl.querySelectorAll('.dx-flash'), function(x){ x.classList.remove('dx-flash'); });
   var g = el.closest('.dx-tomb, .node, .eg') || el;
   g.classList.remove('dx-flash'); void g.getBoundingClientRect(); g.classList.add('dx-flash');
@@ -1303,7 +1308,9 @@ function dxFocus(id, kind){
 }
 function setDiff(diff, on){
   DIFF = diff || null; diffOn = !!on && !!DIFF;
-  if (DOC && rendered) rerenderProc();
+  if (!DOC || !rendered) return;
+  // Tombstones change the diagram's size: a view that's still the fit, fit again.
+  if (fitted){ draw(); fitView(); } else rerenderProc();
 }
 
 /* ---------- edge types (document.EdgeType) ---------- */
@@ -1992,6 +1999,7 @@ function applyView(){
   zLevel.textContent = Math.round(view.k * 100) + '%';
 }
 function zoomAt(cx, cy, nk){
+  fitted = false;
   nk = clampK(nk);
   view.x = cx - (cx - view.x) * (nk / view.k);
   view.y = cy - (cy - view.y) * (nk / view.k);
@@ -2005,7 +2013,11 @@ function stageSize(){
     h: svg ? (parseFloat(svg.getAttribute('height')) || 200) : 200
   };
 }
+// Whether the view is still what fitView made it: the diff arriving after
+// the document then fits again, but not over the user's pan or zoom.
+var fitted = false;
 function fitView(){
+  fitted = true;
   var vw = viewport.clientWidth || 900, vh = viewport.clientHeight || 700;
   if (!stageEl.querySelector('svg')){ view = { x: 0, y: 0, k: 1 }; applyView(); return; }
   var s = stageSize();
@@ -2131,6 +2143,7 @@ window.addEventListener('pointermove', function(ev){
   if (Math.abs(dx) + Math.abs(dy) > 3) panMoved = true;
   if (!panMoved) return;
   view.x = panOX + dx; view.y = panOY + dy;
+  fitted = false;
   applyView();
 });
 window.addEventListener('pointerup', function(){ panning = false; viewport.classList.remove('panning'); });

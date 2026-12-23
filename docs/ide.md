@@ -51,7 +51,8 @@ ide --addr 127.0.0.1:9000
   signature end under the header. **Expand all** and **Collapse all**,
   beside **Fit diagram to window**, open or close every proc at once (with the diff on, Expand all
   opens only the procs with changes inside); a
-  diagram is fitted to the window when it opens. Click any node for its details,
+  diagram is fitted to the window when it opens, and again when the diff's
+  marks come in, unless you've moved it since. Click any node for its details,
   including its implementations' source, read out of their files. An
   implementation's link (`go/app/impl.go:63`) opens its file at the
   function, and saving there updates the details; one outside the source
@@ -78,8 +79,12 @@ ide --addr 127.0.0.1:9000
   is drawn dashed red. A rewired edge or a rename is a removal and an
   addition. The explorer marks the procs and files that changed, dims the
   rest, and steps through the changes under its filter: ‹ › (or `]` and `[`
-  in a diagram) go to the next or previous one, opening its proc's tab, and
-  the diagram opens on the first. Changes outside the diagrams (types,
+  in a diagram) go to the next or previous one, and the diagram opens on the
+  first. A step goes to the change's tab if it's open, or else to a
+  **preview tab**, its title in italics, which the next step replaces
+  rather than opening another. A click in its diagram or text, an edit, or a
+  double-click on the tab keeps it as a normal tab, and the next step opens
+  a new preview. The diff is asked for beside each compile, not after it. Changes outside the diagrams (types,
   funcs, implementations, procs that don't check) are stepped through too,
   with a badge on the node they touch and their text diff in the details
   panel. The new side is the working
@@ -101,6 +106,7 @@ or a path to one.
 | Shift + click | Select a proc in a diagram without expanding it |
 | Ctrl/⌘ + click | Open a proc in a new tab |
 | Middle-click a tab | Close it |
+| Double-click a tab | Keep a preview tab |
 | `]` / `[` | With the diff on, the next or previous change |
 
 Other pages:
