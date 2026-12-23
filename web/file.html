@@ -98,7 +98,7 @@ var editor = {
     if (ed){
       var on = view();
       line = Math.min(line + 1, ed.getModel().getLineCount());
-      on.setPosition({ lineNumber: line, column: 1 });
+      quiet = !!still; on.setPosition({ lineNumber: line, column: 1 }); quiet = false;
       on.revealLineNearTop(line);
       if (!still) on.focus();
       var d = on.createDecorationsCollection([{ range: new mo.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'flash' } }]);
@@ -171,6 +171,10 @@ var ready = new Promise(function(done){
 });
 var LOOK = { automaticLayout: true, fontSize: 13, minimap: { enabled: false },
   fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', scrollBeyondLastLine: false, fixedOverflowWidgets: true };
+// The IDE is told where the cursor goes, but not where it sent it itself.
+function tellCursor(e){
+  e.onDidChangeCursorPosition(function(c){ if (!quiet && S.loaded && e === view()) up({ type: 'ide-cursor', line: c.position.lineNumber - 1 }); });
+}
 function makeEditor(){
   if (!mo){ $('plain').classList.add('on'); $('lang').textContent = 'plain text (Monaco could not be loaded)'; return; }
   addToml(); paint();
@@ -180,6 +184,7 @@ function makeEditor(){
   // The path picks the language.
   var model = mo.editor.createModel('', undefined, mo.Uri.from({ scheme: 'file', path: '/' + S.path }));
   ed = mo.editor.create($('ed'), Object.assign({ model: model, readOnly: true }, LOOK));
+  tellCursor(ed);
   model.onDidChangeContent(function(){ if (!quiet) changed(); });
   $('ed').classList.add('on');
   var id = model.getLanguageId(), l = mo.languages.getLanguages().find(function(x){ return x.id === id; });
@@ -233,11 +238,12 @@ function showDiff(){
     // diffUpdated marks the changes in it.
     dxMarks = dxEd.getModifiedEditor().createDecorationsCollection();
     dxEd.onDidUpdateDiff(diffUpdated);
+    tellCursor(dxEd.getModifiedEditor());
   }
   dxEd.updateOptions({ readOnly: !S.loaded, hideUnchangedRegions: regions(DX.collapsed) });
   var at = ed.saveViewState();
   dxEd.setModel({ original: mo.editor.createModel(DX.old.source, ed.getModel().getLanguageId()), modified: ed.getModel() });
-  dxEd.getModifiedEditor().restoreViewState(at);
+  quiet = true; dxEd.getModifiedEditor().restoreViewState(at); quiet = false;
   document.body.classList.add('dx-shown');
   document.body.classList.toggle('dx-new', !DX.old.exists);
   document.body.classList.toggle('dx-gone', S.failed);
@@ -253,7 +259,7 @@ function hideDiff(){
   document.body.classList.remove('dx-shown');
   if (S.failed) status($('notice').textContent, 'bad');
   // The same lines stay in view; the removed ones between them go.
-  if (pos) ed.setPosition(pos);
+  quiet = true; if (pos) ed.setPosition(pos); quiet = false;
   if (top) ed.setScrollTop(ed.getTopForLineNumber(top.startLineNumber));
 }
 function regions(on){ return { enabled: on, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 }; }
@@ -303,7 +309,7 @@ function showChange(list, k){
   if (!c) return;
   // Lines only removed are shown under the line before them (0: at the top).
   var line = Math.max(1, c.modifiedStartLineNumber);
-  on.setPosition({ lineNumber: line, column: 1 });
+  quiet = true; on.setPosition({ lineNumber: line, column: 1 }); quiet = false;
   if (c.modifiedStartLineNumber) on.revealLineNearTop(line); else on.setScrollTop(0);
 }
 function stat(what, bad, add, del){

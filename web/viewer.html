@@ -188,7 +188,8 @@ var editor = {
     if (!cm){ return; }
     cm.refresh(); if (!still) cm.focus();
     var pos = { line: line, ch: ch || 0 };
-    cm.setCursor(pos);
+    // The IDE knows where a step goes; another jump, it's told.
+    quiet = !!still; cm.setCursor(pos); quiet = false;
     cm.scrollIntoView({ from: pos, to: { line: Math.min(line + 12, cm.lineCount() - 1), ch: 0 } }, 60);
     var m = cm.markText({ line: line, ch: 0 }, { line: line + 1, ch: 0 }, { className: 'cm-flash' });
     setTimeout(function(){ m.clear(); }, 900);
@@ -287,6 +288,7 @@ function show(res){
     var b = $('banner');
     b.textContent = n + ' error' + (n === 1 ? '' : 's') + (S.good ? ' — showing the last good diagram' : '') + ' · open text';
     b.classList.add('on');
+    if (diffShown()){ DX.pending = false; announceDiff(); }
     return;
   }
   d.classList.remove('on'); d.innerHTML = ''; $('banner').classList.remove('on');
@@ -315,7 +317,7 @@ function pushDoc(){
    (this file's text as edited) against the base, hands them to the diagram,
    lists the changes beside it with text diffs for what isn't in a graph,
    and tells the IDE which procs changed, for the explorer. */
-var DX = { base: '', describe: '', on: store('vandorf.ide.diff') === '1', diff: null, seq: 0, jumped: false };
+var DX = { base: '', describe: '', on: store('vandorf.ide.diff') === '1', diff: null, seq: 0, jumped: false, pending: false };
 function setBase(base, describe){
   DX.base = base || ''; DX.describe = describe || '';
   document.body.classList.toggle('has-base', !!DX.base);
@@ -330,7 +332,8 @@ function applyDiff(){
   else {
     DX.diff = null;
     toViz({ type: 'vandorf-diff', diff: null, on: false });
-    up({ type: 'ide-diff', path: S.path, procs: null });
+    DX.pending = false;
+    up({ type: 'ide-diff', path: S.path, procs: null, loading: DX.on && !DX.base });
   }
 }
 $('bDiff').onclick = function(){
@@ -344,6 +347,7 @@ function requestDiff(){
   if (!diffShown() || !S.loaded || !S.path) return;
   var my = ++DX.seq, round = seq;
   DX.waiting = null;
+  DX.pending = true; announceDiff();
   fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: S.path, source: editor.get(), base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
     if (my !== DX.seq || !diffShown()) return;
@@ -353,9 +357,10 @@ function requestDiff(){
     };
     if (S.shown && S.shown.seq === round) done();
     else DX.waiting = done;
-  }).catch(function(e){ if (my === DX.seq) announceDiff('diff failed: ' + e); });
+  }).catch(function(e){ if (my === DX.seq){ DX.pending = false; announceDiff('diff failed: ' + e); } });
 }
 function diffArrived(res){
+    DX.pending = false;
     if (!res.ok){ DX.diff = null; announceDiff(res.error || 'no diff'); return; }
     DX.diff = res.diff;
     if (res.describe) DX.describe = res.describe;
@@ -367,6 +372,9 @@ function diffArrived(res){
 // name), and the changes, which it steps through by the views they're in; or
 // why there's none.
 function announceDiff(err){
+  if (DX.pending){ up({ type: 'ide-diff', path: S.path, procs: null, loading: true }); return; }
+  // Its marks wait for a compile that works: the explorer keeps the last.
+  if (diffShown() && !err && !DX.diff){ up({ type: 'ide-diff', path: S.path, procs: null, keep: true, error: S.res && !S.res.ok ? 'no diff until the errors in ' + S.path + '’s project are fixed' : null }); return; }
   if (!DX.diff){ up({ type: 'ide-diff', path: S.path, procs: null, error: diffShown() && err ? err : null }); return; }
   var procs = {};
   Object.keys(DX.diff.procs || {}).forEach(function(q){ procs[q] = DX.diff.procs[q].status; });
@@ -463,6 +471,7 @@ document.addEventListener('keydown', function(e){
   if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')){ e.preventDefault(); save(); }
   if (e.key === 'Escape' && $('drawer').classList.contains('on')) closeDrawer();
 });
+if (cm) cm.on('cursorActivity', function(){ if (!quiet && S.loaded) up({ type: 'ide-cursor', line: cm.getCursor().line }); });
 editor.onChange(function(){
   var text = editor.get(), dirty = text !== S.saved;
   setDirty(dirty);
@@ -840,8 +849,10 @@ window.addEventListener('message', function(e){
   case 'ide-file-saved': if (drawerSel && $('impCode')) renderDrawer(); break;
   case 'ide-goto':
     // A preview tab, moved on in its file.
-    if (m.proc !== undefined && m.proc !== S.proc) setProc(m.proc);
-    if (m.mode) setMode(m.mode, false);
+    // The IDE knows where it sent this tab: saying so again could undo a
+    // later move.
+    if (m.proc !== undefined && m.proc !== S.proc){ S.proc = m.proc; crumb(); if (m.proc) toViz({ type: 'vandorf-show-proc', proc: m.proc }); }
+    if (m.mode) setMode(m.mode, true);
     if (m.line != null){
       S.still = !!m.step;
       if (S.mode === 'text' && S.loaded){ editor.jump(m.line, 0, S.still); S.pendingLine = null; S.still = false; }
@@ -859,6 +870,7 @@ window.addEventListener('message', function(e){
     if (saved != null) S.saved = saved;
     setDirty(m.dirty);
     break;
+  case 'ide-diff-ask': announceDiff(); break;
   case 'ide-activate':
     S.active = true;
     // Re-announce the status: the IDE shows only the active tab's.

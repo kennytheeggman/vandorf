@@ -563,7 +563,7 @@ function addTab(o, g, at){
   var isProject = o.project != null;
   var t = { id: ++seq, project: o.project, path: o.path || null, proc: o.proc || null, group: g, preview: !!o.preview && !isProject,
             key: isProject ? projectKey(o.project) : keyOf(o.path, o.proc),
-            mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line, step: !!o.preview && o.line != null, diffGo: o.diffGo };
+            mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line, cursor: o.line, step: !!o.preview && o.line != null, diffGo: o.diffGo };
   t.el = document.createElement('div');
   t.el.className = 'tab';
   t.el.draggable = true;
@@ -608,7 +608,7 @@ function open(o, g){
       // The same file: the preview tab goes there itself. If its viewer is
       // still loading, it starts there (viewer-ready).
       t = p;
-      t.proc = o.proc || null; t.key = key; t.line = o.line; t.step = o.line != null;
+      t.proc = o.proc || null; t.key = key; t.line = t.cursor = o.line; t.step = o.line != null;
       if (o.mode) t.mode = o.mode;
       t.el.title = t.path + (t.proc ? ' — ' + t.proc : '');
       label(t);
@@ -623,6 +623,10 @@ function open(o, g){
     }
   }
   if (!t){ t = addTab(o, g); activate(t); return keysTo(t, o); }
+  // Known here first, so the explorer hears where the tab is going, not
+  // where it was.
+  if (o.line != null) t.line = t.cursor = o.line;
+  if (t.path && isSys(t.path)) t.mode = o.mode || (o.line != null ? 'text' : t.mode);
   activate(t);
   if (o.line != null || o.mode || o.diffGo != null) post(t.frame.contentWindow, { type: 'ide-goto', line: o.line, mode: o.mode, diffGo: o.diffGo, proc: moved ? t.proc : undefined, step: !!o.preview });
   if (t.popup) t.popup.win.focus();
@@ -676,6 +680,28 @@ function refreshGroup(g){
   pop.title = name;
   pop.setAttribute('aria-label', name);
 }
+// The explorer shows the active tab: its row, and the diff's step it's at.
+// line: the cursor's in its text, if known.
+function tellActive(){
+  var t = active;
+  post($('explorer').contentWindow, { type: 'ide-active', path: t && t.path, proc: t && t.proc, project: t ? t.project : null, mode: t && t.mode, line: t && t.cursor });
+}
+/* The tab the explorer's diff comes from: the active one, or, on a file that
+   has no diff of its own, another of its project. */
+var diffTab = null;
+function hasDiff(t){ return t.project != null || isSys(t.path); }
+function askDiff(){
+  if (!active || hasDiff(active)){ diffTab = active; if (active) return; }
+  else {
+    var info = fileInfo(active.path), dir = info && info.project ? info.project.dir : null;
+    var inIt = function(x){ var f = x.path && fileInfo(x.path); return hasDiff(x) && dir != null && (x.project != null ? x.project : f && f.project && f.project.dir) === dir; };
+    if (diffTab && (tabs.indexOf(diffTab) < 0 || !inIt(diffTab))) diffTab = null;
+    diffTab = diffTab || tabs.find(inIt) || null;
+    if (diffTab){ post(diffTab.frame.contentWindow, { type: 'ide-diff-ask' }); return; }
+  }
+  // None: the explorer keeps what it has, and waits for nothing.
+  post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: null, keep: true });
+}
 function activate(t, g){
   g = g || t.group;
   if (activeGroup && activeGroup !== g) activeGroup.el.classList.remove('focused');
@@ -687,7 +713,8 @@ function activate(t, g){
     t.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     post(t.frame.contentWindow, { type: 'ide-activate' });
   }
-  post($('explorer').contentWindow, { type: 'ide-active', path: t && t.path, proc: t && t.proc, project: t ? t.project : null });
+  tellActive();
+  askDiff();
   showWhere();
   saveTabs();
 }
@@ -791,6 +818,12 @@ window.addEventListener('message', function(e){
                      base: diffBase.base, describe: diffBase.describe, diffOn: diffOn, diffGo: t.diffGo });
     t.diffGo = null;
     break;
+  case 'ide-cursor':
+    // The cursor moved in a tab's text.
+    if (!t) return;
+    t.cursor = m.line;
+    if (t === active) post($('explorer').contentWindow, { type: 'ide-cursor', path: t.path, line: m.line });
+    break;
   case 'ide-focus':
     if (t && t !== active) activate(t);
     break;
@@ -804,7 +837,7 @@ window.addEventListener('message', function(e){
     label(t); saveTabs();
     if (t === active){
       showWhere();
-      post($('explorer').contentWindow, { type: 'ide-active', path: t.path, proc: t.proc, project: t.project });
+      tellActive();
     }
     break;
   case 'ide-buffer':
@@ -846,8 +879,7 @@ window.addEventListener('message', function(e){
     if (t) close(t); break;
   case 'explorer-ready':
     post(e.source, { type: 'vandorf-theme', theme: theme });
-    post(e.source, { type: 'ide-active', path: active && active.path, proc: active && active.proc, project: active && active.project });
-    explorerDiff();
+    tellDiffOn(); tellActive(); askDiff();
     break;
   case 'project-ready':
     post(e.source, { type: 'vandorf-theme', theme: theme });
@@ -864,15 +896,14 @@ window.addEventListener('message', function(e){
     // A diagram's Diff button: the other tabs follow.
     diffOn = !!m.on; store('vandorf.ide.diff', diffOn ? '1' : '0');
     tabs.forEach(function(x){ if (x.frame.contentWindow !== e.source) post(x.frame.contentWindow, { type: 'ide-diff-on', on: diffOn }); });
-    if (!diffOn) post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: null });
-    explorerDiff();
+    tellDiffOn();
     break;
   case 'ide-diff':
     // The active tab's procs that changed: the explorer marks them.
-    if (!t || t !== active) return;
+    if (!t || t !== diffTab) return;
     var fi = t.path && fileInfo(t.path);
     post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: m.procs, project: fi && fi.project ? fi.project.dir : t.project != null ? t.project : null, path: t.path,
-      changes: m.changes || null, outside: m.outside || null, describe: m.describe || '', oldChecks: m.oldChecks !== false, error: m.error || null });
+      changes: m.changes || null, outside: m.outside || null, describe: m.describe || '', oldChecks: m.oldChecks !== false, error: m.error || null, loading: !!m.loading, keep: !!m.keep });
     break;
   case 'ide-diff-step':
     // ] or [ in a tab: the explorer's stepper moves.
@@ -887,16 +918,19 @@ window.addEventListener('message', function(e){
    merge-base), else this worktree's refs/worktree/base. The toggle shows
    only when there is one. */
 var diffBase = { base: '', describe: '' }, diffOn = store('vandorf.ide.diff') === '1';
-// The explorer marks the files that changed against the base.
-function explorerDiff(){ post($('explorer').contentWindow, { type: 'ide-diff-base', base: diffOn ? diffBase.base : '' }); }
+// The explorer marks the files that changed against the base, and has the
+// stepper's bar while the diff is on; till the base is looked up, as if
+// there is one, so the bar is there from the start.
+function tellDiffOn(){ post($('explorer').contentWindow, { type: 'ide-diff-on', on: diffOn && (!!diffBase.base || !diffBase.known), base: diffOn ? diffBase.base : '' }); }
 function loadBase(rev){
   fetch('/api/base' + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(function(r){ return r.json(); }).then(function(b){
+    if (!rev && !diffBase.known){ diffBase.known = true; if (!b.ok || !b.base) tellDiffOn(); }
     // grove's base wins over the ref, whichever answers first.
     if (!b.ok || (rev && !b.base) || (!rev && diffBase.grove)) return;
     var same = b.base === diffBase.base && b.describe === diffBase.describe;
-    diffBase = { base: b.base, describe: b.describe, grove: !!rev };
+    diffBase = { base: b.base, describe: b.describe, grove: !!rev, known: true };
     if (same) return;
-    explorerDiff();
+    tellDiffOn();
     tabs.forEach(function(x){ post(x.frame.contentWindow, { type: 'ide-base', base: b.base, describe: b.describe }); });
   }).catch(function(){});
 }

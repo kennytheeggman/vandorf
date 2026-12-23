@@ -34,11 +34,14 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
 .row .pj + .dx{ margin-left:0 } .row.gone .nm{ text-decoration:line-through }
  .row .dx.changed, .row .dx.touched, .row .dx.unchecked{ color:var(--dx-mod) }
 /* The stepper: the views the active tab's diff changed, one at a time. */
-#dxbar{ display:none; gap:2px; padding:0 6px 0 4px }
+#dxbar{ display:none; gap:2px; padding:0 6px 0 4px; position:relative }
 body.dx-on #dxbar{ display:flex }
 #dxn{ min-width:34px; text-align:center; font:12px/1 var(--mono); color:var(--mut); flex:none }
 #dxn.bad{ color:var(--err); font-weight:700 }
 #dxt{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px/1.4 var(--mono); padding-left:4px; cursor:pointer }
+/* A diff on its way: the bar stays, with a line running under it. */
+#dxbar.loading::after{ content:''; position:absolute; left:0; bottom:0; width:30%; height:2px; background:var(--accent); opacity:0; animation:dxload 1.1s linear .2s infinite }
+@keyframes dxload{ from{ left:-30%; opacity:1 } to{ left:100%; opacity:1 } }
 #dxt.none{ color:var(--mut); font-family:inherit; cursor:default }
 .m-added{ color:var(--dx-add) } .m-removed{ color:var(--dx-del) } .m-modified, .m-changed, .m-touched, .m-unchecked{ color:var(--dx-mod) }
 </style>
@@ -66,7 +69,7 @@ function store(k, v){ try { if (v === undefined) return localStorage.getItem(k);
 function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }); }
 function post(m){ if (window.parent !== window) window.parent.postMessage(m, location.origin); }
 
-var data = null, active = { path: null, proc: null, project: null };
+var data = null, active = { path: null, proc: null, project: null, mode: null, line: null };
 /* The active tab's diff: its procs' statuses by qualified name, what it
    covers (a project's directory, or one file), the views it changed (views())
    and which of them the stepper is on; null with the diff off. */
@@ -129,7 +132,7 @@ function isOpen(key, dflt){ return open && key in open ? open[key] : dflt; }
 function setOpen(key, v){ open = open || {}; open[key] = v; store('vandorf.ex.open', JSON.stringify(open)); }
 
 function load(){
-  fetch('/api/tree').then(function(r){ return r.json(); }).then(function(t){ data = t; render(); })
+  fetch('/api/tree').then(function(r){ return r.json(); }).then(function(t){ data = t; follow(); render(); })
     .catch(function(e){ $('tree').innerHTML = '<div class="empty">Could not load the file list: ' + esc(e) + '</div>'; });
 }
 
@@ -290,7 +293,17 @@ $('bRefresh').onclick = function(){ load(); loadChanges(); };
 window.addEventListener('focus', loadChanges);
 
 /* ---------- the diff's stepper ---------- */
-var dxErr = null;
+/* dxOn: the diff is on, so the bar is there, whatever has come in yet: it
+   must not come and go, moving the rows under the pointer. dxLoading: the
+   active tab's diff is on its way; the last one stays till it's in. dxPos:
+   the view the stepper is on, by key and place in the list, kept when a diff
+   fails or no longer has it. */
+var dxOn = false, dxErr = null, dxLoading = false, dxPos = null;
+function setOn(on){
+  dxOn = on;
+  if (!on){ dx = null; dxErr = null; dxLoading = false; dxPos = null; }
+  stepper(); render();
+}
 // The path `rel`, relative to directory dir, as one under the source
 // directory.
 function under(dir, rel){
@@ -301,12 +314,21 @@ function under(dir, rel){
   });
   return out.join('/');
 }
-// The file declaring a proc, among the files the diff covers.
-function fileOf(proc){
-  function has(items){ return items.some(function(it){ return (it.kind === 'proc' && it.qual === proc) || has(it.children || []); }); }
-  var f = (data ? data.files : []).filter(dxCovers).find(function(x){ return has(x.items); });
-  return f ? f.path : null;
+// Where a proc is declared, among the files the diff covers: its file and
+// line, or null.
+function declOf(proc){
+  var at = null;
+  function find(items, path){
+    return items.some(function(it){
+      if (it.kind === 'proc' && it.qual === proc){ at = { path: path, line: it.line }; return true; }
+      return find(it.children || [], path);
+    });
+  }
+  (data ? data.files : []).filter(dxCovers).some(function(f){ return find(f.items, f.path); });
+  return at;
 }
+function fileOf(proc){ var d = declOf(proc); return d && d.path; }
+function lineOf(proc){ var d = declOf(proc); return d ? d.line : 0; }
 /* What a diff changed, as the views that show it, each once however many
    changes it shows: a changed proc's diagram, or a file (a .sys file's text,
    for its types and the like) at the change's place, a file's places in
@@ -341,25 +363,55 @@ function views(m){
   });
   return { list: list, gone: gone };
 }
-// A tab's diff came in (or went): the stepper stays on the view it was on,
-// if that's still changed.
+function moveTo(i){ dx.at = i; dxPos = { key: dx.views[i].key, i: i }; }
+// The stepper goes to the view the active tab shows, if it's a changed one;
+// else it stays. A file's text shows the change its cursor is at or below,
+// a changed proc's declaration included, or its first.
+function follow(){
+  if (!dx || !active.path) return;
+  var i = -1, line = active.line, text = active.mode !== 'diagram';
+  function procAt(v){ return fileOf(v.proc) || dx.path; }
+  if (!text || line == null) i = dx.views.findIndex(function(v){ return v.proc && v.proc === active.proc && procAt(v) === active.path; });
+  if (text && i < 0){
+    var here = [];
+    dx.views.forEach(function(v, k){
+      if ((v.path || procAt(v)) === active.path) here.push({ i: k, line: v.proc ? lineOf(v.proc) : v.line });
+    });
+    here.sort(function(a, b){ return a.line - b.line; });
+    var on = here.find(function(h){ return h.i === dx.at && (line == null || h.line === line); });
+    var above = line == null ? [] : here.filter(function(h){ return h.line <= line; });
+    var best = on || above[above.length - 1] || here[0];
+    if (best) i = best.i;
+  }
+  if (i >= 0 && i !== dx.at){ moveTo(i); stepper(); }
+}
+// A tab's diff came in, or is on its way, or failed. The stepper stays on
+// the view it was on, if that's still changed, or goes to the active tab's.
 function setDiff(m){
-  var was = dx && dx.at != null ? dx.views[dx.at].key : null;
+  if (!dxOn) return;
+  dxLoading = !!m.loading;
+  if (m.loading || m.keep){ if (!dx && m.error) dxErr = m.error; stepper(); return; }
   dx = null;
   if (m.marks){
     var v = views(m);
     dx = { marks: m.marks, project: m.project, path: m.path, views: v.list, gone: v.gone, describe: m.describe, oldChecks: m.oldChecks, at: null };
   }
   dxErr = !dx && m.error ? m.error : null;
-  if (dx && was != null){ var i = dx.views.findIndex(function(x){ return x.key === was; }); dx.at = i >= 0 ? i : null; }
-  stepper(); render();
+  if (dx && dxPos){ var i = dx.views.findIndex(function(x){ return x.key === dxPos.key; }); if (i >= 0) moveTo(i); }
+  follow(); stepper(); render();
 }
 function stepper(){
-  document.body.classList.toggle('dx-on', !!dx || !!dxErr);
+  document.body.classList.toggle('dx-on', dxOn);
+  $('dxbar').classList.toggle('loading', dxLoading);
   var n = $('dxn'), t = $('dxt');
+  $('dxPrev').disabled = $('dxNext').disabled = !dx || !dx.views.length;
   n.classList.toggle('bad', !!dxErr);
   if (dxErr){ n.textContent = '!'; n.title = dxErr; t.textContent = 'No diff'; t.className = 'none'; t.title = dxErr; return; }
-  if (!dx) return;
+  if (!dx){
+    n.textContent = dxLoading ? '…' : '–'; n.title = '';
+    t.textContent = dxLoading ? 'Loading the diff…' : 'No diff in this tab'; t.className = 'none'; t.title = '';
+    return;
+  }
   var list = dx.views, v = dx.at != null ? list[dx.at] : null;
   var against = 'against ' + dx.describe + (dx.oldChecks ? '' : '\nThe base doesn\u2019t check as a whole: only its files are compared.') +
     (dx.gone.length ? '\nIn files that are gone, so not stepped to:\n  ' + dx.gone.join('\n  ') : '');
@@ -368,14 +420,15 @@ function stepper(){
   t.textContent = v ? v.text : list.length ? list.length + ' changed view' + (list.length === 1 ? '' : 's') : dx.gone.length ? 'Only removed files' : 'Nothing changed';
   t.className = v ? 'm-' + v.mark : 'none';
   t.title = (v ? (v.proc || v.path + ':' + (v.line + 1)) + '\n  ' + v.changes.map(function(c){ return c.text; }).join('\n  ') + '\n' : '') + against;
-  $('dxPrev').disabled = $('dxNext').disabled = !list.length;
 }
 // Moves to the next or previous changed view and shows it. keys: with ] or
 // [, so the keyboard goes along, for the next one.
 function step(dir, keys){
   if (!dx || !dx.views.length) return;
   var n = dx.views.length;
-  dx.at = dx.at == null ? (dir > 0 ? 0 : n - 1) : (dx.at + dir + n) % n;
+  // From a view that's no longer changed: on from where it was.
+  var from = dx.at != null ? dx.at : dxPos ? (dir > 0 ? dxPos.i - 1 : Math.min(dxPos.i, n)) : dir > 0 ? -1 : 0;
+  moveTo((from + dir + n) % n);
   show(keys);
 }
 function show(keys){
@@ -412,15 +465,17 @@ window.addEventListener('message', function(e){
   var m = e.data;
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
   if (m.type === 'ide-refresh'){ load(); loadChanges(); }
-  if (m.type === 'ide-diff-base'){ fxBase = m.base || ''; loadChanges(); }
   if (m.type === 'ide-diff-marks') setDiff(m);
+  if (m.type === 'ide-diff-on'){ setOn(!!m.on); fxBase = m.base || ''; loadChanges(); }
+  if (m.type === 'ide-cursor' && m.path === active.path){ active.line = m.line; follow(); }
   if (m.type === 'ide-diff-step') step(m.dir, true);
   if (m.type === 'ide-active'){
     var was = active;
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
     if (active.path !== was.path || active.proc !== was.proc || active.project !== was.project) reveal = true;
+    active.mode = m.mode || null; active.line = m.line != null ? m.line : null;
     if (m.path) openTo(m.path, m.proc);
-    render(); loadChanges();
+    follow(); render(); loadChanges();
   }
 });
 post({ type: 'explorer-ready' });

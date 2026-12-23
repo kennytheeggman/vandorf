@@ -79,41 +79,45 @@ ide --addr 127.0.0.1:9000
   rename is a removal and an addition. The explorer marks the procs and
   files that changed, dims the rest, and steps through the changed views
   under its filter: ‹ › (or `]` and `[` in a tab, outside its editor) go to
-  the next or previous one, and the counter counts them. A **changed view**
-  is one place that shows changes, counted once however many it shows: a
-  changed proc's diagram; a changed type, interface or top-level func, in
-  its `.sys` file's text, at its declaration; or a changed implementation,
-  in its file's tab, at its first line that changed. What was removed is
-  shown where it was; if its file is gone too, there's nothing to step to,
-  and the counter's tooltip lists it. A diagram opens fitted, with its
-  proc's changes marked; a proc without any stays as it is, all dimmed but
-  for its calls into procs that changed. A step goes to the view's tab if
-  it's open, or else to a **preview tab**, its title in italics, which the
-  next step replaces rather than opening another. A click in its diagram or
-  text, an edit, or a double-click on the tab keeps it as a normal tab, and
-  the next step opens a new preview. The diff is asked for beside each
-  compile, not after it. A node whose func's implementation changed has a
-  badge. The new side is the working tree, with your edits, diffed again on
-  each compile; the old side is the project at the base, read with git. The
-  toggle is in every tab (a diagram, its text, a project's overview and
-  manifest, any other file) and shared by all, and a project's overview
-  marks its entry points (bins, commands and routes) whose procs changed, as
-  the explorer does. The overview's **Collapse all** puts each entry point
-  on one line, without its doc and backends; with the diff on it does so
-  only to the unchanged ones, and dims them. **Expand all** shows them in
-  full again. The explorer also marks every file that changed against the
-  base, `.sys` or not: + added, ~ changed, − deleted (struck through; click
-  it for its old text), and ~ on the directories they're in. It dims the
-  rest. That's the files as saved, committed or not, but not ignored ones;
-  it looks again on a save, a refresh, or when you change tabs. A **file
-  tab** has the toggle too. With the diff on, it shows the file's changes
-  since the base in place, removed lines in red above the added ones in
-  green, and counts them in its toolbar. The left line number is the base's,
-  the right one the file's now. **Expand** shows the whole file,
-  **Collapse** only the changes, with three lines around each (click a fold
-  to see more; a file without changes stays whole); the choice is kept for
-  the next file. It opens on the first change, or at the line it was opened
-  for. It's still the editor: an edit updates the diff as you type. A
+  the next or previous one, and the counter counts them. It follows you too:
+  opening or switching to a tab that shows a change, or moving the cursor to
+  one in a file's text, moves the counter to that view, and elsewhere it
+  stays put. The bar is there as long as the diff is on; while a diff loads,
+  it keeps the last one's views and place, with a line running under it. A
+  **changed view** is one place that shows changes, counted once however
+  many it shows: a changed proc's diagram; a changed type, interface or
+  top-level func, in its `.sys` file's text, at its declaration; or a
+  changed implementation, in its file's tab, at its first line that changed.
+  What was removed is shown where it was; if its file is gone too, there's
+  nothing to step to, and the counter's tooltip lists it. A diagram opens
+  fitted, with its proc's changes marked; a proc without any stays as it is,
+  all dimmed but for its calls into procs that changed. A step goes to the
+  view's tab if it's open, or else to a **preview tab**, its title in
+  italics, which the next step replaces rather than opening another. A click
+  in its diagram or text, an edit, or a double-click on the tab keeps it as
+  a normal tab, and the next step opens a new preview. The diff is asked for
+  beside each compile, not after it. A node whose func's implementation
+  changed has a badge. The new side is the working tree, with your edits,
+  diffed again on each compile; the old side is the project at the base,
+  read with git. The toggle is in every tab (a diagram, its text, a
+  project's overview and manifest, any other file) and shared by all, and a
+  project's overview marks its entry points (bins, commands and routes)
+  whose procs changed, as the explorer does. The overview's **Collapse all**
+  puts each entry point on one line, without its doc and backends; with the
+  diff on it does so only to the unchanged ones, and dims them. **Expand
+  all** shows them in full again. The explorer also marks every file that
+  changed against the base, `.sys` or not: + added, ~ changed, − deleted
+  (struck through; click it for its old text), and ~ on the directories
+  they're in. It dims the rest. That's the files as saved, committed or not,
+  but not ignored ones; it looks again on a save, a refresh, or when you
+  change tabs. A **file tab** has the toggle too. With the diff on, it shows
+  the file's changes since the base in place, removed lines in red above the
+  added ones in green, and counts them in its toolbar. The left line number
+  is the base's, the right one the file's now. **Expand** shows the whole
+  file, **Collapse** only the changes, with three lines around each (click a
+  fold to see more; a file without changes stays whole); the choice is kept
+  for the next file. It opens on the first change, or at the line it was
+  opened for. It's still the editor: an edit updates the diff as you type. A
   deleted file opens as its old text, read-only. A renamed file counts as
   new, and without Monaco there's no diff.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test

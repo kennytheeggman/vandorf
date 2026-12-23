@@ -333,9 +333,10 @@ function loadDiff(){
   $('bDiff').classList.toggle('on', DX.on && !!DX.base);
   if (!DX.on || !DX.base || !file){
     if (DX.procs){ DX.procs = null; if (P && P.bins) render(); }
-    if (DX.on && DX.base) up({ type: 'ide-diff', procs: null, error: P && !file ? 'no sources to diff' : null });
+    if (DX.on) up({ type: 'ide-diff', procs: null, loading: !P || !DX.base, error: P && !file ? 'no sources to diff' : null });
     return;
   }
+  up({ type: 'ide-diff', procs: null, loading: true });
   fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: file, base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
     if (my !== DX.seq) return;
@@ -344,7 +345,7 @@ function loadDiff(){
     DX.procs = res.ok ? procs : null;
     if (P && P.bins) render();
     announce(res);
-  }).catch(function(){});
+  }).catch(function(e){ if (my === DX.seq) up({ type: 'ide-diff', procs: null, error: 'diff failed: ' + e }); });
 }
 
 // The diff, for the explorer's marks and stepper, as a diagram's tab tells
@@ -386,7 +387,7 @@ window.addEventListener('message', function(e){
   if (m.type === 'ide-refresh') load();
   if (m.type === 'ide-diff-on'){ DX.on = !!m.on; loadDiff(); }
   if (m.type === 'ide-base'){ DX.base = m.base || ''; DX.describe = m.describe || ''; loadDiff(); }
-  if (m.type === 'ide-activate' && P && P.bins) loadDiff();
+  if ((m.type === 'ide-activate' || m.type === 'ide-diff-ask') && P && P.bins) loadDiff();
 });
 up({ type: 'project-ready' });
 load();
