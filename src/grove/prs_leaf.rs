@@ -74,6 +74,10 @@ fn blank_pr(number: i64) -> Pr {
         mergeable: s(""),
         updated: s(""),
         cross: false,
+        fork: s(""),
+        fork_of: s(""),
+        remote: s(""),
+        rebased: s(""),
         sections: List::default(),
     }
 }
@@ -121,6 +125,10 @@ pub fn parse_pr(text: Str, file: Str) -> Result<ResPr, String> {
     p.mergeable = st("mergeable");
     p.updated = st("updated");
     p.cross = bo("cross");
+    p.fork = st("fork");
+    p.fork_of = st("fork_of");
+    p.remote = st("remote");
+    p.rebased = st("rebased");
     p.sections = sections_of(&t);
     Ok(ResPr::Ok(p))
 }
@@ -143,6 +151,10 @@ pub fn pr_toml(p: Pr) -> Result<Str, String> {
         ("review", &p.review),
         ("mergeable", &p.mergeable),
         ("updated", &p.updated),
+        ("fork", &p.fork),
+        ("fork_of", &p.fork_of),
+        ("remote", &p.remote),
+        ("rebased", &p.rebased),
     ] {
         out.push_str(&format!("{k} = {}\n", quoted(v)));
     }
@@ -203,6 +215,53 @@ pub fn pr_as_idea(p: Pr) -> Result<Idea, String> {
         fork: s(""),
         status: s("active"),
         sections: p.sections,
+    })
+}
+
+/// The viewed pull requests as nodes for the queue: each as an idea with its
+/// parent and its fork, a loose one's parent being "@", which is no node.
+pub fn pr_nodes(prs: List<Pr>, main: Str) -> Result<List<Idea>, String> {
+    let parents = parents_of(&prs, &main);
+    Ok(prs
+        .iter()
+        .map(|p| Idea {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            parent: if is_loose(&prs, p, &main) {
+                s("@")
+            } else {
+                parents.get(&*p.id).map_or(s(""), |x| s(x))
+            },
+            fork: p.fork.clone(),
+            status: s("active"),
+            sections: List::default(),
+        })
+        .collect())
+}
+
+/// The pull requests of prs whose fork is a commit of the pull request id,
+/// marked as merged there, so the fork still holds on their next parent.
+pub fn forks_merged(prs: List<Pr>, id: Str) -> Result<List<Pr>, String> {
+    Ok(prs
+        .iter()
+        .filter(|p| p.fork_of == id && !p.fork.is_empty())
+        .map(|p| Pr {
+            fork_of: s("merged"),
+            ..p.clone()
+        })
+        .collect())
+}
+
+/// A pull request rebased from its head from ("" if that isn't known) to
+/// now, on its parent's commit fork. When all it had was on its remote, or
+/// was only a rebase of that already, so is what it has now (rebased).
+pub fn rebased_pr(p: Pr, parent: Str, fork: Str, from: Str, now: Str) -> Result<Pr, String> {
+    let only = !from.is_empty() && (from == p.remote || from == p.rebased);
+    Ok(Pr {
+        fork,
+        fork_of: parent,
+        rebased: if only { now } else { p.rebased.clone() },
+        ..p
     })
 }
 
@@ -439,8 +498,8 @@ fn base_pr_of(open: &List<Pr>, base: &str, number: i64) -> i64 {
 }
 
 /// A viewed pull request with fresh details from gh (its title, base, checks
-/// and the rest), keeping its name (unless that was its old title), sections
-/// and local branch; base_pr is the number of the open pull request (in open)
+/// and the rest), keeping its name (unless that was its old title), sections,
+/// local branch and what grove records of that; base_pr is the number of the open pull request (in open)
 /// whose branch its base is, 0 if none's is.
 pub fn refreshed(p: Pr, fresh: Pr, open: List<Pr>) -> Result<Pr, String> {
     let name = if p.name.is_empty() || p.name == p.title {
@@ -455,6 +514,10 @@ pub fn refreshed(p: Pr, fresh: Pr, open: List<Pr>) -> Result<Pr, String> {
         name,
         branch: p.branch,
         sections: p.sections,
+        fork: p.fork,
+        fork_of: p.fork_of,
+        remote: p.remote,
+        rebased: p.rebased,
         base_pr,
         ..fresh
     })
@@ -780,6 +843,46 @@ pub fn behind_of(c: Str) -> Result<i64, String> {
         .nth(1)
         .and_then(|x| x.parse().ok())
         .unwrap_or(0))
+}
+
+/// How far a branch is ahead of and behind its upstream (c, as CountsOf
+/// gives it) and how many of the upstream's commits it never had (unseen,
+/// all it's behind by if that failed): "3 2 0"; "" if c is.
+pub fn sync_counts(c: Str, unseen: ResString) -> Result<Str, String> {
+    if c.is_empty() {
+        return Ok(c);
+    }
+    let behind = behind_of(c.clone())?;
+    let n = match unseen {
+        ResString::Ok(t) => t.trim().parse().unwrap_or(behind),
+        ResString::Err(_) => behind,
+    };
+    Ok(format!("{c} {}", n.min(behind)).into())
+}
+
+/// Whether counts (SyncCounts) are of a branch rebased here since it was
+/// last pushed: it's behind by commits it had.
+pub(super) fn was_rebased(ahead: i64, behind: i64, unseen: i64) -> bool {
+    ahead > 0 && unseen < behind
+}
+
+/// How a pull request's branch stands to its remote branch, in words: "2 to
+/// push, 1 to pull", or that it was rebased here; "" when they're the same.
+pub(super) fn sync_words(p: &Pr, head: &str, ahead: i64, behind: i64, unseen: i64) -> String {
+    let mut out = vec![];
+    if was_rebased(ahead, behind, unseen) {
+        out.push(if *p.rebased == *head {
+            "rebased here, not pushed".to_string()
+        } else {
+            "rebased here with new commits, not pushed".to_string()
+        });
+    } else if ahead > 0 {
+        out.push(format!("{ahead} to push"));
+    }
+    if unseen > 0 {
+        out.push(format!("{unseen} to pull"));
+    }
+    out.join(", ")
 }
 
 // ---- Preferences ----
@@ -1447,7 +1550,8 @@ pub fn merge_json(p: Pr, allowed: List<Str>, method: Str, unpushed: i64) -> Resu
 
 /// A pull request just opened, as grove views it: what gh says of it if it
 /// could (fresh), else what grove knows (number, base, head, title, draft),
-/// named and laid out as the idea was, its local branch branch.
+/// named and laid out as the idea was, on the fork it had, its local branch
+/// branch.
 pub fn opened_pr(
     fresh: ResPr,
     number: i64,
@@ -1475,6 +1579,8 @@ pub fn opened_pr(
         idea.name
     };
     p.sections = idea.sections;
+    p.fork = idea.fork;
+    p.fork_of = idea.parent;
     p.branch = branch;
     Ok(p)
 }
@@ -1509,9 +1615,12 @@ pub fn deleted_text(branch: Str, local: ResString, remote: ResString) -> Result<
 
 /// Those of the viewed pull requests prs whose numbers are in moved, with
 /// base as their base, and base_pr the number of the open pull request (in
-/// open) whose branch that is, 0 if none's is or open is an error.
+/// open) whose branch that is, 0 if none's is or open is an error. A fork
+/// that's a commit of the pull request gone is marked as merged (ForksMerged)
+/// in the same write, so the queue never sees the new base without it.
 pub fn onto_base(
     prs: List<Pr>,
+    gone: Str,
     moved: List<i64>,
     base: Str,
     open: ResPrList,
@@ -1526,6 +1635,11 @@ pub fn onto_base(
         .map(|p| Pr {
             base: base.clone(),
             base_pr: base_pr_of(&open, &base, p.number),
+            fork_of: if p.fork_of == gone && !p.fork.is_empty() {
+                s("merged")
+            } else {
+                p.fork_of.clone()
+            },
             ..p.clone()
         })
         .collect())

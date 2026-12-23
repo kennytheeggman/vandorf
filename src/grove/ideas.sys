@@ -17,8 +17,9 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // the repository's own worktree, its name and sections), each viewed pull
 // request (kind pr: its number, title, author, branches, base and parent,
 // whether it hangs from HEAD loosely, its checks, review and mergeability,
-// its worktree and sections, and how far its branch is ahead of and behind
-// its remote branch, from counts), each idea that has a branch (kind idea:
+// its worktree and sections, and how far its branch is ahead of its remote
+// branch and what's to pull, or that it was rebased here, from counts:
+// sync, in words), each idea that has a branch (kind idea:
 // its parent, top (HEAD or the pull request its line hangs from), worktree,
 // head and sections; one with no worktree is discarded), whether pull
 // requests are on (mode), and the interiors that can be opened. An idea is
@@ -32,8 +33,8 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // queue: follow.sys), null when it's up to date: state queued, waiting, conflict (also while a rebase is
 // stopped in its worktree) or behind (not in the queue), why in words, and
 // whether a person has seen it; HEAD's says why it can't fast-forward; a
-// pull request's, never moved, whether it's behind its parent or would
-// conflict with it (and then it's behind).
+// pull request is behind whenever the queue has it standing somewhere, also
+// in state pull or by hand (see Standing).
 func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, follows: map[string]Standing, mode: PrMode): Json = "grove_leaf.rs:tree_json";
 // Whether pull requests are on, as kept (KeepMode): "on", or why they're
 // off; "" before grove has checked.
@@ -109,14 +110,25 @@ proc TreeWith(s: { repo: Repo, follows: map[string]Standing }): Res<Json> {
 }
 
 // How far each viewed pull request's local branch is ahead of and behind
-// its upstream (CountsOf), by id, added to acc: "" for one with none.
+// its upstream, and how many of the upstream's commits it never had
+// (SyncCounts), by id, added to acc: "" for one with none.
 proc PrCounts(s: { repo: Repo, prs: []Pr, i: int, acc: map[string]string }): map[string]string {
 	PrCounts switch {
 		(this.s.i == this.s.prs.len) -> id(this.s.acc),
 		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + this.s.prs[this.s.i].branch + "..." + this.s.prs[this.s.i].branch + "@{upstream}"])
 	};
-	Grove.Git -> PrCounts(s = { ..PrCounts.s, i = PrCounts.s.i + 1, acc = PrCounts.s.acc + [PrCounts.s.prs[PrCounts.s.i].id: CountsOf(r = this)] });
+	Grove.Git switch {
+		(BehindOf(c = CountsOf(r = this)) == 0 || PrCounts.s.prs[PrCounts.s.i].remote == "") -> id(SyncCounts(c = CountsOf(r = this), unseen = Err(GroveErr(msg = "")))) as Count,
+		else -> Grove.Git(dir = PrCounts.s.repo.top, args = ["rev-list", "--count", PrCounts.s.prs[PrCounts.s.i].branch + "@{upstream}", "^" + PrCounts.s.prs[PrCounts.s.i].remote, "^refs/heads/" + PrCounts.s.prs[PrCounts.s.i].branch]) as Unseen
+	};
+	Unseen -> id(SyncCounts(c = CountsOf(r = Grove.Git), unseen = this)) as Count;
+	Count -> PrCounts(s = { ..PrCounts.s, i = PrCounts.s.i + 1, acc = PrCounts.s.acc + [PrCounts.s.prs[PrCounts.s.i].id: this] });
 }
+
+// How far a branch is ahead of and behind its upstream (c, as CountsOf
+// gives it) and how many of the upstream's commits it never had (unseen,
+// all it's behind by if that failed): "3 2 0"; "" if c is.
+func SyncCounts(c: string, unseen: Res<string>): string = "prs_leaf.rs:sync_counts";
 
 // How far a branch is ahead of and behind its upstream, from `git rev-list
 // --left-right --count <b>...<b>@{upstream}` ("1\t2"): "1 2"; "" if it has

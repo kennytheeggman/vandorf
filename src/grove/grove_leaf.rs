@@ -394,8 +394,9 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
 /// the repository's own worktree, its name and sections), each viewed pull
 /// request (kind pr: its number, title, author, branches, base and parent,
 /// whether it hangs from HEAD loosely, its checks, review and mergeability,
-/// its worktree and sections, and how far its branch is ahead of and behind
-/// its remote branch, from counts), each idea that has a branch (kind idea:
+/// its worktree and sections, and how far its branch is ahead of its remote
+/// branch and what's to pull, or that it was rebased here, from counts:
+/// sync, in words), each idea that has a branch (kind idea:
 /// its parent, top (HEAD or the pull request its line hangs from), worktree,
 /// head and sections; one with no worktree is discarded), whether pull
 /// requests are on (mode), and the interiors that can be opened. An idea is
@@ -409,8 +410,8 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
 /// queue: follow.sys), null when it's up to date: state queued, waiting, conflict (also while a rebase is
 /// stopped in its worktree) or behind (not in the queue), why in words, and
 /// whether a person has seen it; HEAD's says why it can't fast-forward; a
-/// pull request's, never moved, whether it's behind its parent or would
-/// conflict with it (and then it's behind).
+/// pull request is behind whenever the queue has it standing somewhere, also
+/// in state pull or by hand (see Standing).
 pub fn tree_json(
     repo: Repo,
     worktrees: Str,
@@ -479,14 +480,16 @@ pub fn tree_json(
     for p in forest.prs.iter() {
         let wt = super::prs_leaf::pr_wt(&wts, p);
         let c = counts.get(&p.id).map_or("", |c| &**c);
-        // Tested against its parent on each run of the queue, never moved.
-        let pf = standing(&p.id).filter(|f| matches!(&*f.state, "behind" | "conflict"));
+        // Stepped on every run of the queue, so its standing is how it
+        // follows its parent.
+        let pf = standing(&p.id).filter(|f| !f.state.is_empty());
         let n = |i: usize| {
             c.split(' ')
                 .nth(i)
                 .and_then(|x| x.parse::<i64>().ok())
                 .unwrap_or(0)
         };
+        let head = node_head(&p.id);
         out.push(obj(vec![
             ("agent", agent(&p.id)),
             ("ahead", Json::Num(n(0))),
@@ -499,10 +502,13 @@ pub fn tree_json(
             ("draft", Json::Bool(p.draft)),
             (
                 "follow",
-                pf.map_or(Json::Null, |f| follow(&f.state, &f.why, f.seen)),
+                pf.map_or(Json::Null, |f| match &*f.state {
+                    "queued" => follow("queued", "in the queue", f.seen),
+                    _ => follow(&f.state, &f.why, f.seen),
+                }),
             ),
-            ("fork", jstr("")),
-            ("head", jstr(node_head(&p.id))),
+            ("fork", Json::Str(p.fork.clone())),
+            ("head", jstr(head)),
             ("headRef", Json::Str(p.head.clone())),
             ("id", Json::Str(p.id.clone())),
             ("kind", jstr("pr")),
@@ -514,10 +520,18 @@ pub fn tree_json(
             ("name", Json::Str(p.name.clone())),
             ("number", Json::Num(p.number)),
             ("parent", jstr(parents.get(&*p.id).map_or("", |x| x))),
-            ("pull", Json::Num(n(1))),
+            ("pull", Json::Num(n(2))),
+            (
+                "rebased",
+                Json::Bool(super::prs_leaf::was_rebased(n(0), n(1), n(2))),
+            ),
             ("review", Json::Str(p.review.clone())),
             ("sections", sections_json(&p.sections)),
             ("status", jstr("active")),
+            (
+                "sync",
+                jstr(&super::prs_leaf::sync_words(p, head, n(0), n(1), n(2))),
+            ),
             ("title", Json::Str(p.title.clone())),
             ("top", Json::Str(p.id.clone())),
             ("tracked", Json::Bool(!c.is_empty())),
@@ -1628,16 +1642,25 @@ fn label(i: &Json) -> String {
 
 /// The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 /// and idea indented under its parent, with * on here's (none if here is
-/// "-"), and how a node follows its parent when it isn't up to date
-/// ([conflict: why], [waiting for ...], [queued] or [behind]).
+/// "-"), how a node follows its parent when it isn't up to date ([conflict:
+/// why], [needs attention: why], [waiting for ...], [queued] or [behind]), and
+/// whether a pull request was rebased here and isn't pushed.
 pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
     // How a node follows its parent, when it isn't up to date.
     fn note(i: &Json) -> String {
+        let sync = match field(i, "rebased") {
+            Some(Json::Bool(true)) => format!("  [{}]", jfield(i, "sync")),
+            _ => String::new(),
+        };
+        follow_note(i) + &sync
+    }
+    fn follow_note(i: &Json) -> String {
         let Some(f) = field(i, "follow").filter(|f| !matches!(f, Json::Null)) else {
             return String::new();
         };
         match (jfield(f, "state").as_str(), jfield(f, "why")) {
             ("conflict", why) => format!("  [conflict: {why}]"),
+            ("pull" | "by hand", why) => format!("  [needs attention: {why}]"),
             ("waiting", why) => format!("  [{why}]"),
             (state, _) => format!("  [{state}]"),
         }
@@ -1792,7 +1815,15 @@ pub fn idea_text(tree: Json, id: Str) -> Result<ResString, String> {
                 or(jfield(i, "mergeable"), "unknown")
             ));
             lines.push(if matches!(field(i, "tracked"), Some(Json::Bool(true))) {
-                format!("ahead:     {}\nbehind:    {}", num("ahead"), num("pull"))
+                let note = match field(i, "rebased") {
+                    Some(Json::Bool(true)) => format!("\nremote:    {}", jfield(i, "sync")),
+                    _ => String::new(),
+                };
+                format!(
+                    "ahead:     {}\nbehind:    {}{note}",
+                    num("ahead"),
+                    num("pull")
+                )
             } else {
                 "remote:    (no upstream)".to_string()
             });

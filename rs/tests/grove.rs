@@ -1459,6 +1459,370 @@ fn a_stopped_rebase_is_still_the_pull_requests() {
     let _ = std::fs::remove_dir_all(&gh);
 }
 
+// A repository whose pull requests grove views and rebases: its bare
+// remote, another clone (someone else's), a fake gh, and grove serving it.
+struct Prs {
+    dir: PathBuf,
+    gh: PathBuf,
+    other: PathBuf,
+    path: String,
+    server: Option<Server>,
+    port: u16,
+    token: String,
+}
+
+impl Prs {
+    fn new(tag: &str) -> Prs {
+        let dir = repo_named(tag);
+        let gh = fake_gh(tag);
+        let (origin, other) = (gh.join("origin.git"), gh.join("other"));
+        git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&dir, &["push", "-qu", "origin", "main"]);
+        git(&dir, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+        let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+        std::fs::write(gh.join("repo-view"), r#"{"nameWithOwner":"o/r"}"#).unwrap();
+        std::fs::write(gh.join("pr-list"), "[]").unwrap();
+        let (server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+        Prs { dir, gh, other, path, server: Some(server), port, token }
+    }
+    fn post(&self, path: &str, body: &str) -> String {
+        call(self.port, "POST", path, &self.token, body).1
+    }
+    fn refresh(&self) -> String {
+        self.post("/api/prs/refresh", "{}")
+    }
+    // Someone else commits file to branch (made at from if it's new) and
+    // pushes it.
+    fn push(&self, branch: &str, from: &str, file: &str, text: &str) {
+        let o = &self.other;
+        git(o, &["fetch", "-q"]);
+        let at = if git(o, &["ls-remote", "--heads", "origin", branch]).is_empty() { from } else { branch };
+        git(o, &["checkout", "-qB", branch, &format!("origin/{at}")]);
+        self.commit(o, file, text);
+        git(o, &["push", "-q", "origin", branch]);
+    }
+    fn commit(&self, wt: &Path, file: &str, text: &str) {
+        std::fs::write(wt.join(file), text).unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", file]);
+    }
+    // What gh says is open: (number, head, base) each.
+    fn open(&self, prs: &[(i64, &str, &str)]) {
+        for (n, head, base) in prs {
+            std::fs::write(self.gh.join(format!("pr-view-{n}")), gh_pr(*n, head, base, "me", "OPEN")).unwrap();
+        }
+        let all: Vec<String> = prs.iter().map(|(n, h, b)| gh_pr(*n, h, b, "me", "OPEN")).collect();
+        std::fs::write(self.gh.join("pr-list"), format!("[{}]", all.join(","))).unwrap();
+    }
+    fn view(&self, n: i64) -> PathBuf {
+        assert_eq!(self.post("/api/prs/view", &format!(r#"{{"number": {n}}}"#)), format!(r#"{{"id":"pr@{n}","ok":true}}"#));
+        self.dir.join(format!(".git/grove/worktrees/pr@{n}"))
+    }
+    // An idea on from with a commit of its own: its id and its worktree.
+    fn idea(&self, name: &str, from: &str) -> (String, PathBuf) {
+        let id = id_of(&self.post("/api/ideas/branch", &format!(r#"{{"from": "{from}", "name": "{name}"}}"#)));
+        let wt = self.dir.join(".git/grove/worktrees").join(&id);
+        self.commit(&wt, &format!("{name}.txt"), name);
+        (id, wt)
+    }
+    fn rev(&self, r: &str) -> String {
+        git(&self.dir, &["rev-parse", r])
+    }
+    // The remote's own head of branch.
+    fn remote(&self, branch: &str) -> String {
+        git(&self.gh.join("origin.git"), &["rev-parse", branch])
+    }
+    // The commits of range, by their subjects, oldest first.
+    fn log(&self, range: &str) -> String {
+        git(&self.dir, &["log", "--reverse", "--format=%s", range]).split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    fn node(&self, id: &str) -> serde_json::Value {
+        let tree: serde_json::Value = serde_json::from_str(&call(self.port, "GET", "/api/ideas", "", "").1).unwrap();
+        tree["ideas"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap_or_else(|| panic!("no {id} in {tree}")).clone()
+    }
+    fn state(&self, name: &str) -> String {
+        follow_in(self.port, name).0
+    }
+}
+
+impl Drop for Prs {
+    fn drop(&mut self) {
+        self.server.take();
+        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(&self.gh);
+    }
+}
+
+/// Viewed pull requests follow HEAD as ideas do, stacked ones and the ideas
+/// on them after them, and nothing is pushed.
+#[test]
+fn pull_requests_follow_without_being_pushed() {
+    let r = Prs::new("grove-prfollow-test");
+    r.push("feat", "main", "p1.txt", "p\n");
+    r.push("feat2", "feat", "s1.txt", "s\n");
+    r.push("busy", "main", "b1.txt", "b\n");
+    r.push("clash", "main", "a.txt", "clash\n");
+    r.push("clash2", "clash", "c2.txt", "c\n");
+    r.push("merged", "main", "m1.txt", "m\n");
+    r.open(&[(7, "feat", "main"), (8, "feat2", "feat"), (9, "busy", "main"), (10, "clash", "main"), (11, "clash2", "clash"), (12, "merged", "main"), (13, "loose", "elsewhere")]);
+    r.push("loose", "main", "l1.txt", "l\n");
+    let wts: Vec<PathBuf> = (7..=13).map(|n| r.view(n)).collect();
+    let (_, on7) = r.idea("on7", "pr@7");
+    let (_, on8) = r.idea("on8", "pr@8");
+    let (_, on9) = r.idea("on9", "pr@9");
+    let (_, on10) = r.idea("on10", "pr@10");
+    r.refresh();
+    for n in 7..=13 {
+        assert_eq!(r.state(&format!("PR {n}")), "", "{n}");
+    }
+    // #9 has changes that aren't committed; #12 has a merge commit.
+    std::fs::write(wts[2].join("wip.txt"), "wip\n").unwrap();
+    git(&wts[5], &["merge", "-q", "--no-ff", "-m", "merge", "origin/busy"]);
+    let branches = ["feat", "feat2", "busy", "clash", "clash2", "merged", "loose"];
+    let remotes: Vec<String> = branches.iter().map(|b| r.remote(b)).collect();
+    let heads: Vec<String> = branches.iter().map(|b| r.rev(b)).collect();
+
+    // Twice, so #8's second rebase is past its first.
+    for up in ["up1.txt", "up2.txt"] {
+        r.push("main", "main", if up == "up1.txt" { "a.txt" } else { up }, "up\n");
+        r.refresh();
+        assert_eq!((r.log("main..feat"), r.log("feat..feat2")), ("p1.txt".into(), "s1.txt".into()));
+        assert_eq!(git(&wts[0], &["status", "--porcelain"]), "");
+        assert_eq!((r.state("PR 7"), r.state("PR 8"), r.state("on7"), r.state("on8")), Default::default());
+        assert_eq!((git(&on7, &["log", "--format=%s", "feat.."]), git(&on8, &["log", "--format=%s", "feat2.."])), ("on7.txt".into(), "on8.txt".into()));
+    }
+    assert!(wts[1].join("up2.txt").exists() && on8.join("up2.txt").exists());
+    assert_eq!(branches.iter().map(|b| r.remote(b)).collect::<Vec<_>>(), remotes, "nothing is pushed");
+    // It says it was rebased here, not that there's something to pull.
+    let n = r.node("pr@7");
+    assert_eq!((n["sync"].as_str(), n["pull"].as_i64(), n["rebased"].as_bool()), (Some("rebased here, not pushed"), Some(0), Some(true)));
+    let env = [("PATH", r.path.as_str()), ("FAKE_GH", r.gh.to_str().unwrap())];
+    let (ok, out) = grove(&r.dir, &env, &["list"]);
+    assert!(ok && out.contains("(feat → main)  [rebased here, not pushed]"), "{out}");
+    let (ok, out) = grove(&r.dir, &env, &["current", "#7"]);
+    assert!(ok && out.contains("\nbehind:    0\nremote:    rebased here, not pushed\n"), "{out}");
+
+    // Busy, in conflict, with a merge commit, or loose: none moved, nor what's
+    // on them; the conflict's subtree is held.
+    for (i, b) in branches.iter().enumerate().skip(2) {
+        assert_eq!(r.rev(b), heads[i], "{b}");
+    }
+    assert_eq!(follow_in(r.port, "PR 9"), ("waiting".into(), "waiting for uncommitted changes".into(), false));
+    assert_eq!(follow_in(r.port, "PR 10"), ("conflict".into(), "conflicts in: a.txt".into(), false));
+    assert_eq!(r.state("PR 11"), "");
+    // Only a person can rebase #12: it needs attention, until it's shown.
+    let (state, why, seen) = follow_in(r.port, "PR 12");
+    assert!(state == "by hand" && why.contains("merge commits") && !seen, "{state}: {why}");
+    // The queue is asked with the agents' token, which its terminals carry.
+    let envs = r.gh.join("env.txt");
+    type_in_terminal(r.port, &r.token, "", &format!("env | grep ^GROVE_TOKEN | sort > {}", envs.display()));
+    let (url, agent) = (format!("http://127.0.0.1:{}", r.port), read_soon(&envs));
+    let agent = agent.trim().trim_start_matches("GROVE_TOKEN=");
+    let live = [env[0], env[1], ("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent)];
+    let (ok, out) = grove(&r.dir, &live, &["list"]);
+    assert!(ok && out.contains("[needs attention: it has merge commits"), "{out}");
+    r.post("/api/ideas/seen", r#"{"id": "pr@12"}"#);
+    r.refresh();
+    assert!(follow_in(r.port, "PR 12").2);
+    assert_eq!(r.state("PR 13"), "");
+    assert!(!on9.join("up2.txt").exists() && !on10.join("up2.txt").exists());
+
+    // Freed, #9 follows, and the idea on it.
+    std::fs::remove_file(wts[2].join("wip.txt")).unwrap();
+    r.refresh();
+    assert_eq!((r.log("main..busy"), r.state("PR 9"), r.state("on9")), ("b1.txt".into(), "".into(), "".into()));
+    assert!(on9.join("up2.txt").exists());
+    // #10 resolved by hand: the pull request and the idea on it follow.
+    let (ok, _) = grove(&wts[3], &env, &["rebase"]);
+    assert!(!ok);
+    std::fs::write(wts[3].join("a.txt"), "both\n").unwrap();
+    git(&wts[3], &["add", "a.txt"]);
+    let (ok, out) = grove(&wts[3], &env, &["rebase", "--continue"]);
+    assert!(ok, "{out}");
+    r.refresh();
+    assert_eq!((r.state("PR 10"), r.log("main..clash"), r.log("clash..clash2"), r.state("on10")), ("".into(), "a.txt".into(), "c2.txt".into(), "".into()));
+    assert!(on10.join("up2.txt").exists());
+
+    // No longer viewed, a branch rebased here can be viewed again as it is.
+    let head = r.rev("clash2");
+    assert!(r.post("/api/prs/unview", r#"{"id": "pr@11"}"#).contains(r#""ok":true"#));
+    r.view(11);
+    assert_eq!(r.rev("clash2"), head);
+
+    // Pushed, it replaces what it was rebased from.
+    assert_eq!(r.post("/api/prs/push", r#"{"id": "pr@7"}"#), r#"{"message":"pushed 3 commits, replacing 1 (it was rebased)","ok":true}"#);
+    assert_eq!((r.remote("feat"), r.node("pr@7")["sync"].as_str()), (r.rev("feat"), Some("")));
+}
+
+/// A pull request stacked on one rebased before grove recorded anything of
+/// either replays only its own commits, as does one rebased by hand.
+#[test]
+fn a_stacked_pull_request_replays_only_its_own_commits() {
+    let r = Prs::new("grove-prfork-test");
+    r.push("feat", "main", "p1.txt", "p\n");
+    r.push("feat2", "feat", "s1.txt", "s\n");
+    r.open(&[(7, "feat", "main"), (8, "feat2", "feat")]);
+    let (wt7, wt8) = (r.view(7), r.view(8));
+    // No refresh yet, so nothing's recorded: #7 is rebased by hand with git.
+    r.push("main", "main", "up1.txt", "up\n");
+    git(&r.dir, &["pull", "-q"]);
+    git(&wt7, &["rebase", "-q", "main"]);
+    r.refresh();
+    assert_eq!((r.log("main..feat"), r.log("feat..feat2")), ("p1.txt".into(), "s1.txt".into()));
+    // #7 gains a commit here and is amended: the old one isn't #8's.
+    r.commit(&wt7, "p2.txt", "p\n");
+    r.refresh();
+    assert_eq!(r.log("feat..feat2"), "s1.txt");
+    std::fs::write(wt7.join("p2.txt"), "amended\n").unwrap();
+    git(&wt7, &["commit", "-qa", "--amend", "-m", "p2-again"]);
+    r.refresh();
+    assert_eq!((r.log("main..feat2"), r.state("PR 8")), ("p1.txt p2-again s1.txt".into(), "".into()));
+    assert_eq!(std::fs::read_to_string(wt8.join("p2.txt")).unwrap(), "amended\n");
+    // Rebased by hand through grove too.
+    r.push("main", "main", "up2.txt", "up\n");
+    git(&r.dir, &["pull", "-q"]);
+    assert!(r.post("/api/ideas/rebase", r#"{"id": "pr@7"}"#).contains(r#""ok":true"#));
+    assert_eq!(r.log("main..feat2"), "p1.txt p2-again s1.txt");
+    // Moved on GitHub onto main, with #7 not merged, #8 keeps all it has.
+    r.open(&[(7, "feat", "main"), (8, "feat2", "main")]);
+    r.push("main", "main", "up3.txt", "up\n");
+    r.refresh();
+    assert_eq!((r.log("main..feat2"), r.state("PR 8")), ("p1.txt p2-again s1.txt".into(), "".into()));
+}
+
+/// Commits someone else pushed to a pull request rebased here hold it, are
+/// never pushed over, and are pulled in past the rebase.
+#[test]
+fn others_commits_are_never_pushed_over() {
+    let r = Prs::new("grove-prunseen-test");
+    r.push("feat", "main", "p1.txt", "p\n");
+    r.open(&[(7, "feat", "main")]);
+    let wt = r.view(7);
+    let (_, on7) = r.idea("on7", "pr@7");
+    r.push("main", "main", "up1.txt", "up\n");
+    r.refresh();
+    let before = r.rev("feat");
+    assert_ne!(before, r.remote("feat"));
+
+    // Pushed to since: refused, before a fetch saw it and after.
+    r.push("feat", "feat", "theirs.txt", "t\n");
+    let theirs = r.remote("feat");
+    let refused = |p: String| assert!(p.contains("commits this one never had") && p.contains("pull them first") && r.remote("feat") == theirs, "{p}");
+    refused(r.post("/api/prs/push", r#"{"id": "pr@7"}"#));
+    r.push("main", "main", "up2.txt", "up\n");
+    r.refresh();
+    refused(r.post("/api/prs/push", r#"{"id": "pr@7"}"#));
+    // Held: neither it nor the idea on it follows main.
+    assert_eq!((r.state("PR 7"), r.rev("feat")), ("pull".into(), before));
+    assert_eq!(follow_in(r.port, "PR 7").1, "GitHub has commits this branch never had: pull them");
+    assert_eq!(r.node("pr@7")["sync"], "rebased here, not pushed, 1 to pull");
+    assert!(!on7.join("up2.txt").exists());
+
+    // Pulled, it has their commit, and follows main again at once.
+    let p = r.post("/api/prs/pull", r#"{"id": "pr@7"}"#);
+    assert!(p.contains("pulled 1 new commits"), "{p}");
+    assert_eq!((r.log("main..feat"), r.state("PR 7"), r.state("on7")), ("p1.txt theirs.txt".into(), "".into(), "".into()));
+    assert!(on7.join("up2.txt").exists() && on7.join("theirs.txt").exists());
+
+    // With a commit of its own here, only their new ones are replayed.
+    r.commit(&wt, "mine.txt", "m\n");
+    r.push("feat", "feat", "theirs2.txt", "t\n");
+    let p = r.post("/api/prs/pull", r#"{"id": "pr@7"}"#);
+    assert!(p.contains("pulled 1 new commits, replayed onto the ones here"), "{p}");
+    assert_eq!((r.log("main..feat"), r.state("PR 7")), ("p1.txt theirs.txt mine.txt theirs2.txt".into(), "".into()));
+    assert!(r.post("/api/prs/pull", r#"{"id": "pr@7"}"#).contains("nothing to pull"));
+    // One that conflicts with it leaves it as it was.
+    let mine = r.rev("feat");
+    r.push("feat", "feat", "mine.txt", "theirs\n");
+    let p = r.post("/api/prs/pull", r#"{"id": "pr@7"}"#);
+    assert!(p.contains("don't replay onto this branch"), "{p}");
+    assert_eq!((r.rev("feat"), git(&wt, &["status", "--porcelain"])), (mine.clone(), "".into()));
+    // Taken back by a force-push: it isn't guessed at.
+    git(&r.other, &["reset", "-q", "--hard", "HEAD~2"]);
+    r.commit(&r.other, "rewritten.txt", "r\n");
+    git(&r.other, &["push", "-qf", "origin", "feat"]);
+    let p = r.post("/api/prs/pull", r#"{"id": "pr@7"}"#);
+    assert!(p.contains("was rewritten (force-pushed)"), "{p}");
+    assert!(r.post("/api/prs/push", r#"{"id": "pr@7"}"#).contains("commits this one never had"));
+    r.refresh();
+    assert_eq!((r.rev("feat"), r.state("PR 7")), (mine, "pull".into()));
+}
+
+/// A stacked pull request merged on GitHub into one that was rebased here:
+/// the merge is brought in like any new commits, and its ideas follow.
+#[test]
+fn a_stacked_merge_reaches_a_rebased_parent() {
+    for (tag, own, conflict) in [("plain", false, false), ("own", true, false), ("stuck", true, true)] {
+        let r = Prs::new(&format!("grove-prstack-{tag}-test"));
+        r.push("feat", "main", "p1.txt", "p\n");
+        r.push("feat2", "feat", "s1.txt", "s\n");
+        r.open(&[(7, "feat", "main"), (8, "feat2", "feat")]);
+        let wt7 = r.view(7);
+        r.view(8);
+        let (on8, on8_wt) = r.idea("on8", "pr@8");
+        r.push("main", "main", "up1.txt", "up\n");
+        r.refresh();
+        if own {
+            r.commit(&wt7, if conflict { "s1.txt" } else { "mine.txt" }, "m\n");
+        }
+        // #8 is squashed into feat on GitHub.
+        r.push("feat", "feat", "s1.txt", "s\n");
+        git(&r.other, &["commit", "-q", "--amend", "-m", "squash8"]);
+        git(&r.other, &["push", "-qf", "origin", "feat"]);
+        r.open(&[(7, "feat", "main")]);
+        std::fs::write(r.gh.join("pr-view-8"), gh_pr(8, "feat2", "feat", "me", "MERGED")).unwrap();
+        let said = r.refresh();
+        assert!(said.contains("#8 (PR 8) was merged into feat; its idea moved to #7"), "{tag}: {said}");
+        assert_eq!(idea_in(r.port, "on8").4, "pr@7");
+        assert!(r.node("pr@7")["agent"].is_null() && r.node(&on8)["agent"].is_null(), "{tag}: nothing's flagged");
+        if conflict {
+            // It can't come in: #7 is held, and what's on it.
+            assert!(said.contains("#7 waits, and the ideas on it, until it's pulled"), "{said}");
+            assert_eq!((r.state("PR 7"), r.log("main..feat"), r.state("on8")), ("pull".into(), "p1.txt s1.txt".into(), "queued".into()));
+            continue;
+        }
+        assert_eq!(r.log("main..feat"), if own { "p1.txt mine.txt squash8" } else { "p1.txt squash8" }, "{tag}");
+        assert_eq!((r.state("PR 7"), r.state("on8")), Default::default());
+        assert_eq!(r.log(&format!("feat..idea/{on8}")), "on8.txt");
+        assert!(on8_wt.join("up1.txt").exists());
+    }
+}
+
+/// A pull request that was only rebased here merges without being pushed;
+/// one with commits of its own doesn't. What's stacked on it keeps to its own
+/// commits, squash or not.
+#[test]
+fn merging_one_that_was_only_rebased() {
+    let r = Prs::new("grove-prmerge-test");
+    r.push("feat", "main", "p1.txt", "p\n");
+    r.push("feat2", "feat", "s1.txt", "s\n");
+    r.open(&[(7, "feat", "main"), (8, "feat2", "feat")]);
+    let wt7 = r.view(7);
+    r.view(8);
+    r.push("main", "main", "up1.txt", "up\n");
+    r.refresh();
+    let remote = r.remote("feat");
+    assert!(r.post("/api/prs/merge-info", r#"{"id": "pr@7"}"#).contains(r#""unpushed":0"#));
+    r.commit(&wt7, "mine.txt", "m\n");
+    assert!(r.post("/api/prs/merge-info", r#"{"id": "pr@7"}"#).contains(r#""unpushed":3"#));
+    let m = r.post("/api/prs/merge", r#"{"id": "pr@7"}"#);
+    assert!(m.contains("has commits here that aren't pushed"), "{m}");
+    git(&wt7, &["reset", "-q", "--hard", "HEAD~1"]);
+    // gh squashes it into main, and moves #8 there.
+    let o = r.other.display();
+    std::fs::write(r.gh.join("pr-merge-7.sh"), format!("cd {o} && git fetch -q && git checkout -qB main origin/main && git merge -q --squash origin/feat && git commit -qm squash7 && git push -q origin main\n")).unwrap();
+    std::fs::write(r.gh.join("pr-edit-8"), "").unwrap();
+    r.open(&[(8, "feat2", "feat")]);
+    let m = r.post("/api/prs/merge", r#"{"id": "pr@7", "method": "squash"}"#);
+    assert!(m.contains("merged #7 (squash) on GitHub: #7 (PR 7) was merged into main"), "{m}");
+    assert_ne!(remote, "");
+    assert_eq!(r.log("main~1..main"), "squash7");
+    r.open(&[(8, "feat2", "main")]);
+    r.refresh();
+    assert_eq!((r.log("main..feat2"), r.state("PR 8")), ("s1.txt".into(), "".into()));
+}
+
 /// The map's layout in the page (#45): each parent's children in its own
 /// slice of the next ring, ordered by depth, laid out the same way every
 /// time. It's JavaScript, so grove_map.js checks it with node; without node
@@ -2511,6 +2875,14 @@ fn a_running_turn_holds_the_rebase() {
     let m = make("M");
     let (t, p, s, x) = (make("T"), make("P"), make("S"), make("X"));
     let (q, r, u) = (make("Q"), make("R"), make("U"));
+    // V, a viewed pull request, with a turn running in its worktree.
+    git(&dir, &["branch", "-q", "viewed", "main"]);
+    git(&dir, &["worktree", "add", "-q", wt("pr@7").to_str().unwrap(), "viewed"]);
+    std::fs::write(wt("pr@7").join("v.txt"), "v\n").unwrap();
+    git(&wt("pr@7"), &["add", "."]);
+    git(&wt("pr@7"), &["commit", "-qm", "v"]);
+    std::fs::create_dir_all(common.join("grove/prs")).unwrap();
+    std::fs::write(common.join("grove/prs/7.toml"), "number = 7\nname = \"V\"\nhead = \"viewed\"\nbase = \"main\"\nbranch = \"viewed\"\n").unwrap();
     let (_server, port, token) = serve(&dir, &[]);
     let post = |path: &str, body| post_json(port, &token, path, body);
     let start = |id: &str, agent: &str, text: &str| {
@@ -2541,6 +2913,10 @@ fn a_running_turn_holds_the_rebase() {
     }
     assert_eq!(qs.rsplit('-').next(), rs.rsplit('-').next(), "one process");
 
+    let vs = start("pr@7", "fake", "wait");
+    assert_eq!(status_soon(port, "pr@7", "working").0, "working");
+    let v_head = git(&dir, &["rev-parse", "viewed"]);
+
     // HEAD moves: none of them is rebased under its turn.
     let names = [("T", &t), ("P", &p), ("S", &s), ("X", &x), ("Q", &q), ("R", &r)];
     let head = |id: &str| git(&dir, &["rev-parse", &format!("idea/{id}")]);
@@ -2551,6 +2927,8 @@ fn a_running_turn_holds_the_rebase() {
     let stands: Vec<_> = names.iter().map(|(n, id)| (*n, follow_in(port, n), wt(id).join("idea-M.txt").exists())).collect();
     assert_eq!(stands, names.iter().map(|(n, _)| (*n, held.clone(), false)).collect::<Vec<_>>());
     assert_eq!(names.iter().map(|(_, id)| head(id)).collect::<Vec<_>>(), before);
+
+    assert_eq!((follow_in(port, "V"), git(&dir, &["rev-parse", "viewed"])), (held.clone(), v_head));
 
     // U follows at once: the turns on its agent's process are the others'.
     assert_eq!(follow_in(port, "U"), (String::new(), String::new(), false));
@@ -2564,6 +2942,9 @@ fn a_running_turn_holds_the_rebase() {
     };
     post("/api/acp/cancel", json!({"idea": t, "agent": "fake", "session": ts}));
     freed("T", &t);
+    post("/api/acp/cancel", json!({"idea": "pr@7", "agent": "fake", "session": vs}));
+    soon("V is rebased", &|| follow_in(port, "V") == (String::new(), String::new(), false));
+    assert!(wt("pr@7").join("idea-M.txt").exists() && wt("pr@7").join("v.txt").exists());
     assert_eq!(follow_in(port, "P"), held);
     post("/api/acp/permission", json!({"idea": p, "agent": "fake", "session": ps, "id": ask, "option": "allow"}));
     freed("P", &p);
@@ -2694,15 +3075,17 @@ fn following_head_rebases_outwards() {
     assert_eq!(std::fs::read_to_string(wt(&w).join("wip.txt")).unwrap(), "not yet\n");
     assert_eq!(follow_in(port, "G"), ("waiting".into(), "waiting for the agent to finish".into(), false));
     assert_eq!(head(&format!("idea/{g}")), g_head);
-    // The pull requests aren't moved, but each is tested against HEAD: P7
-    // would conflict, P8 is only behind.
+    // The pull requests follow as the ideas do: P7 conflicts, so it stays;
+    // P8 is rebased, here.
     assert_eq!(follow_in(port, "P7"), ("conflict".into(), "conflicts in: a.txt".into(), false));
-    assert_eq!(follow_in(port, "P8"), ("behind".into(), "behind main: a pull request isn't rebased automatically; rebase it onto main and push it".into(), false));
-    assert_eq!((head("feature"), head("other")), pr_heads);
+    assert_eq!(follow_in(port, "P8"), none());
+    assert_eq!(head("feature"), pr_heads.0);
+    assert_ne!(head("other"), pr_heads.1);
+    assert_eq!(git(&dir, &["log", "--format=%s", "main..other"]), "other");
     // As the command line lists it, and in --json.
     let (ok, list) = grove(&dir, &env, &["list"]);
     assert!(ok && list.contains("C  [conflict: conflicts in: a.txt]") && list.contains("W  [waiting for uncommitted changes]"), "{list}");
-    assert!(list.contains("(feature → main)  [conflict: conflicts in: a.txt]") && list.contains("(other → main)  [behind]"), "{list}");
+    assert!(list.contains("(feature → main)  [conflict: conflicts in: a.txt]") && list.contains("(other → main)\n"), "{list}");
     let (ok, json) = grove(&dir, &env, &["list", "--json"]);
     assert!(ok && json.contains(r#""follow":{"seen":false,"state":"conflict","why":"conflicts in: a.txt"}"#), "{json}");
     // Merging C is refused before anything is tried, naming the conflict.
@@ -2798,6 +3181,14 @@ exec /usr/bin/git "$@"
     let a = make("A", "idea-a.txt", "a\n");
     let c = make("C", "a.txt", "c\n");
     let g = make("G", "idea-g.txt", "g\n");
+    // V, a viewed pull request with no worktree yet, clean on top of it.
+    git(&dir, &["checkout", "-qb", "viewed"]);
+    std::fs::write(dir.join("v.txt"), "v\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "v"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    std::fs::create_dir_all(common.join("grove/prs")).unwrap();
+    std::fs::write(common.join("grove/prs/7.toml"), "number = 7\nname = \"V\"\nhead = \"viewed\"\nbase = \"main\"\nbranch = \"viewed\"\n").unwrap();
     let path = format!("{}:/usr/bin:/bin", bin.display());
     fake_agents(&common, &["fake"]);
     let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path))]);
@@ -2812,6 +3203,8 @@ exec /usr/bin/git "$@"
     assert!(calls.contains("merge-tree\n") && calls.contains("rebase\n"), "{calls}");
     assert_eq!(follow_in(port, "A"), (String::new(), String::new(), false));
     assert_eq!(std::fs::read_to_string(wt(&a).join("a.txt")).unwrap(), "m\n");
+    assert_eq!(follow_in(port, "V"), (String::new(), String::new(), false));
+    assert_eq!(git(&dir, &["log", "--format=%s", "main..viewed"]), "v");
     assert_eq!(follow_in(port, "C"), ("conflict".into(), "rebasing onto its parent conflicts".into(), false));
     assert_eq!(git(&wt(&c), &["status", "--porcelain"]), "");
     assert_eq!(std::fs::read_to_string(wt(&c).join("a.txt")).unwrap(), "c\n");

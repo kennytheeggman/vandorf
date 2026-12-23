@@ -130,7 +130,7 @@ proc RebaseIdea(s: { repo: Repo, idea: Idea, keep: bool }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	Rebase switch {
-		Ok(_) -> SetFork(s = { repo = RebaseIdea.s.repo, idea = RebaseIdea.s.idea, dir = UnwrapR2(r = IdeaWorktree), head = UnwrapR2(r = ParentHead) }),
+		Ok(_) -> SetFork(s = { repo = RebaseIdea.s.repo, idea = RebaseIdea.s.idea, dir = UnwrapR2(r = IdeaWorktree), head = UnwrapR2(r = ParentHead), from = UnwrapR2(r = Head) }),
 		Err(_) -> switch {
 			(RebaseIdea.s.keep) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = RebaseIdea.s.idea.id, open = false, run = "")) as Stopped,
 			else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rebase", "--abort"]) as Abort
@@ -146,15 +146,27 @@ proc RebaseIdea(s: { repo: Repo, idea: Idea, keep: bool }): Res<string> {
 
 // Records where an idea meets its parent's head, after a rebase: the fork
 // in its metadata and its base (refs/worktree/base). The idea's parent, as
-// resolved, is recorded too.
-proc SetFork(s: { repo: Repo, idea: Idea, dir: string, head: string }): Res<string> {
+// resolved, is recorded too. For a pull request rebased from its head from,
+// also whether what it has now is only a rebase (RebasedPr).
+proc SetFork(s: { repo: Repo, idea: Idea, dir: string, head: string, from: string }): Res<string> {
 	SetFork -> Grove.Git(dir = this.s.dir, args = ["merge-base", this.s.head, "HEAD"]);
 	Grove.Git switch {
 		Ok(base) -> Grove.Git(dir = SetFork.s.dir, args = ["update-ref", "refs/worktree/base", base]) as SetBase,
 		Err(e) -> id(Err(e))
 	};
 	SetBase switch {
-		Ok(_) -> LoadIdea(s = { repo = SetFork.s.repo, id = SetFork.s.idea.id }),
+		Ok(_) -> switch {
+			(IsPrId(id = SetFork.s.idea.id)) -> Grove.Git(dir = SetFork.s.dir, args = ["rev-parse", "HEAD"]) as Now,
+			else -> LoadIdea(s = { repo = SetFork.s.repo, id = SetFork.s.idea.id })
+		},
+		Err(e) -> id(Err(e))
+	};
+	Now switch {
+		Ok(_) -> LoadPr(s = { repo = SetFork.s.repo, id = SetFork.s.idea.id }),
+		Err(e) -> id(Err(e))
+	};
+	LoadPr switch {
+		Ok(p) -> SavePr(s = { repo = SetFork.s.repo, pr = RebasedPr(p = p, parent = SetFork.s.idea.parent, fork = UnwrapR2(r = Grove.Git), from = SetFork.s.from, now = UnwrapR2(r = Now)) }),
 		Err(e) -> id(Err(e))
 	};
 	LoadIdea switch {
@@ -299,7 +311,8 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 
 // Rebases a viewed pull request's local branch onto its parent's head (HEAD's
 // commit, or the pull request whose branch its base is), in its worktree,
-// replaying the commits its parent hasn't. Refuses one that hangs from HEAD
+// replaying the commits past its fork (SettleFork) as an idea's are
+// (RebaseIdea). Refuses one that hangs from HEAD
 // only loosely, one with a rebase in progress already (so that one isn't
 // undone), and one with changes that aren't committed. On a conflict,
 // undoes the rebase and fails, or with keep leaves it stopped there to
@@ -318,32 +331,15 @@ proc RebasePr(s: { repo: Repo, id: string, keep: bool }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	Attached switch {
-		Ok(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["status", "--porcelain"]) as Dirty,
+		Ok(_) -> SettleFork(s = { repo = RebasePr.s.repo, f = UnwrapForest(r = LoadForest), id = RebasePr.s.id }),
 		Err(_) -> id(Err(GroveErr(msg = "finish or abort the stopped rebase first")))
 	};
-	Dirty switch {
-		Ok(out) -> switch {
-			(out != "") -> id(Err(GroveErr(msg = "it has changes that aren't committed"))),
-			else -> NodeHead(s = { repo = RebasePr.s.repo, id = PrParentOf(prs = UnwrapForest(r = LoadForest).prs, main = UnwrapForest(r = LoadForest).main, id = RebasePr.s.id) })
-		},
-		Err(e) -> id(Err(e))
+	SettleFork -> id(PrAsIdea(p = this)) as Node;
+	Node -> RebaseIdea(s = { repo = RebasePr.s.repo, idea = { ..Node, parent = PrParentOf(prs = UnwrapForest(r = LoadForest).prs, main = UnwrapForest(r = LoadForest).main, id = Node.id), fork = SettleFork.fork }, keep = RebasePr.s.keep });
+	RebaseIdea switch {
+		(OkOr(r = this, d = "") == "rebased") -> id(Ok("rebased (push it to update the pull request)")),
+		else -> id(RebaseIdea)
 	};
-	NodeHead switch {
-		Ok(h) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["merge-base", "--is-ancestor", h, "HEAD"]) as Based,
-		Err(e) -> id(Err(e))
-	};
-	Based switch {
-		Ok(_) -> id(Ok("up to date")),
-		Err(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rebase", "--quiet", UnwrapR2(r = NodeHead)]) as Rebase
-	};
-	Rebase switch {
-		Ok(_) -> id(Ok("rebased (push it to update the pull request)")),
-		Err(_) -> switch {
-			(RebasePr.s.keep) -> id(Err(GroveErr(msg = "the rebase stopped on a conflict in " + UnwrapR2(r = IdeaWorktree) + ": resolve it, git add the files, and run grove rebase --continue (or git rebase --abort to give up)"))),
-			else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rebase", "--abort"]) as Abort
-		}
-	};
-	Abort -> id(Err(GroveErr(msg = "rebasing onto its parent conflicts")));
 }
 
 // Rebases one idea onto its parent's head (RebaseIdea), or a pull request
@@ -397,7 +393,7 @@ proc ContinueRebase(s: { repo: Repo, id: string }): Res<string> {
 		Err(e) -> id(Err(GroveErr(msg = "the rebase can't go on yet: " + e.msg)))
 	};
 	ParentHead switch {
-		Ok(h) -> SetFork(s = { repo = ContinueRebase.s.repo, idea = UnwrapIdea(r = ResolvedIdea), dir = UnwrapR2(r = IdeaWorktree), head = h }),
+		Ok(h) -> SetFork(s = { repo = ContinueRebase.s.repo, idea = UnwrapIdea(r = ResolvedIdea), dir = UnwrapR2(r = IdeaWorktree), head = h, from = "" }),
 		Err(e) -> id(Err(e))
 	};
 	SetFork switch {
@@ -502,7 +498,7 @@ proc RebaseRoute(req: HttpRequest): HttpResponse {
 	RebaseOne switch {
 		Ok(_) -> AfterRebase(s = W),
 		Err(_) -> switch {
-			(W.id == "" || IsPrId(id = W.id)) -> id(0) as Told,
+			(W.id == "") -> id(0) as Told,
 			else -> RebaseFailed(s = W)
 		}
 	};

@@ -100,8 +100,9 @@ func Typed(run: string): string = "grove_leaf.rs:typed";
 func WithTerminal(xs: []Section, term: int): []Section = "grove_leaf.rs:with_terminal";
 // The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 // and idea indented under its parent, with * on here's (none if here is
-// "-"), and how a node follows its parent when it isn't up to date
-// ([conflict: why], [waiting for ...], [queued] or [behind]).
+// "-"), how a node follows its parent when it isn't up to date ([conflict:
+// why], [needs attention: why], [waiting for ...], [queued] or [behind]), and
+// whether a pull request was rebased here and isn't pushed.
 func TreeText(tree: Json, here: string): string = "grove_leaf.rs:tree_text";
 // A node of the tree (TreeJson) as text: its id, name, branch and worktree;
 // for a pull request its number, base, checks, review, mergeability and how
@@ -714,7 +715,8 @@ proc CliOpenPr(s: { repo: Repo, a: CliArgs }): Res<Said> {
 }
 
 // `grove push` and `grove pull`: the pull request here's branch (PushPr,
-// PullPr), then tells grove.
+// PullPr), then tells grove, which after a pull queues the ideas on it
+// (AfterRebase).
 proc CliPushPull(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliPushPull -> Target(s = this.s);
 	Target switch {
@@ -728,7 +730,10 @@ proc CliPushPull(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	PushPr -> id(this) as Done;
 	PullPr -> id(this) as Done;
 	Done switch {
-		Ok(_) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = UnwrapR2(r = Target), open = false, run = "")),
+		Ok(_) -> switch {
+			(CliPushPull.s.a.cmd == "pull") -> Grove.Notify(path = "/api/agent/notify", body = RebaseNotice(idea = UnwrapR2(r = Target))),
+			else -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = UnwrapR2(r = Target), open = false, run = ""))
+		},
 		Err(e) -> id(Err(e))
 	};
 	Grove.Notify -> id(Says(r = Ok(ToldText(done = UnwrapR2(r = Done), notified = this)), key = "id", value = UnwrapR2(r = Target)));

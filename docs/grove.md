@@ -75,8 +75,9 @@ starts with no sections. That takes a few seconds; the
 picker stays open, its View button spinning, until the node is there, and
 says why if it can't be. A branch of the repository's own, not yet a local
 branch, is fetched from HEAD's remote and checked out by git, tracking the
-remote branch; a fork's branch, or one that's a local branch already, is
-checked out by `gh pr checkout`, which asks GitHub for it again.
+remote branch; a local branch that was rebased here and not pushed is
+checked out as it is; a fork's branch, or any other that's a local branch
+already, is checked out by `gh pr checkout`, which asks GitHub for it again.
 
 **Stop viewing** one by right-clicking it. It discards the ideas on it, as
 discarding does, so the tree asks first, listing them, and nothing changes
@@ -117,6 +118,10 @@ and shows its checks, review and mergeability, with:
 
 It can't be merged while it's a draft, while it conflicts with its base, or
 with commits here that aren't pushed; failing checks need the override.
+A branch that was only rebased here (see
+[Following HEAD's upstream](#following-heads-upstream)) has nothing GitHub
+hasn't, so it can be merged without pushing it: GitHub merges the commits
+it has.
 grove runs `gh pr merge <n> --<method>`, then moves the open pull requests
 stacked on it (those into its head branch) onto its base, with `gh pr edit
 <n> --base <base>`, and the pull request then goes as below. Its branch is
@@ -126,8 +131,22 @@ and on the remote, and grove says which, so they stay open. The message says
 which moved, such as `#8 now merges into main`.
 
 Its branch is **pushed** and **pulled** from its menu (or `grove push`,
-`grove pull`): pulling only fast-forwards, and pushing after a rebase
-forces, with a lease. **Rebase onto <parent>** replays its branch onto its
+`grove pull`); grove never pushes it by itself. For each, grove records the
+last head of the remote branch whose commits the local one has:
+
+- **Pushing** after a rebase replaces the remote branch, with a lease on
+  that very commit. If someone else has pushed since, it's refused: pull
+  first.
+- **Pulling** fast-forwards. A branch that was only rebased here moves to
+  the remote branch's head instead, and the queue rebases it again. One with
+  commits of its own as well gets just the new ones, replayed onto it (then
+  pushing replaces the remote branch); if they conflict, it's left as it
+  was. If the remote branch was itself force-pushed, grove can't tell what's
+  new, so it refuses and says how to take it.
+
+The tooltip, `grove list` and `grove current` say when a branch was
+**rebased here, not pushed**, rather than count its old commits as ones to
+pull. **Rebase onto <parent>** replays its branch onto its
 parent's head, HEAD's or the pull request's it's stacked on.
 
 ### When a pull request goes
@@ -135,14 +154,18 @@ parent's head, HEAD's or the pull request's it's stacked on.
 A viewed pull request merged on GitHub, by grove or anyone, goes the next
 time grove sees it: its node goes (it has no history on the map), its
 worktree closes if grove made it, and its terminals stop. grove fetches,
-and its parent's branch fast-forwards to its remote branch, in the parent's
-worktree; HEAD's, when its base is HEAD's branch. Its ideas move onto that
+and its parent's branch follows its remote branch, in the parent's
+worktree: HEAD's fast-forwards, when its base is HEAD's branch; the pull
+request's it was stacked on takes the commits the merge put there, as
+pulling it would, even if it was rebased here. Its ideas move onto that
 parent and are queued to be rebased onto it, past its commits, even after a
 squash, as any move is (see
 [Following HEAD's upstream](#following-heads-upstream)). If
-the parent can't fast-forward (it has commits of its own, or changes in the
+HEAD can't fast-forward (it has commits of its own, or changes in the
 way), it's flagged for attention instead, and the ideas move without a
-rebase, flagged too. A pull request stacked on the merged one moves with
+rebase, flagged too. If a pull request can't take the new commits (it's
+busy, or they conflict), it waits until it's pulled, and the ideas on it
+with it. A pull request stacked on the merged one moves with
 its base: merged by grove, it's retargeted onto the merged one's base before
 the branch is deleted (see [Merging one](#merging-one)), and hangs from the
 new base as soon as the merge is done; merged elsewhere, it's up to GitHub,
@@ -203,7 +226,8 @@ common git directory (`git rev-parse --git-common-dir`), under `grove/`:
 ```
 grove/root.toml           HEAD's name and sections
 grove/prs/<number>.toml   a viewed pull request: its details from gh, its
-                          local branch, name and sections
+                          local branch, fork point and last remote head,
+                          name and sections
 grove/ideas/<id>.toml     an idea: name, parent, fork point, sections
 grove/worktrees/<id>/     ideas' worktrees, and pull requests' that grove
                           made (pr@<number>)
@@ -275,13 +299,24 @@ nothing below it moves, and HEAD shows why (a yellow ring while it waits
 for the changes, red when it has diverged). A detached HEAD, or a branch
 with no upstream, follows nothing.
 
-Viewed pull requests' branches aren't moved: they're shared on GitHub, so
-they're pulled (`grove pull`), rebased (**Rebase onto <parent>**) and
-pushed by hand. Each run of the queue still tests every one against its
-parent's head with `git merge-tree`, so one that's behind shows it (a gray
-dotted edge), and one that would conflict is marked as an idea's conflict
-is (a red broken edge and a red node, naming the files), until it's
-rebased or either side moves. Its ideas follow its branch regardless.
+Viewed pull requests follow their parents (HEAD, or the one they're stacked
+on) by the same rules as ideas, before the ideas on them: they wait until
+they're idle, and a conflict holds them and what's on them. Only the local
+branch moves: **nothing is pushed** until you push it. Each run of the queue
+takes every one that's behind. grove records the parent's commit each is
+built on, so one stacked on a branch that was itself rebased replays only
+its own commits; one moved onto another base on GitHub keeps all of them,
+unless the one it was on was merged. Some aren't moved:
+
+- one whose remote branch has commits the local one never had (someone
+  else's, say) is held, and what's on it, until you pull it: it needs
+  attention, in red as a conflict does;
+- one with merge commits past its fork, which a rebase would flatten, losing
+  what they resolved: it needs attention, likewise, until you rebase it by
+  hand;
+- one whose branch is HEAD's: it shows as behind. The ideas on it, and on one
+  with merge commits, follow their branches all the same;
+- one whose base isn't HEAD's branch or a viewed pull request's.
 
 When something moves, its ideas are rebased outwards along the tree, one
 level at a time. There are no checks on a timer: events put ideas in a
@@ -331,7 +366,7 @@ instead, and the rebase undone on a conflict.
   There are no labels: hover any node for its tooltip: its name, status,
   branch and head; for a pull request `#42` and its title, author, head →
   base, checks, review, mergeability and how many commits there are to push
-  or pull; for HEAD and a pull request, which ideas were merged into it.
+  or pull, or that it was rebased here; for HEAD and a pull request, which ideas were merged into it.
   Click a node to show it: it and its line back to HEAD are highlighted,
   and the map pans only if the node is off screen. The map never turns.
   Double-clicking the map, or the target button, sees the whole map again.
@@ -382,9 +417,9 @@ instead, and the rebase undone on a conflict.
   blue node with an outer arc for its checks: green passing, red failing,
   amber pending, none without checks; a draft's node is hollow and dashed.
 
-  How an idea follows its parent (see
+  How an idea or a pull request follows its parent (see
   [Following HEAD's upstream](#following-heads-upstream)) shows on the edge
-  to it; only a conflict also marks the node:
+  to it; what needs someone also marks the node:
 
   | State | Edge | Node |
   |---|---|---|
@@ -392,6 +427,8 @@ instead, and the rebase undone on a conflict.
   | Behind, in the queue | gray, dotted | as usual |
   | Behind, waiting for it to be idle | yellow, broken | as usual |
   | Behind, conflict | red, broken | red |
+  | A pull request with commits on GitHub to pull first | red, broken | red |
+  | A pull request behind, to rebase by hand (it has merge commits) | red, broken | red |
 
   A red node needs attention, as an agent's amber does, and turns a quieter
   red once someone has shown it, until the conflict changes; a rebase
@@ -401,7 +438,8 @@ instead, and the rebase undone on a conflict.
   when it has diverged from its upstream, and has a yellow ring while
   changes are in the way of its fast-forward. The tooltip says why in
   words: "waiting for the agent to finish", "waiting for uncommitted
-  changes", "conflicts in: a.rs, b.rs", "HEAD has diverged from
+  changes", "conflicts in: a.rs, b.rs", "GitHub has commits this branch never had: pull
+  them", "HEAD has diverged from
   origin/dev". A gray dashed edge is a pull request whose base isn't
   viewed.
 - **Sections** (right): under a slim bar with the shown node's name, its
@@ -717,9 +755,10 @@ and says which nodes are new.
 exit status 1. In the tree, each node's `follow` is how it follows its
 parent: `null` when it's up to date, else `{"state", "why", "seen"}`, state
 `queued`, `waiting`, `conflict` or `behind` (behind but not in the queue,
-such as under a conflict, and a pull request behind its parent); HEAD's
-says why it can't fast-forward. An idea's `own` is whether it has commits
-its parent doesn't. The queue lives in the running grove, so `list` and `current` ask it through
+such as under a conflict, or a pull request the queue doesn't move), or for a
+pull request that needs someone, `pull` or `by hand`; HEAD's says why it
+can't fast-forward. An idea's `own` is whether it has commits its parent
+doesn't. The queue lives in the running grove, so `list` and `current` ask it through
 `$GROVE_URL`: run anywhere else, they show none.
 
 - **branch** makes a new idea from this one's head, with no sections. With
@@ -776,7 +815,7 @@ its parent doesn't. The queue lives in the running grove, so `list` and `current
   (a slug of its name by default), `--title` (its name), `--body` or
   `--body-file`, `--draft`.
 - **push** and **pull** push this pull request's branch (with a lease
-  after a rebase) and pull it, fast-forward only.
+  after a rebase) and pull it (see [Merging one](#merging-one)).
 - **merge** `[#<number>|<idea>]` merges this node (or the one named): an
   idea into its top, or a viewed pull request on GitHub, `--method
   squash|merge|rebase` (the one last used by default), moving the pull
