@@ -13,6 +13,7 @@ vcc build [<bin>]        # generate the libraries, and every bin or just <bin>
 vcc test                 # build, then run each language's test commands
 vcc graph [<proc>...]    # each proc's nodes and edges, or these procs', as text
 vcc doc                  # the visualizer document (JSON), on stdout
+vcc help language        # how to write vandorf: a guide
 vcc --help
 ```
 
@@ -54,7 +55,7 @@ already), for you and for the agents that work on it:
 
 - a `vandorf.toml` to fill in;
 - a short vandorf section in `AGENTS.md`, between two comments that mark it:
-  write the `.sys` first, check it, then build;
+  read `vcc help language`, write the `.sys` first, check it, then build;
 - a `CLAUDE.md` of one line, `@AGENTS.md`, as Claude Code doesn't read
   `AGENTS.md` by itself.
 
@@ -64,6 +65,10 @@ left to you. Commit what it wrote.
 
 After upgrading vcc, `vcc init --refresh` brings the section to the new
 version's, if it's there. It's rewritten whole: write outside it.
+
+`vcc help language` prints a guide to writing vandorf, made for agents: the
+workflow, the language with the error each rule gives, idioms, and projects. It's
+built into vcc, so it matches its version and there's nothing to install.
 
 After generating a language, `build` runs that language's `post` commands;
 `test` builds everything, then runs each language's `test` commands. They're

@@ -626,6 +626,7 @@ usage:
   vcc check [--json]           # check it; --json: the errors as JSON, on stdout
   vcc graph [<proc>...]        # each proc's nodes and edges (or these procs'), as text
   vcc doc                      # the visualizer document, on stdout
+  vcc help language            # how to write vandorf: a guide, for agents and people
 
 init makes a vandorf.toml, and a section in AGENTS.md that tells agents how to
 work on it. It keeps what's there. After upgrading vcc, init --refresh updates
@@ -653,6 +654,11 @@ loopback address.";
 /// a bad command line points at.
 pub fn usage(_n: i64) -> Result<Str, String> {
     Ok(USAGE.into())
+}
+
+/// The guide to writing vandorf, for `vcc help language`.
+pub fn language_guide(_n: i64) -> Result<Str, String> {
+    Ok(include_str!("language_guide.md").into())
 }
 
 /// Finds the first argument after the command that starts with `-`, a flag

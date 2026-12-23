@@ -13,7 +13,7 @@ pub fn starter_manifest(root: Str) -> Result<Str, String> {
     // A JSON string is a TOML one too.
     let name = serde_json::Value::String(name.into());
     Ok(format!(
-        r#"# A vandorf project.
+        r#"# A vandorf project: vcc help language says what goes here.
 [project]
 name = {name}
 sources = ["sys"]            # where the .sys files are

@@ -434,6 +434,7 @@ fn init_sets_up_an_empty_directory() {
     // The manifest it writes is one vcc takes.
     let (ok, out) = vcc(&dir, &["check"]);
     assert!(ok && out.contains("ok: 1 files, 1 procs"), "{out}");
+    assert!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap().contains("`vcc help language`"));
     assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
 
     // Again, it changes nothing; nor does a refresh.

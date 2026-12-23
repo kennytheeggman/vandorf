@@ -181,6 +181,8 @@ Area collect each (Area) -> Step(f = { xs = this, r = { count = 0, total = 0.0, 
   expressions, maps, for each and spawns.
 - [Projects](docs/projects.md): `vandorf.toml`, the commands, implementations,
   generated code, executables and HTTP servers.
+- `vcc help language` ([here](src/cli/language_guide.md)): writing vandorf, said
+  shortly, for agents and people.
 - [The IDE](docs/ide.md).
 - [grove](docs/grove.md), the idea tree.
 - [Architecture](docs/architecture.md): how vcc is put together.

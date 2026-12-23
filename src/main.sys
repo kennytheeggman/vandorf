@@ -16,6 +16,7 @@
 //                      bin), running each language's post commands
 //   vcc test           builds it all, then runs each language's test commands
 //   vcc --help         prints the usage
+//   vcc help language  prints the guide to writing vandorf
 //
 // -C <dir>, anywhere and any number of times, runs the command as if started
 // in <dir>. What a command prints is said explicitly (Console.Out and
@@ -37,12 +38,16 @@ proc Vcc(argv: []string): void {
 	// Builds vcc's usage text, the commands and options, which --help prints and
 	// a bad command line points at.
 	func Help(n: int): string = "cli/cli_leaf.rs:usage";
+	// The guide to writing vandorf, for `vcc help language`.
+	func LanguageGuide(n: int): string = "cli/cli_leaf.rs:language_guide";
 	// Finds the first argument after the command that starts with `-`, a flag
 	// vcc doesn't know; "" if there's none.
 	func FirstFlag(args: []string): string = "cli/cli_leaf.rs:first_flag";
 	// The command, without its -Cs.
 	Cmd switch {
 		(this.len == 0) -> Usage(msg = Help(n = 0)) as NoCommand,
+		(this.len == 2 && this[0] == "help" && this[1] == "language") -> Console.Out(text = LanguageGuide(n = 0)) as Guide,
+		(this.len > 1 && this[0] == "help") -> Usage(msg = "no help on " + this[1] + ", only on language (see vcc --help)") as NoTopic,
 		(this[0] == "-h" || this[0] == "--help" || this[0] == "help") -> Console.Out(text = Help(n = 0)),
 		(this.len == 2 && this[0] == "check" && this[1] == "--json") -> CheckJson(n = 0),
 		(this.len == 1 && this[0] == "init") -> InitProject(refresh = false),
