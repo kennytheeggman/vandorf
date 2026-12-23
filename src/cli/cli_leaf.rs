@@ -622,7 +622,8 @@ const USAGE: &str = "\
 usage:
   vcc build [<bin>]            # libraries, and every bin or just <bin>
   vcc test                     # build, then each language's test commands
-  vcc check
+  vcc check [--json]           # check it; --json: the errors as JSON, on stdout
+  vcc graph [<proc>...]        # each proc's nodes and edges (or these procs'), as text
   vcc doc                      # the visualizer document, on stdout
 
 Each works on the project: the nearest vandorf.toml in the current directory
@@ -763,6 +764,86 @@ pub fn render_errors(errors: List<Diag>, paths: List<Str>, srcs: List<Str>) -> R
         );
     }
     Ok(out.join("\n\n").into())
+}
+
+/// `vcc check --json`'s output: {"ok", "files", "procs", "errors"}, each
+/// error {"file", "line", "col", "endLine", "endCol", "at", "end",
+/// "message"}: lines and columns from 1, the end just past the span, at and
+/// end its byte offsets; file is "" and the rest left out when the project
+/// couldn't be loaded.
+pub fn check_report(c: Checking) -> Result<Json, String> {
+    let num = |n: usize| Json::Num(n as i64);
+    let obj = |fs: Vec<(&str, Json)>| {
+        Json::Obj(
+            fs.into_iter()
+                .map(|(k, value)| JsonField {
+                    key: k.into(),
+                    value,
+                })
+                .collect(),
+        )
+    };
+    let place = |text: &str, i: usize| {
+        let start = text[..i].rfind('\n').map_or(0, |n| n + 1);
+        (
+            text[..i].matches('\n').count() + 1,
+            text[start..i].chars().count() + 1,
+        )
+    };
+    let (files, procs, errors) = match &c {
+        Checking::Fine(c) => (
+            c.project.paths.len(),
+            c.prog
+                .nodes
+                .iter()
+                .filter(|n| matches!(n.kind, NodeKind::Proc(_)))
+                .count(),
+            vec![],
+        ),
+        Checking::NotLoaded(e) => (
+            0,
+            0,
+            vec![obj(vec![
+                ("file", Json::Str("".into())),
+                ("message", Json::Str(e.msg.clone())),
+            ])],
+        ),
+        Checking::Wrong(w) => {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = vec![];
+            for e in w.errors.iter() {
+                if !seen.insert((e.span.file, e.span.at, e.span.end, e.msg.clone())) {
+                    continue;
+                }
+                let text = w
+                    .srcs
+                    .get(e.span.file as usize)
+                    .cloned()
+                    .unwrap_or_default();
+                let at = floor(&text, (e.span.at.max(0) as usize).min(text.len()));
+                let end = floor(&text, (e.span.end.max(0) as usize).clamp(at, text.len()));
+                let ((line, col), (end_line, end_col)) = (place(&text, at), place(&text, end));
+                let file = w.paths.get(e.span.file as usize).cloned();
+                out.push(obj(vec![
+                    ("file", Json::Str(file.unwrap_or_default())),
+                    ("line", num(line)),
+                    ("col", num(col)),
+                    ("endLine", num(end_line)),
+                    ("endCol", num(end_col)),
+                    ("at", num(at)),
+                    ("end", num(end)),
+                    ("message", Json::Str(e.msg.clone())),
+                ]));
+            }
+            (w.paths.len(), 0, out)
+        }
+    };
+    Ok(obj(vec![
+        ("ok", Json::Bool(errors.is_empty())),
+        ("files", num(files)),
+        ("procs", num(procs)),
+        ("errors", Json::Arr(errors.into())),
+    ]))
 }
 
 /// Fails the command with msg, dropping a rendered diagnostic's first `error:

@@ -331,3 +331,80 @@ fn missing_implementations_warn_with_their_doc() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn check_as_json() {
+    let dir = project("json", &[("vandorf.toml", MANIFEST), ("sys/a.sys", "proc A(n: int): int {\n\tfunc F(n: int): int;\n\tA switch { (\"é\" == \"\") -> G(n = 1), else -> F(n = 2) };\n}\nproc B(): int { B -> H(); }\n")]);
+    // stdout alone is the JSON; stderr is empty, as the errors are in it.
+    let run = |dir: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_vcc")).args(["check", "--json", "-C"]).arg(dir).output().unwrap();
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code().unwrap(), v)
+    };
+    let (code, v) = run(&dir);
+    assert_eq!((code, &v["ok"], v["errors"].as_array().unwrap().len()), (1, &false.into(), 2), "{v}");
+    // The same errors as the text's, each with its place: line and column
+    // from 1, in characters, and byte offsets.
+    let e = v["errors"].as_array().unwrap().iter().find(|e| e["message"] == "unknown node G").unwrap_or_else(|| panic!("{v}"));
+    assert_eq!((&e["file"], &e["line"], &e["col"], &e["endLine"], &e["endCol"]), (&"sys/a.sys".into(), &3.into(), &28.into(), &3.into(), &29.into()), "{e}");
+    let text = std::fs::read_to_string(dir.join("sys/a.sys")).unwrap();
+    assert_eq!(&text[e["at"].as_u64().unwrap() as usize..e["end"].as_u64().unwrap() as usize], "G");
+    assert!(vcc(&dir, &["check"]).1.contains("sys/a.sys:3:28"));
+
+    std::fs::write(dir.join("sys/a.sys"), "proc A(n: int): int { func F(n: int): int; A -> F(n = this.n); }").unwrap();
+    assert_eq!(run(&dir), (0, serde_json::json!({"ok": true, "files": 1, "procs": 1, "errors": []})));
+    // A project that can't be loaded has an error with no place.
+    std::fs::write(dir.join("vandorf.toml"), "[project]\n").unwrap();
+    let (code, v) = run(&dir);
+    assert!(code == 1 && v["errors"][0]["file"] == "" && v["errors"][0]["message"].as_str().unwrap().contains("missing field `name`"), "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn graphs_as_text() {
+    let dir = project("graph", &[("vandorf.toml", MANIFEST), ("sys/a.sys", r#"
+proc Outer(n: int): int {
+	proc Inner(n: int): int { Inner -> id(this.n); };
+	Outer -> Inner(n = this.n);
+}
+proc A(xs: []int, k: bool): int {
+	func F(n: int): int = "a.go:F", "a.rs:f";
+	func L(s: string);
+	func S(xs: []int): int;
+	A -> spawn { F(n = 1), F(n = 2) as F2, detach L(s = "x") } join id(this.F + this.F2) as Sum;
+	Sum switch { (this > 3) -> id(A.xs) as Xs, else -> A(xs = [1], k = true) };
+	Xs for each (this) -> F(n = this) as G;
+	G collect each (G) -> S(xs = this);
+}
+"#)]);
+    let (ok, out) = vcc(&dir, &["graph", "A"]);
+    assert!(ok, "{out}");
+    assert_eq!(out, "\
+proc A(xs: []int, k: bool): int  // sys/a.sys:6
+nodes:
+  func F(n: int): int  // a.go:F, a.rs:f
+  F2 = F(n: int): int
+  func L(s: string): void
+  G = F(n: int): int
+  func S(xs: []int): int
+edges:
+  A spawn -> F(n = 1)
+  A spawn -> F(n = 2) as F2
+  A detach -> L(s = \"x\")
+  F join -> id(this.F + this.F2) as Sum
+  F2 join -> id(this.F + this.F2) as Sum
+  Sum [this > 3] -> id(A.xs) as Xs
+  Sum [else] -> A(xs = [1], k = true)  // loop
+  Xs for each int -> F(n = this) as G
+  G collect each -> S(xs = this)
+");
+    // A nested proc is named with its parent; without names, every proc.
+    let (ok, out) = vcc(&dir, &["graph", "Outer.Inner"]);
+    assert!(ok && out == "proc Outer.Inner(n: int): int  // sys/a.sys:3\nedges:\n  Inner -> id(this.n)\n", "{out}");
+    let (ok, out) = vcc(&dir, &["graph"]);
+    assert!(ok && ["proc Outer(", "proc Outer.Inner(", "proc A("].iter().all(|p| out.contains(p)), "{out}");
+    let (ok, out) = vcc(&dir, &["graph", "B"]);
+    assert!(!ok && out.contains("no proc named B"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

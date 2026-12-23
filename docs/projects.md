@@ -10,6 +10,7 @@ other's types, interfaces and procs.
 vcc check                # check the project
 vcc build [<bin>]        # generate the libraries, and every bin or just <bin>
 vcc test                 # build, then run each language's test commands
+vcc graph [<proc>...]    # each proc's nodes and edges, or these procs', as text
 vcc doc                  # the visualizer document (JSON), on stdout
 vcc --help
 ```
@@ -18,6 +19,34 @@ Each works on the nearest `vandorf.toml` in the current directory or its
 parents. `-C <dir>`, anywhere in a command, runs it as if started in `<dir>`:
 `vcc check -C examples/demo`. Errors name the file and position they're in,
 with the line and a caret under it.
+
+`vcc check --json` prints what it found as JSON on stdout instead, for tools
+and agents: `{"ok", "files", "procs", "errors"}`, each error `{"file",
+"line", "col", "endLine", "endCol", "at", "end", "message"}`. Lines and
+columns count from 1, in characters; the end is just past the span; `at` and
+`end` are byte offsets. When the project can't be loaded (no manifest, or a
+wrong one) `file` is `""` and there's only the message. It exits 1 if there
+are errors, as `vcc check` does.
+
+`vcc graph` prints the graphs the diagram draws as text: for each proc, its
+signature and where it's declared, its nodes with their signatures and
+implementations, and its edges, one per call an edge can end in, a back edge
+marked `// loop`. A nested proc is named `Outer.Inner`:
+
+```
+$ vcc graph Calc -C examples/demo
+proc Calc(base: int): int  // sys/calc.sys:7
+nodes:
+  func Build(base: int): Expr  // ../go/app/impl.go:Build, ../rs/src/impls.rs:build
+  func Eval(e: Expr, scale: int): int  // ../go/app/impl.go:Eval, ../rs/src/impls.rs:eval
+  Twice = Eval(e: Expr, scale: int): int
+  func Total(xs: []int): int  // ../go/app/impl.go:Total, ../rs/src/impls.rs:total
+edges:
+  Calc -> Build(base = this.base)
+  Build -> Eval(e = Add({ l = Neg(this), r = Lit(10) }), scale = 1)
+  Eval -> Eval(e = Build, scale = 2) as Twice
+  Twice -> Total(xs = [Eval, Twice, 100])
+```
 
 After generating a language, `build` runs that language's `post` commands;
 `test` builds everything, then runs each language's `test` commands. They're
