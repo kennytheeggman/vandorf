@@ -79,8 +79,9 @@ ide --addr 127.0.0.1:9000
   is drawn dashed red. A rewired edge or a rename is a removal and an
   addition. The explorer marks the procs and files that changed, dims the
   rest, and steps through the changes under its filter: ‹ › (or `]` and `[`
-  in a diagram) go to the next or previous one, and the diagram opens on the
-  first. A step goes to the change's tab if it's open, or else to a
+  in a diagram) go to the next or previous one, and a diagram opens on its
+  own proc's first change. A proc without any stays as it is, all dimmed but
+  for its calls into procs that changed. A step goes to the change's tab if it's open, or else to a
   **preview tab**, its title in italics, which the next step replaces
   rather than opening another. A click in its diagram or text, an edit, or a
   double-click on the tab keeps it as a normal tab, and the next step opens
@@ -89,7 +90,9 @@ ide --addr 127.0.0.1:9000
   with a badge on the node they touch and their text diff in the details
   panel. The new side is the working
   tree, with your edits, diffed again on each compile; the old side is the
-  project at the base, read with git. The toggle is shared by every tab.
+  project at the base, read with git. The toggle is shared by every tab,
+  and a project's overview marks its entry points (bins, commands and
+  routes) whose procs changed, as the explorer does.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
   buttons that run vcc on the active file's project. Terminals are offered
   only when the IDE listens on a loopback address.

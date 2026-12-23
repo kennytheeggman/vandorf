@@ -836,7 +836,11 @@ window.addEventListener('message', function(e){
     post(e.source, { type: 'ide-active', path: active && active.path, proc: active && active.proc, project: active && active.project });
     break;
   case 'project-ready':
-    post(e.source, { type: 'vandorf-theme', theme: theme }); break;
+    post(e.source, { type: 'vandorf-theme', theme: theme });
+    // Its entry points are marked with the diff, as the explorer's procs are.
+    post(e.source, { type: 'ide-base', base: diffBase.base, describe: diffBase.describe });
+    post(e.source, { type: 'ide-diff-on', on: diffOn });
+    break;
   case 'term-ready':
     post(e.source, { type: 'vandorf-theme', theme: theme }); showWhere(); sendCompiler(); break;
   case 'ide-ifaces':

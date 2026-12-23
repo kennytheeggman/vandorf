@@ -43,6 +43,13 @@ h3{ font-size:13px; margin:0; font-weight:600; display:flex; align-items:center;
 .loc{ font-size:11.5px; color:var(--accent); cursor:pointer; font-weight:400 }
 .edoc{ font-size:12px; color:var(--mut); font-weight:400; margin-top:2px }
 .loc:hover{ text-decoration:underline }
+/* With the diff on (#55): an entry point whose proc changed, marked as the
+   explorer marks it. */
+:root{ --dx-add:#16a34a; --dx-mod:#d97706 }
+:root[data-theme="dark"]{ --dx-add:#4ade80; --dx-mod:#fbbf24 }
+.eref .dx{ font:700 12px/1 var(--mono) }
+.eref.dx-added .dx{ color:var(--dx-add) } .eref.dx-changed .dx, .eref.dx-touched .dx, .eref.dx-unchecked .dx{ color:var(--dx-mod) }
+.eref.dx-changed .nm, .eref.dx-touched .nm, .eref.dx-unchecked .nm{ color:var(--dx-mod) } .eref.dx-added .nm{ color:var(--dx-add) }
 
 table{ border-collapse:collapse; width:100%; margin-top:8px; font-size:12.5px }
 td{ padding:5px 8px; border-top:1px solid var(--line); vertical-align:middle }
@@ -102,6 +109,11 @@ document.addEventListener('pointerdown', focusTab, true);
 var TOKEN = '__VANDORF_TOKEN__';
 var dir = new URLSearchParams(location.search).get('dir') || '';
 var P = null;
+// The diff (#55): on, against base, and the status of each proc that changed
+// (by qualified name), or null.
+var DX = { on: false, base: '', procs: null, seq: 0 };
+var DX_SIGN = { added: '+', changed: '~', touched: '~', unchecked: '!' };
+var DX_TIP = { added: 'added', changed: 'its diagram changed', touched: 'a func it shows changed its implementation', unchecked: 'doesn\u2019t check on a side' };
 
 function setMode(m){
   $('mOverview').classList.toggle('on', m === 'overview'); $('mManifest').classList.toggle('on', m === 'manifest');
@@ -179,7 +191,7 @@ $('bRefresh').onclick = function(){
 function load(){
   fetch('/api/project?dir=' + encodeURIComponent(dir)).then(function(r){ return r.json(); }).then(function(p){
     if (!p.ok){ broken(p.error); return; }
-    P = p; render();
+    P = p; render(); loadDiff();
     up({ type: 'ide-status', text: 'Project ' + p.name, cls: '' });
   }).catch(function(e){ $('overview').innerHTML = '<div class="msg bad">Cannot load the project: ' + esc(e) + '</div>'; });
 }
@@ -201,9 +213,10 @@ function broken(error){
 
 function val(v, dflt){ return v != null && v !== '' ? '<code>' + esc(v) + '</code>' : '<span class="dflt">' + esc(dflt) + '</span>'; }
 function procRef(name, at){
+  var dx = DX.procs && DX.procs[name], sign = dx ? '<span class="dx" title="Changed against the base: ' + esc(DX_TIP[dx] || dx) + '">' + (DX_SIGN[dx] || '~') + '</span>' : '';
   if (!at) return '<span class="eref missing" title="No top-level proc ' + esc(name) + ' in the project"><span class="badge proc entry">P</span><span class="nm">' + esc(name) + '</span> <span class="tag">missing</span></span>';
-  return '<a class="eref" data-proc="' + esc(name) + '" data-path="' + esc(at.path) + '" title="' + esc((at.doc ? at.doc + '\n\n' : '') + 'Open the diagram (Ctrl/⌘+click: new tab)') + '">' +
-    '<span class="badge proc entry">P</span><span class="nm">' + esc(name) + '</span></a>' +
+  return '<a class="eref' + (dx ? ' dx-' + esc(dx) : '') + '" data-proc="' + esc(name) + '" data-path="' + esc(at.path) + '" title="' + esc((at.doc ? at.doc + '\n\n' : '') + 'Open the diagram (Ctrl/⌘+click: new tab)') + '">' +
+    '<span class="badge proc entry">P</span><span class="nm">' + esc(name) + '</span>' + sign + '</a>' +
     ' <span class="loc" data-path="' + esc(at.path) + '" data-line="' + at.line + '">' + esc(at.path.split('/').pop() + ':' + (at.line + 1)) + '</span>' +
     (at.doc ? '<div class="edoc">' + esc(at.doc.split('\n')[0]) + '</div>' : '');
 }
@@ -287,6 +300,24 @@ function render(){
   $('overview').innerHTML = h.join('');
 }
 
+// Asks for the diff of the project's working tree against the base (any of
+// its files names the project), and marks the entry points with it.
+function loadDiff(){
+  var my = ++DX.seq, file = P && P.files && P.files.filter(function(f){ return /\.sys$/.test(f); })[0];
+  if (!DX.on || !DX.base || !file){
+    if (DX.procs){ DX.procs = null; if (P && P.bins) render(); }
+    return;
+  }
+  fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: file, base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
+    if (my !== DX.seq) return;
+    var procs = {};
+    if (res.ok && res.diff) Object.keys(res.diff.procs || {}).forEach(function(q){ procs[q] = res.diff.procs[q].status; });
+    DX.procs = res.ok ? procs : null;
+    if (P && P.bins) render();
+  }).catch(function(){});
+}
+
 $('overview').addEventListener('click', function(e){
   var a = e.target.closest('a.eref');
   if (a){ up({ type: 'ide-open', path: a.dataset.path, proc: a.dataset.proc, mode: 'diagram', newTab: e.ctrlKey || e.metaKey }); return; }
@@ -302,6 +333,9 @@ window.addEventListener('message', function(e){
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
   if (m.type === 'ide-activate' && P && P.name) up({ type: 'ide-status', text: 'Project ' + P.name, cls: '' });
   if (m.type === 'ide-refresh') load();
+  if (m.type === 'ide-diff-on'){ DX.on = !!m.on; loadDiff(); }
+  if (m.type === 'ide-base'){ DX.base = m.base || ''; loadDiff(); }
+  if (m.type === 'ide-activate' && P && P.bins) loadDiff();
 });
 up({ type: 'project-ready' });
 load();

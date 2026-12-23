@@ -1123,11 +1123,13 @@ function stripSVG(L){
    still there. */
 var DIFF = null;            // the diff: { procs, outside, changes, .. }
 var diffOn = false;
-var DX_DIM = false;         // the root proc has changes: dim what isn't one
+var DX_DIM = false;         // the diff is on: dim what isn't a change
 function dxMarks(name){ return diffOn && DIFF && DIFF.procs && hasOwn(DIFF.procs, name) ? DIFF.procs[name] : null; }
+// With the diff on, what isn't a change is dimmed: all of a proc without
+// any, but for its calls into procs that have some.
 function dxDims(name){
   var m = dxMarks(name);
-  return !!m && m.status !== 'removed';
+  return diffOn && !!DIFF && !(m && m.status === 'removed');
 }
 // A proc that doesn't check on a side: its header says so, and its text
 // diff is beside the diagram.

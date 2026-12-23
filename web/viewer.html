@@ -420,15 +420,14 @@ document.addEventListener('keydown', function(e){
 });
 // With the diff on, the diagram opens on the first changed proc: the shown
 // one's first change if it has any, else the first change in a diagram.
+// Focuses the first change in this tab's proc; a proc without any stays,
+// dimmed (the explorer steps elsewhere).
 function openFirst(){
-  var list = changes(), mine = -1, any = -1;
+  var list = changes(), mine = -1;
   list.forEach(function(c, i){
-    if (c.kind === 'outside' || !grids()[c.proc]) return;
-    if (any < 0) any = i;
-    if (mine < 0 && c.proc === S.proc) mine = i;
+    if (mine < 0 && c.kind !== 'outside' && c.proc === S.proc && grids()[c.proc]) mine = i;
   });
   if (mine >= 0) go(mine, true);
-  else if (any >= 0) go(any, true);
 }
 // A change outside the diagrams, as a text diff in the drawer.
 function hideText(){
