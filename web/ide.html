@@ -856,7 +856,7 @@ window.addEventListener('message', function(e){
     // The active tab's procs that changed: the explorer marks them.
     if (!t || t !== active) return;
     var fi = t.path && fileInfo(t.path);
-    post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: m.procs, project: fi && fi.project ? fi.project.dir : null, path: t.path,
+    post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: m.procs, project: fi && fi.project ? fi.project.dir : t.project != null ? t.project : null, path: t.path,
       changes: m.changes || null, describe: m.describe || '', oldChecks: m.oldChecks !== false, error: m.error || null });
     break;
   case 'ide-diff-step':

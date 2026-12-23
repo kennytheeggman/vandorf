@@ -48,6 +48,10 @@ h3{ font-size:13px; margin:0; font-weight:600; display:flex; align-items:center;
 :root{ --dx-add:#16a34a; --dx-mod:#d97706 }
 :root[data-theme="dark"]{ --dx-add:#4ade80; --dx-mod:#fbbf24 }
 .eref .dx{ font:700 12px/1 var(--mono) }
+/* The Diff toggle, shared with every tab; shown when there's a base. */
+#bDiff{ display:none; width:auto; padding:0 7px; font:700 12px/1 var(--mono) }
+body.has-base #bDiff{ display:inline-flex }
+#bDiff.on{ background:var(--accent); color:var(--accent-ink) }
 .eref.dx-added .dx{ color:var(--dx-add) } .eref.dx-changed .dx, .eref.dx-touched .dx, .eref.dx-unchecked .dx{ color:var(--dx-mod) }
 .eref.dx-changed .nm, .eref.dx-touched .nm, .eref.dx-unchecked .nm{ color:var(--dx-mod) } .eref.dx-added .nm{ color:var(--dx-add) }
 
@@ -88,6 +92,7 @@ td.a{ width:1%; color:var(--mut) }
   <span class="crumb" id="crumb"></span>
   <span class="sp"></span>
   <span class="mtool mstat" id="mStat"></span>
+  <button class="icon" id="bDiff" title="Diff: what this node changed against its parent, as marks on the entry points and in the explorer">±&nbsp;Diff</button>
   <button class="icon" id="bRefresh" title="Reload"><svg viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.3v3.4H9.8"/></svg></button>
 </div>
 <div id="main">
@@ -111,7 +116,7 @@ var dir = new URLSearchParams(location.search).get('dir') || '';
 var P = null;
 // The diff (#55): on, against base, and the status of each proc that changed
 // (by qualified name), or null.
-var DX = { on: false, base: '', procs: null, seq: 0 };
+var DX = { on: false, base: '', describe: '', procs: null, seq: 0 };
 var DX_SIGN = { added: '+', changed: '~', touched: '~', unchecked: '!' };
 var DX_TIP = { added: 'added', changed: 'its diagram changed', touched: 'a func it shows changed its implementation', unchecked: 'doesn\u2019t check on a side' };
 
@@ -304,8 +309,11 @@ function render(){
 // its files names the project), and marks the entry points with it.
 function loadDiff(){
   var my = ++DX.seq, file = P && P.files && P.files.filter(function(f){ return /\.sys$/.test(f); })[0];
+  document.body.classList.toggle('has-base', !!DX.base);
+  $('bDiff').classList.toggle('on', DX.on && !!DX.base);
   if (!DX.on || !DX.base || !file){
     if (DX.procs){ DX.procs = null; if (P && P.bins) render(); }
+    if (DX.on && DX.base) up({ type: 'ide-diff', procs: null, error: P && !file ? 'no sources to diff' : null });
     return;
   }
   fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -315,8 +323,26 @@ function loadDiff(){
     if (res.ok && res.diff) Object.keys(res.diff.procs || {}).forEach(function(q){ procs[q] = res.diff.procs[q].status; });
     DX.procs = res.ok ? procs : null;
     if (P && P.bins) render();
+    announce(res);
   }).catch(function(){});
 }
+
+// The diff, for the explorer's marks and stepper, as a diagram's tab tells
+// it (viewer.html's announceDiff); a change's tab is opened by its proc.
+function announce(res){
+  if (!res.ok || !res.diff){ up({ type: 'ide-diff', procs: null, error: res.error || 'no diff' }); return; }
+  var d = res.diff;
+  up({ type: 'ide-diff', procs: DX.procs, describe: res.describe || DX.describe || DX.base.slice(0, 10), oldChecks: !!(d.old && d.old.checks),
+    changes: (d.changes || []).map(function(c){
+      var q = c.kind === 'outside' ? ((d.outside || {})[c.outside] || {}).proc : c.proc;
+      return { key: [c.kind, c.proc || '', c.id || '', c.text].join('\u0000'), text: c.text, mark: c.mark, proc: q || null };
+    }) });
+}
+$('bDiff').onclick = function(){
+  DX.on = !DX.on;
+  up({ type: 'ide-diff-toggle', on: DX.on });
+  loadDiff();
+};
 
 $('overview').addEventListener('click', function(e){
   var a = e.target.closest('a.eref');
@@ -334,7 +360,7 @@ window.addEventListener('message', function(e){
   if (m.type === 'ide-activate' && P && P.name) up({ type: 'ide-status', text: 'Project ' + P.name, cls: '' });
   if (m.type === 'ide-refresh') load();
   if (m.type === 'ide-diff-on'){ DX.on = !!m.on; loadDiff(); }
-  if (m.type === 'ide-base'){ DX.base = m.base || ''; loadDiff(); }
+  if (m.type === 'ide-base'){ DX.base = m.base || ''; DX.describe = m.describe || ''; loadDiff(); }
   if (m.type === 'ide-activate' && P && P.bins) loadDiff();
 });
 up({ type: 'project-ready' });

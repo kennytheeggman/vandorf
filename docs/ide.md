@@ -90,7 +90,8 @@ ide --addr 127.0.0.1:9000
   with a badge on the node they touch and their text diff in the details
   panel. The new side is the working
   tree, with your edits, diffed again on each compile; the old side is the
-  project at the base, read with git. The toggle is shared by every tab,
+  project at the base, read with git. The toggle is in every tab (a
+  diagram, its text, a project's overview and manifest) and shared by all,
   and a project's overview marks its entry points (bins, commands and
   routes) whose procs changed, as the explorer does.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
