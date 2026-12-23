@@ -145,8 +145,9 @@ them against its output directory.
 
 `vcc build` warns when a referenced file or function is missing, naming
 where the func is declared and printing the expected signature, after the
-func's doc comment. Until it exists, the func calls a generated stub that
-fails.
+func's doc comment; the generated code calls it, so it doesn't compile until
+it's written. A func that names no implementation for a language calls a
+generated stub there, which fails when it runs.
 
 An implementation that exists is checked against its declaration, after
 generating each language and before its `post` commands compile it:
@@ -179,7 +180,7 @@ error: Read is implemented by fn read in rs/src/impls.rs, whose signature doesn'
 
 Each mismatch is an error, and the build stops with all of a language's.
 So a func's declaration, its signature and its doc, is a complete spec of
-its implementation: whoever writes it can work from the stub alone, and
+its implementation: whoever writes it can work from that alone, and
 vcc rejects one that drifts from it.
 
 ## Executables

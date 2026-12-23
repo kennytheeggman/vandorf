@@ -31,6 +31,7 @@ cd rs && cargo test
 | `report.rs` | How diagnostics are rendered. |
 | `manifest.rs` | Which manifests are accepted, and the errors for the rest. |
 | `cli.rs` | The command line on small projects: namespaces, errors naming their file, finding projects, implementation paths, `check --json`, `graph`. |
+| `skills.rs` | Every example in the guide and the skills for agents (`skills/`): vcc accepts the right ones, and refuses each wrong one with the error it says. |
 | `ide.rs` | The IDE's routes and their guards. |
 | `grove.rs` | grove's routes on a repository made for the test: HEAD and its ideas, work that's only here (uncommitted, unpushed) and the form it gives a node, branching, merging and rebasing, following HEAD's upstream and the rebase queue (busy ideas waiting, a running ACP turn holding the rebase, conflicts held, an older git's fallback), layouts, discarding, manifests and guards, moving pins over; how sections read their streams while they're on screen and not; viewing, opening and merging pull requests against a fake `gh` and a bare remote; pull requests rebased here without being pushed (stacked ones, others' commits on the remote, merges); the `grove` commands, `--json` and agents' limits, against a running grove; waiting for agents, prompting them and reading what they said; and agent sections over ACP, against a small fake agent (the test binary run again as one), including one that ignores signals, which grove still kills when it's told to stop, one process shared by several ideas, and starting from grove's copy of a package against a fake `npm` and `npx`. |
 
@@ -78,6 +79,10 @@ To add a test program, add a `.sys.txt` to `rs/tests/corpus/` and bless.
   declaration is its doc comment: a leaf's `///` doc must say the same,
   word for word, or `vcc build` fails. A comment about a group of
   declarations takes a blank line after it, so it's no one's doc.
+- **The guide for agents keeps up.** `skills/` tells agents how to write
+  vandorf. When you change the language, an error's text or a command, change
+  it there too. Its ` ```sys ` examples are whole programs; a wrong one starts
+  with `// error: ` and part of the message.
 - **Go and Rust behave the same.** A language feature lands in both
   backends, with golden files for both.
 

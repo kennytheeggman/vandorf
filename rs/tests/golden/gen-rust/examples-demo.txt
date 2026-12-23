@@ -1247,7 +1247,7 @@ pub struct Fold {
 }
 
 /// Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-/// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+/// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Lit(i64),
@@ -1256,7 +1256,7 @@ pub enum Expr {
 }
 
 /// Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-/// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+/// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExprAdd {
     pub l: std::sync::Arc<Expr>,

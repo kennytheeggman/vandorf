@@ -1,5 +1,5 @@
 // Typedefs, aliases and literals. Expr is recursive: Neg and Add hold
-// Exprs, so the generated types box them (Box<Expr> in Rust, *Expr in Go).
+// Exprs, so the generated types point to them (Arc<Expr> in Rust, *Expr in Go).
 type Expr = enum { Lit(int), Neg(Expr), Add({ l: Expr, r: Expr }) };
 
 // Builds `base + 2` as an expression, evaluates `-(base + 2) + 10` and then

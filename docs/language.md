@@ -264,7 +264,7 @@ and argument names may be keywords (`{ type: string }`).
 structure, so it and its definition written out are interchangeable.
 Codegen names the shape after the typedef; typedefs of primitives, arrays,
 or already-named shapes become aliases (`type Ids = []int`). Fields that
-would make a type contain itself are `*T` in Go and `Box<T>` in Rust.
+would make a type contain itself are `*T` in Go and `Arc<T>` in Rust.
 
 ### Generic typedefs
 
