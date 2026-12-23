@@ -18,10 +18,12 @@
 // (follow.sys). A detached HEAD has no branch to merge into.
 
 // What an agent last said of its idea: state is working, waiting (on a
-// background job), attention or done.
+// background job), attention or done. job_ended: for a done that followed
+// waiting, when, in seconds since 1970, else 0: a job's end often sets off a
+// turn, which the agent may tell of only seconds later.
 // seen: whether a person has shown the idea since it reported done or attention.
 // Any new status unsets it.
-type AgentStatus = { state: string, message: string, seen: bool, report: int };
+type AgentStatus = { state: string, message: string, seen: bool, report: int, job_ended: int };
 
 // Ideas in the tree's order, parents before children, from HEAD and the
 // pull requests: the active ones only (one whose parent isn't among them

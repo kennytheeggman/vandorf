@@ -106,6 +106,8 @@ interface Grove {
 	// GETs path from the grove at $GROVE_URL, with no token, waiting up to secs
 	// seconds for its answer: the answer's body, or why there's none.
 	func Get(path: string, secs: int): Res<string> = "grove_io.rs:get";
+	// Does nothing for ms milliseconds.
+	func Pause(ms: int): bool = "grove_io.rs:pause";
 	// Exits with code, ending the proc that called it.
 	func Exit(code: int): void = "grove_io.rs:exit";
 	// Prints text on stdout, then exits with code, ending the proc that called

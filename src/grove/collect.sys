@@ -13,13 +13,16 @@ type AgentAt = { agent: string, session: string };
 type OpenAt = { at: AgentAt, key: string };
 
 // What `grove wait` waits for. id: the node, followed when an idea becomes a
-// pull request's (worktree: where it was last seen). until: done, attention
-// or any. next: only a report after base, the one there was at first (-1
+// pull request's (worktree: where it was last seen). until: done, attention,
+// any (either of them) or turn (either, or waiting: its turn is over and a
+// background job runs on). next: only a report after base, the one there was at first (-1
 // before looking). deadline: when to give up, in seconds since 1970 (0
 // for never). missing: since when an idea seen before isn't on the map (0
 // while it is). v: the count of changes last seen. state: what its agent
-// last said.
-type WaitS = { id: string, name: string, worktree: string, until: string, next: bool, base: int, deadline: int, missing: int, v: int, state: string };
+// last said, with its message. settle: for how many seconds a done that
+// followed a background job has to last. held: whether there's such a done,
+// which hasn't yet.
+type WaitS = { id: string, name: string, worktree: string, until: string, next: bool, base: int, deadline: int, missing: int, v: int, state: string, settle: int, held: bool };
 
 // How a wait ended: its exit code, and what it says, as text and as JSON.
 type Waited = { code: int, text: string, json: Json };
@@ -28,7 +31,7 @@ type Waited = { code: int, text: string, json: Json };
 type Looked = enum { Settled(Waited), Again(WaitS) };
 
 // The wait a command line asks for, of node id, from now (--until,
-// --timeout, --next).
+// --timeout, --settle, --next).
 func WaitOf(a: CliArgs, id: string, now: int): WaitS = "collect_leaf.rs:wait_of";
 // How many seconds to give grove's answer: at most 30, and no more than are
 // left before the deadline, but at least 1.
@@ -38,9 +41,11 @@ func Expired(s: WaitS, now: int): bool = "collect_leaf.rs:expired";
 // The count of changes in GET /api/ideas/wait's answer, or -1.
 func CountIn(answer: string): int = "collect_leaf.rs:count_in";
 // Looks for the wait's node in GET /api/ideas' answer: done or attention
-// once its agent says what's waited for; gone once it's discarded, merged
+// once its agent says what's waited for, or waiting for --until turn; gone once it's discarded, merged
 // or off the map; an error when it has no agent's status to wait for; else
-// to wait again. An idea that vanishes is given a minute to come back as
+// to wait again. A done right after a background job's end isn't taken
+// until it has lasted, as the turn the job's end sets off may be told of
+// only seconds later. An idea that vanishes is given a minute to come back as
 // the pull request opened from it, in the same worktree.
 func Look(s: WaitS, tree: string, now: int): Looked = "collect_leaf.rs:look";
 // The end of a wait whose time ran out.
@@ -54,14 +59,16 @@ func PickSession(xs: []Section, want: string, recent: []string): Res<AgentAt> = 
 // Whether xs has x.
 func Has(xs: []string, x: string): bool = "collect_leaf.rs:has";
 // What was said in a session, from its stream (Acp.Chat), as JSON: {"ok",
-// "idea", "agent", "session", "state" (working, asking or idle), "asking"
-// (what it wants permission for, or ""), "answer" (what the agent last
+// "idea", "agent", "session", "state" (working, a turn runs, prompted
+// or its own; asking; waiting, on a background job alone; or idle), "asking"
+// (what it wants permission for, or ""), "jobs" (what its background jobs
+// are), "answer" (what the agent last
 // said since the last prompt), "stop" (why the last turn ended, when it
 // didn't simply end)}, and with all "chat", every {"who" (user, agent,
 // tool or note), "text"} in order.
 func ChatJson(idea: string, at: AgentAt, log: string, all: bool): Json = "collect_leaf.rs:chat_json";
 // The chat as text: the last answer, or all of it, then in brackets whether
-// the agent is still working or what it waits for.
+// the agent is still working, what it asks, or what jobs it waits for.
 func ChatText(chat: Json): string = "collect_leaf.rs:chat_text";
 // The body of a prompt or chat request: {"idea", "session", "prompt",
 // "all"}.
@@ -79,9 +86,10 @@ proc WaitFailed(msg: string): void {
 	Console.Err -> Grove.Exit(code = 5);
 }
 
-// `grove wait <idea> [--until done|attention|any] [--timeout <d>] [--next]`:
-// waits for the idea's agent (WaitFor), says how that ended, and exits with
-// its code: 0 done, 1 attention, 2 gone, 3 timed out, 4 grove unreachable.
+// `grove wait <idea> [--until done|attention|any|turn] [--timeout <d>]
+// [--settle <d>] [--next]`: waits for the idea's agent (WaitFor), says how that ended, and exits with
+// its code: 0 done, 1 attention, 2 gone, 3 timed out, 4 grove unreachable, 6
+// waiting.
 proc CliWait(s: { repo: Repo, a: CliArgs }): void {
 	CliWait -> Named(s = { repo = this.s.repo, name = this.s.a.idea });
 	Named -> Grove.Now(n = 0);
@@ -91,7 +99,7 @@ proc CliWait(s: { repo: Repo, a: CliArgs }): void {
 		else -> id(this.text) as Said
 	};
 	Said switch {
-		(WaitFor.code < 4 || CliWait.s.a.json) -> id(Said) as Out,
+		(WaitFor.code < 4 || WaitFor.code == 6 || CliWait.s.a.json) -> id(Said) as Out,
 		else -> Console.Err(line = "error: " + this)
 	};
 	Out -> Grove.ExitWith(text = this, code = WaitFor.code);
@@ -100,7 +108,8 @@ proc CliWait(s: { repo: Repo, a: CliArgs }): void {
 
 // Waits on grove's count of changes, looking at the tree (Look) after each,
 // until the wait ends. The count is asked for before the tree, so a change
-// between the two is never missed.
+// between the two is never missed. Time passing changes no count, so a done
+// that's held is looked at again every half second.
 proc WaitFor(s: WaitS): Waited {
 	WaitFor -> Grove.Now(n = 0) as Before;
 	Before -> Grove.Get(path = "/api/ideas/wait?v=" + Itoa(i = WaitFor.s.v), secs = WaitSecs(s = WaitFor.s, now = this)) as Count;
@@ -122,9 +131,12 @@ proc WaitFor(s: WaitS): Waited {
 		Settled(w) -> id(w),
 		Again(s) -> switch {
 			(Expired(s = s, now = After)) -> id(TimedOut(s = s)),
+			(s.held) -> id(s) as Held,
 			else -> WaitFor(s = { ..s, v = CountIn(answer = UnwrapR2(r = Count)) })
 		}
 	};
+	Held -> Grove.Pause(ms = 500);
+	Grove.Pause -> WaitFor(s = { ..Held, v = 0 - 1 });
 }
 
 // `grove prompt <idea> [--session <id>] <text>`: asks grove to send text to

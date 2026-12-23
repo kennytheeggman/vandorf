@@ -35,19 +35,27 @@ use it. `[agent ..]` marks those with an agent.
 
     "$GROVE_BIN" wait <id> --timeout 30m
 
-blocks until the idea's agent stops, so **run it in the background**, one per
-idea, and go on with something else. Don't poll `list` in a loop.
+blocks until the idea's agent has stopped, so **run it in the background**, one
+per idea, and go on with something else. Don't poll `list` in a loop.
 
 | Exit | Means | Then |
 |---|---|---|
-| 0 | done: its turn ended | read what it said; see below |
+| 0 | done: its turn is over, and so are its background jobs | read what it said; see below |
 | 1 | attention: it needs a permission, or failed | read its chat; a permission is for a person to give, so tell the user |
 | 2 | gone: the idea was discarded or merged, or its pull request was merged or isn't viewed any more | stop waiting |
-| 3 | timed out: it's still working | wait again, or look at its chat |
+| 3 | timed out: it's still working, or waiting on a job of its own, which it names | wait again, or look at its chat |
 | 4 | grove isn't reachable | tell the user |
 | 5 | an error, such as an idea with no agent | read the message |
+| 6 | waiting, only with `--until turn`: its turn is over, but a background job of its runs on | see below |
 
-**Done means its turn ended, not that the work is finished.** It fires every
+An agent whose turn is over may still have a job in the background, such as a
+test run, and go on by itself when that ends. `wait` waits for all of it: for
+"done", which it says up to 30 s after a job's end, in case the agent goes on.
+**A job that never ends, such as a dev server, is never done**, so always give a
+`--timeout`. When a server is meant to keep running, use `--until turn`: it
+returns at the end of the turn, jobs or not.
+
+**Done means it has stopped, not that the work is finished.** It fires every
 time the agent stops, also to ask you something. So, each time:
 
 1. `"$GROVE_BIN" chat <id>` prints what it last said.
@@ -91,4 +99,7 @@ user, or the repository's instructions, said to.
   request, pushing the branch itself. Don't push first or use `gh pr create`:
   the node would stay an idea.
 - `"$GROVE_BIN" rename "<name>"` names it for what it's become.
-- Never `wait` for your own idea: your turn can't end while you do.
+- Never `wait` for your own idea, also not in the background, nor for one whose
+  agent waits for yours: neither would ever be done.
+- A `wait` you run in the background is a job of yours. Until it ends your idea
+  is waiting too, for whoever waits for you, and isn't rebased onto its parent.

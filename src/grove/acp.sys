@@ -120,7 +120,8 @@ interface Acp {
 	// latest message first.
 	func Recent(root: string): []string = "acp_io.rs:recent";
 	// A session's whole stream as it is now, as JSON text: {"events":
-	// [{"dir", "msg"}], "running"}, running whether a turn of its is.
+	// [{"dir", "msg"}], "running", "jobs"}: whether a turn of its runs,
+	// prompted or the agent's own, and the task ids of its background jobs.
 	func Chat(key: string, session: string): string = "acp_io.rs:chat";
 	// Gives node from's sessions and status to node to, which it has become (a
 	// pull request opened from an idea), so what its agents do shows there.

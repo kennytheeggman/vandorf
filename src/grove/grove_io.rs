@@ -671,6 +671,12 @@ pub fn get(path: Str, secs: i64) -> Result<ResString, String> {
     )
 }
 
+/// Does nothing for ms milliseconds.
+pub fn pause(ms: i64) -> Result<bool, String> {
+    std::thread::sleep(Duration::from_millis(ms.max(0) as u64));
+    Ok(true)
+}
+
 /// Exits with code, ending the proc that called it.
 pub fn exit(code: i64) -> Result<(), String> {
     use std::io::Write;
@@ -796,9 +802,15 @@ pub fn set_status(id: Str, state: Str, message: Str) -> Result<i64, String> {
     if state.is_empty() {
         m.remove(&*id);
     } else {
+        let job_ended = match m.get(&*id) {
+            Some(was) if &*state == "done" && &*was.state == "waiting" => now(0)?,
+            Some(was) if &*state == "done" && &*was.state == "done" => was.job_ended,
+            _ => 0,
+        };
         m.insert(
             id.to_string(),
             AgentStatus {
+                job_ended,
                 state,
                 message,
                 seen: false,

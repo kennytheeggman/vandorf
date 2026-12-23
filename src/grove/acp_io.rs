@@ -961,10 +961,13 @@ pub fn recent(root: Str) -> Result<List<Str>, String> {
 }
 
 /// A session's whole stream as it is now, as JSON text: {"events":
-/// [{"dir", "msg"}], "running"}, running whether a turn of its is.
+/// [{"dir", "msg"}], "running", "jobs"}: whether a turn of its runs,
+/// prompted or the agent's own, and the task ids of its background jobs.
 pub fn chat(key: Str, session: Str) -> Result<Str, String> {
     let Some(b) = bridge(&key) else {
-        return Ok(json!({ "events": [], "running": false }).to_string().into());
+        return Ok(json!({ "events": [], "running": false, "jobs": [] })
+            .to_string()
+            .into());
     };
     let st = b.lock();
     let events: Vec<Value> = st
@@ -973,10 +976,25 @@ pub fn chat(key: Str, session: Str) -> Result<Str, String> {
         .filter(|e| *e.session == *session)
         .map(|e| json!({ "dir": e.dir, "msg": e.msg }))
         .collect();
-    let running = !st.exited && st.turns.values().any(|s| **s == *session);
-    Ok(json!({ "events": events, "running": running })
-        .to_string()
-        .into())
+    let mut running = st.turns.values().any(|s| **s == *session);
+    let mut jobs = vec![];
+    for (id, (_, own)) in st.tasks.iter().filter(|(_, (s, _))| **s == *session) {
+        if *own {
+            running = true;
+        } else {
+            jobs.push(id.clone());
+        }
+    }
+    jobs.sort();
+    if st.exited {
+        running = false;
+        jobs.clear();
+    }
+    Ok(
+        json!({ "events": events, "running": running, "jobs": jobs })
+            .to_string()
+            .into(),
+    )
 }
 
 /// Gives node from's sessions and status to node to, which it has become (a

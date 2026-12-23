@@ -826,8 +826,10 @@ such as under a conflict, or a pull request the queue doesn't move), or for a
 pull request that needs someone, `pull` or `by hand`; HEAD's says why it
 can't fast-forward. An idea's `own` is whether it has commits its parent
 doesn't. Its `agent` is what its agent last said: `{"state", "message",
-"seen", "report"}`, state `working`, `attention` or `done`, `report` a number
-that grows with each status, or `null` for none. The queue and the statuses
+"seen", "report", "jobEnded"}`, state `working`, `waiting` (on a background job,
+the message), `attention` or `done`, `report` a number that grows with each
+status, `jobEnded` when the job a done followed ended (seconds since 1970, else
+0), or `null` for none. The queue and the statuses
 live in the running grove, so `list` and `current` ask it through
 `$GROVE_URL`: run anywhere else, they show none.
 
@@ -867,7 +869,8 @@ live in the running grove, so `list` and `current` ask it through
   needs grove running, and it waits for the agent to start (up to five
   minutes, for an `npx` that downloads it).
 - **wait** `<idea>` blocks until the idea's agent is **done** or needs
-  **attention** (`--until done`, `attention` or `any`, the default), or the
+  **attention** (`--until done`, `attention` or `any`, the default; or `turn`,
+  below), or the
   idea is **gone** (discarded, merged, or its pull request merged or no
   longer viewed), and says which. `--timeout` (`90s`, `10m`, `1h30m`) gives
   up sooner; without it, it waits as long as it takes.
@@ -880,9 +883,10 @@ live in the running grove, so `list` and `current` ask it through
   | 3 | timed out |
   | 4 | grove unreachable: not running, or stopped meanwhile |
   | 5 | any other error: the command line, or a node with no agent |
+  | 6 | waiting on a background job, with `--until turn` |
 
   With `--json` it prints `{"ok", "result", "id", "name", "message",
-  "report"}`, `result` being `done`, `attention`, `gone`, `timeout`,
+  "report"}`, `result` being `done`, `attention`, `waiting`, `gone`, `timeout`,
   `unreachable` or `error`.
   - It returns at once for an agent that has stopped already. `--next`
     waits for its next report after this one instead. After `grove prompt`
@@ -891,6 +895,17 @@ live in the running grove, so `list` and `current` ask it through
   - **Done is the end of a turn**, whatever it ended on: an agent that
     stopped to ask a question is done too. Read what it said (`grove chat`)
     before taking its work as finished.
+  - **Background jobs are waited for too.** An agent whose turn is over while a
+    job of its runs on is waiting, not done ([Status](#agents-over-acp)), and
+    often goes on by itself when the job ends. A job that never ends, such as a
+    dev server, is never done: `--timeout` says so, naming the job, and
+    `--until turn` returns at the end of the turn, jobs or not.
+  - **A done right after a job's end has to last** 30 s (`--settle <d>`) before
+    it's taken. Claude goes on when a job ends, but the turn may be told of only
+    at its first output, and until then its node says done. Any other done is
+    taken at once.
+  - An agent's own `grove wait`, run in the background, is a job of the agent's:
+    its idea is waiting until it ends, and isn't rebased.
   - It only reads, and needs no token: the node stays green or amber for
     whoever hasn't seen it.
   - An idea that becomes a pull request while it's waited for is followed
@@ -903,10 +918,12 @@ live in the running grove, so `list` and `current` ask it through
   open, as after grove restarted, is loaded first. The agent sees it as it
   would what you type on its page, so say who it's from if that matters.
 - **chat** `<idea>` prints what the agent last said since its last prompt,
-  and whether it's still working or waiting for a permission (which only a
+  and whether it's still working, has background jobs running (which it names), or
+  waits for a permission (which only a
   person can answer, on its page); `--all` the whole chat, tool calls as a
   line each. `--session` as for `prompt`. With `--json`: `{"idea", "agent",
-  "session", "state" (working, asking or idle), "asking", "answer",
+  "session", "state" (working, asking, waiting on a background job, or idle),
+  "asking", "jobs", "answer",
   "stop"}`, and with `--all` `"chat"`, each `{"who", "text"}`.
 - **status** is deprecated: it does nothing, prints nothing (but with
   `--json`) and succeeds, whatever its arguments and wherever it's run, so

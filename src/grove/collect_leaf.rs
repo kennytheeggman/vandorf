@@ -65,9 +65,10 @@ pub(super) fn seconds(text: &str) -> Option<i64> {
 }
 
 /// The wait a command line asks for, of node id, from now (--until,
-/// --timeout, --next).
+/// --timeout, --settle, --next).
 pub fn wait_of(a: CliArgs, id: Str, now: i64) -> Result<WaitS, String> {
-    let timeout = a.opts.get(&s("timeout")).and_then(|t| seconds(t));
+    let time = |f: &str| a.opts.get(&s(f)).and_then(|t| seconds(t));
+    let timeout = time("timeout");
     Ok(WaitS {
         id,
         name: s(""),
@@ -79,6 +80,8 @@ pub fn wait_of(a: CliArgs, id: Str, now: i64) -> Result<WaitS, String> {
         missing: 0,
         v: -1,
         state: s(""),
+        settle: time("settle").unwrap_or(SETTLE),
+        held: false,
     })
 }
 
@@ -121,7 +124,7 @@ fn named(id: &str, name: &str) -> String {
     }
 }
 
-/// An end of a wait: result is done, attention, gone or timeout.
+/// An end of a wait: result is done, attention, waiting, gone or timeout.
 fn end(code: i64, w: &WaitS, result: &str, message: &str, report: i64) -> Waited {
     let head = match result {
         "timeout" => "timed out waiting for",
@@ -155,14 +158,21 @@ fn failed(code: i64, result: &str, why: &str) -> Waited {
     }
 }
 
+/// How long a done that followed a background job has to last, in seconds.
+/// Claude's adapter tells of the turn that a job's end sets off at the turn's
+/// first output at the latest, so it's as long as a model may take to that.
+const SETTLE: i64 = 30;
+
 /// How long an idea that's vanished may take to come back as the pull
 /// request opened from it: its branch is renamed first, then pushed.
 const OPENING: i64 = 60;
 
 /// Looks for the wait's node in GET /api/ideas' answer: done or attention
-/// once its agent says what's waited for; gone once it's discarded, merged
+/// once its agent says what's waited for, or waiting for --until turn; gone once it's discarded, merged
 /// or off the map; an error when it has no agent's status to wait for; else
-/// to wait again. An idea that vanishes is given a minute to come back as
+/// to wait again. A done right after a background job's end isn't taken
+/// until it has lasted, as the turn the job's end sets off may be told of
+/// only seconds later. An idea that vanishes is given a minute to come back as
 /// the pull request opened from it, in the same worktree.
 pub fn look(s: WaitS, tree: Str, now: i64) -> Result<Looked, String> {
     let mut w = s;
@@ -221,14 +231,26 @@ pub fn look(s: WaitS, tree: Str, now: i64) -> Result<Looked, String> {
     if w.base < 0 {
         w.base = report;
     }
-    w.state = state.into();
+    let message = agent["message"].as_str().unwrap_or("");
+    w.state = if state == "waiting" && !message.is_empty() {
+        format!("waiting on a background job: {message}").into()
+    } else {
+        state.into()
+    };
+    // Until its turn ends, done is as good as waiting, so it needn't last.
+    let ended = agent["jobEnded"].as_i64().unwrap_or(0);
+    w.held = state == "done" && ended > 0 && now - ended < w.settle && &*w.until != "turn";
     let wanted = match &*w.until {
         "any" => matches!(state, "done" | "attention"),
+        "turn" => matches!(state, "done" | "attention" | "waiting"),
         u => u == state,
     };
-    if wanted && (!w.next || report > w.base) {
-        let code = if state == "done" { 0 } else { 1 };
-        let message = agent["message"].as_str().unwrap_or("");
+    if wanted && !w.held && (!w.next || report > w.base) {
+        let code = match state {
+            "done" => 0,
+            "waiting" => 6,
+            _ => 1,
+        };
         return Ok(Looked::Settled(end(code, &w, state, message, report)));
     }
     Ok(Looked::Again(w))
@@ -238,6 +260,7 @@ pub fn look(s: WaitS, tree: Str, now: i64) -> Result<Looked, String> {
 pub fn timed_out(s: WaitS) -> Result<Waited, String> {
     let state = match &*s.state {
         "" => String::new(),
+        _ if s.held => "a background job of its agent's just ended, which may start a turn".into(),
         x => format!("its agent's last status is {x}"),
     };
     Ok(end(3, &s, "timeout", &state, 0))
@@ -301,8 +324,10 @@ fn add(chat: &mut Vec<(&'static str, String)>, who: &'static str, text: &str, go
 }
 
 /// What was said in a session, from its stream (Acp.Chat), as JSON: {"ok",
-/// "idea", "agent", "session", "state" (working, asking or idle), "asking"
-/// (what it wants permission for, or ""), "answer" (what the agent last
+/// "idea", "agent", "session", "state" (working, a turn runs, prompted
+/// or its own; asking; waiting, on a background job alone; or idle), "asking"
+/// (what it wants permission for, or ""), "jobs" (what its background jobs
+/// are), "answer" (what the agent last
 /// said since the last prompt), "stop" (why the last turn ended, when it
 /// didn't simply end)}, and with all "chat", every {"who" (user, agent,
 /// tool or note), "text"} in order.
@@ -312,6 +337,7 @@ pub fn chat_json(idea: Str, at: AgentAt, log: Str, all: bool) -> Result<Json, St
     let mut tools: Vec<(String, usize)> = vec![];
     let mut asks: Vec<(String, String)> = vec![];
     let mut turns: Vec<String> = vec![];
+    let mut names: Vec<(&str, &str)> = vec![];
     let mut message = Value::Null;
     let mut stop = String::new();
     for e in log["events"].as_array().into_iter().flatten() {
@@ -371,6 +397,15 @@ pub fn chat_json(idea: Str, at: AgentAt, log: Str, all: bool) -> Result<Json, St
                             }
                         }
                     }
+                    Some("async_task_spawned") => {
+                        let name = [&u["description"], &u["name"]]
+                            .into_iter()
+                            .find_map(|x| x.as_str().filter(|x| !x.is_empty()));
+                        names.push((
+                            u["asyncTaskId"].as_str().unwrap_or(""),
+                            name.unwrap_or("a background job"),
+                        ));
+                    }
                     _ => {}
                 }
             }
@@ -399,10 +434,21 @@ pub fn chat_json(idea: Str, at: AgentAt, log: Str, all: bool) -> Result<Json, St
         .take_while(|(w, _)| *w != "user")
         .find(|(w, _)| *w == "agent")
         .map_or("", |(_, t)| t.as_str());
+    let jobs: Vec<&str> = log["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|id| {
+            let named = names.iter().rev().find(|(n, _)| id == n);
+            named.map_or("a background job", |(_, name)| name)
+        })
+        .collect();
     let state = if !asks.is_empty() {
         "asking"
     } else if log["running"] == true {
         "working"
+    } else if !jobs.is_empty() {
+        "waiting"
     } else {
         "idle"
     };
@@ -413,6 +459,7 @@ pub fn chat_json(idea: Str, at: AgentAt, log: Str, all: bool) -> Result<Json, St
         "session": &*at.session,
         "state": state,
         "asking": asks.first().map_or("", |(_, w)| w.as_str()),
+        "jobs": jobs,
         "answer": answer,
         "stop": stop,
     });
@@ -440,7 +487,7 @@ fn text_of(j: &Json, key: &str) -> String {
 }
 
 /// The chat as text: the last answer, or all of it, then in brackets whether
-/// the agent is still working or what it waits for.
+/// the agent is still working, what it asks, or what jobs it waits for.
 pub fn chat_text(chat: Json) -> Result<Str, String> {
     let mut out = vec![];
     if let Some(Json::Arr(xs)) = field(&chat, "chat") {
@@ -468,6 +515,22 @@ pub fn chat_text(chat: Json) -> Result<Str, String> {
             text_of(&chat, "asking")
         )),
         "working" => out.push("[still working]".into()),
+        "waiting" => {
+            let jobs: Vec<String> = match field(&chat, "jobs") {
+                Some(Json::Arr(xs)) => xs
+                    .iter()
+                    .filter_map(|x| match x {
+                        Json::Str(x) => Some(x.to_string()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => vec![],
+            };
+            out.push(format!(
+                "[its turn is over; still running in the background: {}]",
+                jobs.join(", ")
+            ));
+        }
         _ if out.is_empty() => out.push("[it hasn't said anything since the last prompt]".into()),
         _ => {}
     }

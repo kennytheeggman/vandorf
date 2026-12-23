@@ -3633,8 +3633,9 @@ fn agents_work_is_collected_from_the_command_line() {
     // The command line, and no grove to ask.
     for (args, why) in [
         (&["wait"][..], "grove wait takes an idea's id, #<number> or HEAD"),
-        (&["wait", "x", "--until", "later"], "--until is done, attention or any, not later"),
+        (&["wait", "x", "--until", "later"], "--until is done, attention, any or turn, not later"),
         (&["wait", "x", "--timeout", "soon"], "--timeout is a time such as 90s, 10m or 1h30m, not soon"),
+        (&["wait", "x", "--settle", "soon"], "--settle is a time such as 90s, 10m or 1h30m, not soon"),
         (&["wait", "x", "--all"], "grove wait takes no --all"),
     ] {
         let (code, out, e) = grove_code(&dir, &[], args);
@@ -3853,4 +3854,74 @@ fn agents_that_take_a_system_prompt_are_told_where_they_are() {
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+// Background jobs and the agent's own turns, as whoever waits for it sees
+// them: a job is waited for, and the done between a job's end and the turn
+// it sets off isn't taken for the end.
+#[test]
+fn waiting_for_an_agent_waits_for_its_jobs() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-wait-jobs-test");
+    let fake = fake_agents(&dir.join(".git"), &["fake"]);
+    let (_server, port, token) = serve(&dir, &[]);
+    let (url, agent) = agent_env(&dir, port, &token);
+    let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+    let run = |args: &[&str]| grove_code(&dir, &env, args);
+    let say = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(fake.join("say.new"), text).unwrap();
+        std::fs::rename(fake.join("say.new"), fake.join("say")).unwrap();
+    };
+    let waiting = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_grove")).args(args).current_dir(&dir).env("GROVE_URL", &url).env_remove("GROVE_TOKEN").env_remove("GROVE_REPO")
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let ended = |c: std::process::Child| {
+        let o = c.wait_with_output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let a = id_of(&run(&["branch", "a", "--agent", "fake", "--prompt", "job j1", "--json"]).1);
+    let is = |state: &str, message: &str| assert_eq!(status_soon(port, &a, state), (state.to_string(), message.to_string()));
+    is("waiting", "run j1");
+
+    // Its turn is over and a job runs on: not done, which a timeout and the
+    // chat explain, naming the job. --until turn doesn't wait for it.
+    assert_eq!(run(&["wait", &a, "--timeout", "1"]), (3, format!("timed out waiting for {a} (a): its agent's last status is waiting on a background job: run j1\n"), String::new()));
+    let (code, out, _) = run(&["wait", &a, "--until", "turn", "--json"]);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &said["result"], &said["message"]), (6, &json!("waiting"), &json!("run j1")));
+    assert_eq!(run(&["wait", &a, "--until", "turn"]).1, format!("waiting: {a} (a): run j1\n"));
+    assert_eq!(run(&["chat", &a]).1.trim(), "started\n\n[its turn is over; still running in the background: run j1]");
+    assert!(run(&["list"]).1.contains("a  [agent waiting: run j1]"));
+    let sid = serde_json::from_str::<Value>(&run(&["chat", &a, "--json"]).1).unwrap()["session"].as_str().unwrap().to_string();
+
+    // The job ends, and the turn that sets off is told of only later: neither
+    // who waits already nor who starts to in between takes the done.
+    let w = waiting(&["wait", &a, "--timeout", "40"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    say(&[task_state(&sid, "j1", "completed")]);
+    is("done", "");
+    let (code, out, _) = run(&["wait", &a, "--timeout", "2"]);
+    assert_eq!((code, out.trim()), (3, format!("timed out waiting for {a} (a): a background job of its agent's just ended, which may start a turn").as_str()));
+    say(&[task_spawned(&sid, "t1", "turn")]);
+    is("working", "");
+    assert_eq!(run(&["wait", &a, "--timeout", "1"]).0, 3);
+    assert_eq!(run(&["chat", &a, "--json"]).1.matches("\"working\"").count(), 1);
+    // The end of that turn is the end, at once.
+    say(&[task_state(&sid, "t1", "completed")]);
+    assert_eq!(ended(w), (0, format!("done: {a} (a)")));
+    assert_eq!(run(&["wait", &a, "--timeout", "2"]).0, 0);
+
+    // A job that sets nothing off: done once that has lasted.
+    say(&[task_spawned(&sid, "j2", "shell")]);
+    is("waiting", "run j2");
+    say(&[task_state(&sid, "j2", "completed")]);
+    is("done", "");
+    let began = std::time::Instant::now();
+    assert_eq!(run(&["wait", &a, "--settle", "3", "--timeout", "20"]).0, 0);
+    assert!(began.elapsed() > std::time::Duration::from_millis(1000), "{:?}", began.elapsed());
+    assert_eq!(run(&["wait", &a, "--settle", "0"]).0, 0);
+    assert_eq!(run(&["wait", &a, "--until", "turn"]).0, 0);
+    assert_eq!(run(&["chat", &a]).1.trim(), "started");
 }

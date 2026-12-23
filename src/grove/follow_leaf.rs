@@ -178,6 +178,7 @@ pub fn agents_json(m: Map<Str, AgentStatus>) -> Result<Json, String> {
                         ("message", Json::Str(a.message.clone())),
                         ("seen", Json::Bool(a.seen)),
                         ("report", Json::Num(a.report)),
+                        ("jobEnded", Json::Num(a.job_ended)),
                     ]
                     .into_iter()
                     .map(|(k, v)| JsonField {
@@ -209,6 +210,10 @@ fn text(j: &Json, key: &str) -> Str {
 /// /api/agent/follow ("agents": AgentsJson); none if it couldn't be asked or
 /// said something else.
 pub fn agents_of(r: ResJson) -> Result<Map<Str, AgentStatus>, String> {
+    let num = |j: &Json, key: &str| match get(j, key) {
+        Some(Json::Num(n)) => *n,
+        _ => 0,
+    };
     let ResJson::Ok(j) = r else {
         return Ok(Map::default());
     };
@@ -224,10 +229,8 @@ pub fn agents_of(r: ResJson) -> Result<Map<Str, AgentStatus>, String> {
                     state: text(&f.value, "state"),
                     message: text(&f.value, "message"),
                     seen: matches!(get(&f.value, "seen"), Some(Json::Bool(true))),
-                    report: match get(&f.value, "report") {
-                        Some(Json::Num(n)) => *n,
-                        _ => 0,
-                    },
+                    report: num(&f.value, "report"),
+                    job_ended: num(&f.value, "jobEnded"),
                 },
             )
         })

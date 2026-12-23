@@ -31,7 +31,7 @@ type Said = { text: string, json: Json };
 // deprecated, takes anything.
 func ParseCli(argv: []string): CliArgs = "grove_leaf.rs:parse_cli";
 // A flag's value (--method, --title, --body, --body-file, --branch,
-// --author, --status, --updated, --agent, --prompt, --until, --timeout,
+// --author, --status, --updated, --agent, --prompt, --until, --timeout, --settle,
 // --session), or "".
 func Opt(a: CliArgs, key: string): string = "grove_leaf.rs:opt";
 // Whether a flag with a value was given.

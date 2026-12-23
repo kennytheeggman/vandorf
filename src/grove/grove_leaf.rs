@@ -512,6 +512,7 @@ pub fn tree_json(
             ("message", Json::Str(a.message.clone())),
             ("seen", Json::Bool(a.seen)),
             ("report", Json::Num(a.report)),
+            ("jobEnded", Json::Num(a.job_ended)),
         ]),
         _ => Json::Null,
     };
@@ -1057,18 +1058,23 @@ what a command did, or its error, as JSON on stdout.
                              --prompt as its first turn without waiting for
                              the answer (grove wait does). Needs grove
                              running.
-  wait <idea> [--until done|attention|any] [--timeout <d>] [--next]
+  wait <idea> [--until done|attention|any|turn] [--timeout <d>]
+       [--settle <d>] [--next]
                              waits until the idea's agent is done or needs
                              attention (any, the default), or the idea is
                              discarded, merged or off the map, then says
                              which. Exits 0 done, 1 attention, 2 gone, 3
                              timed out (--timeout 90s, 10m, 1h30m), 4 grove
                              unreachable, 5 any other error, such as an idea
-                             with no agent. Returns at once if the agent has
-                             stopped already, unless --next, which waits for
-                             its next report. Done is every end of a turn,
-                             also one that ends in a question: read the
-                             answer with grove chat.
+                             with no agent, 6 waiting. Returns at once if the
+                             agent has stopped already, unless --next, which
+                             waits for its next report. Done is when its turn
+                             is over and no background job of its runs, also
+                             a turn that ends in a question: read the answer
+                             with grove chat. --until turn doesn't wait for
+                             the jobs: it's waiting if one runs on. As a job's
+                             end often starts a turn, done right after one
+                             has to last --settle (30s).
   prompt <idea> [--session <id>] <text>
                              sends text to the agent already in the idea, as
                              its next turn, without waiting for the answer:
@@ -1196,8 +1202,9 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         "viewed",
         "help",
     ];
-    const VALUED: [&str; 16] = [
+    const VALUED: [&str; 17] = [
         "until",
+        "settle",
         "timeout",
         "session",
         "from",
@@ -1303,7 +1310,12 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
             &["from", "run", "no-terminal", "acp", "agent", "prompt"],
         ),
         "acp" => (args.len(), 0, 0, &["idea", "agent", "prompt"]),
-        "wait" => (args.len(), 0, 0, &["idea", "until", "timeout", "next"]),
+        "wait" => (
+            args.len(),
+            0,
+            0,
+            &["idea", "until", "timeout", "settle", "next"],
+        ),
         "prompt" => (args.len(), 1, 1, &["idea", "session"]),
         "chat" => (args.len(), 0, 0, &["idea", "session", "all"]),
         "rename" => (args.len(), 1, 1, &["idea"]),
@@ -1362,18 +1374,23 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     }
     if let Some(u) = opts
         .get("until")
-        .filter(|u| !matches!(u.as_str(), "done" | "attention" | "any"))
-    {
-        return fail(a, format!("--until is done, attention or any, not {u}"));
-    }
-    if let Some(t) = opts
-        .get("timeout")
-        .filter(|t| super::collect_leaf::seconds(t).is_none())
+        .filter(|u| !matches!(u.as_str(), "done" | "attention" | "any" | "turn"))
     {
         return fail(
             a,
-            format!("--timeout is a time such as 90s, 10m or 1h30m, not {t}"),
+            format!("--until is done, attention, any or turn, not {u}"),
         );
+    }
+    for f in ["timeout", "settle"] {
+        if let Some(t) = opts
+            .get(f)
+            .filter(|t| super::collect_leaf::seconds(t).is_none())
+        {
+            return fail(
+                a,
+                format!("--{f} is a time such as 90s, 10m or 1h30m, not {t}"),
+            );
+        }
     }
     if n < min || n > max {
         let want = match (min, max) {
@@ -1422,7 +1439,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
 }
 
 /// A flag's value (--method, --title, --body, --body-file, --branch,
-/// --author, --status, --updated, --agent, --prompt, --until, --timeout,
+/// --author, --status, --updated, --agent, --prompt, --until, --timeout, --settle,
 /// --session), or "".
 pub fn opt(a: CliArgs, key: Str) -> Result<Str, String> {
     Ok(a.opts.get(&key).cloned().unwrap_or_default())
