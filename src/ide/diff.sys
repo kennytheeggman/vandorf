@@ -1,7 +1,8 @@
 // The IDE's diffs (#55): what a worktree changed against its parent, as
 // marks on the diagram. GET /api/base names the base, POST /api/diff diffs
 // the base against the working tree (with the editor's text in place of its
-// file), and GET /api/diff/gallery diffs pairs of programs, for the gallery
+// file), GET /api/base/file reads one file at the base, for a file tab's
+// diff, and GET /api/diff/gallery diffs pairs of programs, for the gallery
 // page. The marks are src/doc/diff.sys's.
 
 // The value of a query parameter; "" if it isn't there.
@@ -36,6 +37,52 @@ proc BaseRoute(req: HttpRequest): HttpResponse {
 	Session.Base -> DiffBase(s = { dir = this, rev = Param(q = BaseRoute.req.query, key = "rev") });
 	DiffBase -> Git.Describe(dir = Session.Base, rev = this);
 	Git.Describe -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "base", value = Str(DiffBase) }, { key = "describe", value = Str(this) }])));
+}
+
+// Serves GET /api/base/file?path=..[&rev=..]: the text of the file at path at
+// the base (rev, or this worktree's), the old side of a file tab's diff.
+// exists: whether it's there at the base ("" and false for one added since);
+// here: whether it's in the working tree (false for one deleted since).
+proc BaseFileRoute(req: HttpRequest): HttpResponse {
+	// Whether p, a path that needn't exist, is relative and has no `..`, so
+	// it can't lead out of the directory it's under.
+	func Inside(p: string): bool = "ide_leaf.rs:inside";
+	// The path of p relative to dir, which it's under.
+	func RelTo(dir: string, p: string): string = "ide_leaf.rs:rel_to";
+	// Whether a text read from git is a binary file's: it has a NUL in it.
+	func Binary(text: string): bool = "ide_leaf.rs:binary";
+	BaseFileRoute -> Session.Base(n = 0);
+	Session.Base switch {
+		(Param(q = BaseFileRoute.req.query, key = "path") == "") -> id(ApiErr(msg = "missing ?path=")),
+		else -> DiffBase(s = { dir = this, rev = Param(q = BaseFileRoute.req.query, key = "rev") })
+	};
+	DiffBase switch {
+		(this == "") -> id(Api(j = Obj([{ key = "ok", value = Bool(false) }, { key = "nobase", value = Bool(true) }, { key = "error", value = Str("no base to diff against: refs/worktree/base isn't set") }]))),
+		else -> ResolvePath(s = { base = Session.Base, p = Param(q = BaseFileRoute.req.query, key = "path") })
+	};
+	// A file that isn't in the working tree may still be at the base.
+	ResolvePath switch {
+		Ok(full) -> id({ path = RelTo(dir = Session.Base, p = full), here = true }) as At,
+		Err(e) -> switch {
+			(Inside(p = Param(q = BaseFileRoute.req.query, key = "path"))) -> id({ path = Param(q = BaseFileRoute.req.query, key = "path"), here = false }) as At,
+			else -> id(ApiErr(msg = e.msg))
+		}
+	};
+	At -> Git.ShowAll(dir = Session.Base, rev = DiffBase, paths = [this.path]);
+	// An empty text: an empty file, or none.
+	Git.ShowAll switch {
+		(Binary(text = this[0])) -> id(ApiErr(msg = At.path + " is a binary file at the base, not text")),
+		(this[0] != "") -> id(true) as Exists,
+		else -> Git.Files(dir = Session.Base, rev = DiffBase)
+	};
+	Git.Files -> id(PathIndex(paths = this, root = Session.Base, abs = JoinP(a = Session.Base, b = At.path)) >= 0) as Exists;
+	Exists -> id(Api(j = Obj([
+		{ key = "ok", value = Bool(true) },
+		{ key = "base", value = Str(DiffBase) },
+		{ key = "exists", value = Bool(this) },
+		{ key = "here", value = Bool(At.here) },
+		{ key = "source", value = Str(Git.ShowAll[0]) }
+	])));
 }
 
 // The files of one side of a diff: paths relative to root, their texts.

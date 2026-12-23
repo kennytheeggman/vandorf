@@ -243,6 +243,37 @@ fn names_the_base_a_diff_compares_with() {
 }
 
 #[test]
+fn reads_a_file_at_the_base() {
+    // The source directory is this repository's rs/, so HEAD's files there
+    // are the base's.
+    let get = |path: &str| {
+        let r = req("GET", "/api/base/file", &[("path", path), ("rev", "HEAD")], &[], "");
+        (r.status, serde_json::from_str::<serde_json::Value>(&r.body).unwrap())
+    };
+    let git = std::process::Command::new("git").args(["show", "HEAD:./src/lib.rs"]).output().unwrap();
+    let (status, old) = get("src/lib.rs");
+    assert_eq!(status, 200);
+    assert!(old["ok"] == true && old["exists"] == true && old["here"] == true, "{old}");
+    assert_eq!(old["source"].as_str().unwrap().as_bytes(), git.stdout);
+    // One added since: in the working tree, not at the base.
+    let (dir, rel) = workspace("ide-base-file");
+    std::fs::write(dir.join("new.txt"), "a\n").unwrap();
+    let (_, new) = get(&format!("{rel}/new.txt"));
+    assert!(new["ok"] == true && new["exists"] == false && new["here"] == true && new["source"] == "", "{new}");
+    // In neither.
+    let (_, none) = get("src/no-such-file.rs");
+    assert!(none["ok"] == true && none["exists"] == false && none["here"] == false, "{none}");
+    // Nothing outside the source directory, though it's in the repository,
+    // there now or not.
+    for out in ["../vandorf.toml", "../no-such-file", "src/../../vandorf.toml", "/etc/no-such-file"] {
+        assert_eq!(get(out).0, 400, "{out}");
+    }
+    assert!(req("GET", "/api/base/file", &[], &[], "").body.contains("missing ?path="));
+    let opt = req("GET", "/api/base/file", &[("path", "src/lib.rs"), ("rev", "--all")], &[], "");
+    assert!(opt.body.contains(r#""nobase":true"#), "{}", opt.body);
+}
+
+#[test]
 fn diffs_the_gallerys_pairs() {
     let g = req("GET", "/api/diff/gallery", &[("dir", "tests/corpus/diff")], &[], "");
     assert_eq!(g.status, 200);

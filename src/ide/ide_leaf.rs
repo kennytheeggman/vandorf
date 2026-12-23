@@ -1081,6 +1081,29 @@ pub fn base_name(p: Str) -> Result<Str, String> {
     Ok(p.rsplit('/').next().unwrap_or("").into())
 }
 
+/// Whether p, a path that needn't exist, is relative and has no `..`, so
+/// it can't lead out of the directory it's under.
+pub fn inside(p: Str) -> Result<bool, String> {
+    use std::path::Component;
+    Ok(!p.contains('\0')
+        && Path::new(&*p)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)))
+}
+
+/// The path of p relative to dir, which it's under.
+pub fn rel_to(dir: Str, p: Str) -> Result<Str, String> {
+    Ok(p.strip_prefix(&*dir)
+        .unwrap_or(&p)
+        .trim_start_matches('/')
+        .into())
+}
+
+/// Whether a text read from git is a binary file's: it has a NUL in it.
+pub fn binary(text: Str) -> Result<bool, String> {
+    Ok(text.contains('\0'))
+}
+
 /// Names the cases among a directory's files: those with a
 /// `.old.sys.txt`, sorted.
 pub fn gallery_cases(names: List<Str>) -> Result<List<Str>, String> {

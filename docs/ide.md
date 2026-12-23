@@ -91,12 +91,22 @@ ide --addr 127.0.0.1:9000
   panel. The new side is the working
   tree, with your edits, diffed again on each compile; the old side is the
   project at the base, read with git. The toggle is in every tab (a
-  diagram, its text, a project's overview and manifest) and shared by all,
+  diagram, its text, a project's overview and manifest, any other file) and shared by all,
   and a project's overview marks its entry points (bins, commands and
   routes) whose procs changed, as the explorer does. The overview's
   **Collapse all** puts each entry point on one line, without its doc and
   backends; with the diff on it does so only to the unchanged ones, and
   dims them. **Expand all** shows them in full again.
+  A **file tab** has the toggle too. With the diff on, it shows the file's
+  changes since the base in place, removed lines in red above the added ones
+  in green, and counts them in its toolbar. **Expand** shows the whole file,
+  **Collapse** only the changes, with three lines around each (click a fold
+  to see more; a file without changes stays whole); the choice is kept for
+  the next file. It opens on the first
+  change, or at the line it was opened for. It's still the editor: an edit
+  updates the diff as you type. A deleted file opens as its old text,
+  read-only. A renamed file counts as new, and without Monaco there's no
+  diff.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
   buttons that run vcc on the active file's project. Terminals are offered
   only when the IDE listens on a loopback address.
@@ -131,6 +141,14 @@ Other pages:
 `GET /api/base` names the base (`?rev=` resolves a revision instead), and
 `POST /api/diff {path, source, base}` gives the marks for path's project
 with source in place of its file.
+`GET /api/base/file?path=` (and `&rev=`) reads one file at the base, for a
+file tab's diff: `exists` is false for one that wasn't there, `here` for one
+the working tree no longer has.
+
+To show a place in a file tab, a panel posts the IDE `ide-open` with the
+file's `path` and either `line` (0-based, in the file as it is now) or
+`diffGo` (with the diff on, the number of a change: 0 is the first, -1 the
+last). `preview: true` opens it in the preview tab.
 
 Saving writes only text files that already exist, and refuses a path that
 leads out of the source directory, through a symlink too. Writes and
