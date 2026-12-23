@@ -279,8 +279,6 @@ html.dark .dx-glyph text{fill:#0e1420}
 .dx-rp-added rect{stroke:var(--dx-add)} .dx-rp-added text{fill:var(--dx-add)}
 .dx-rp-changed rect{stroke:var(--dx-mod)} .dx-rp-changed text{fill:var(--dx-mod)}
 .dx-rp-removed rect{stroke:var(--dx-del)} .dx-rp-removed text{fill:var(--dx-del)}
-@keyframes dxflash{ 0%,100%{filter:none} 30%,70%{filter:drop-shadow(0 0 7px rgba(31,111,235,.95))} }
-.dx-flash{animation:dxflash 1.3s ease-in-out; opacity:1!important}
 </style>
 </head>
 <body>
@@ -1286,8 +1284,8 @@ function dxOver(L){
   });
   return s;
 }
-// Centres the node or edge with id `id` (a tombstone's anchor too) and
-// flashes it.
+// Centres the node or edge with id `id` (a tombstone's anchor too), unless
+// it's all in view.
 function dxFocus(id, kind){
   var q = selQ(id);
   var el = (kind === 'tombstone' && stageEl.querySelector('[data-tomb=' + q + ']')) ||
@@ -1302,10 +1300,6 @@ function dxFocus(id, kind){
     fitted = false;
     applyView();
   }
-  Array.prototype.forEach.call(stageEl.querySelectorAll('.dx-flash'), function(x){ x.classList.remove('dx-flash'); });
-  var g = el.closest('.dx-tomb, .node, .eg') || el;
-  g.classList.remove('dx-flash'); void g.getBoundingClientRect(); g.classList.add('dx-flash');
-  setTimeout(function(){ g.classList.remove('dx-flash'); }, 1400);
   return true;
 }
 function setDiff(diff, on){

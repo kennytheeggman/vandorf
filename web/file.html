@@ -71,8 +71,13 @@ window.addEventListener('focus', focusTab);
 document.addEventListener('pointerdown', focusTab, true);
 // A click in the file keeps a preview tab, as in a .sys file's text.
 $('main').addEventListener('pointerdown', function(){ up({ type: 'ide-pin' }); }, true);
+// Outside the editor, ] and [ step the explorer through the diff's views.
+document.addEventListener('keydown', function(e){
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== ']' && e.key !== '[') || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+  e.preventDefault(); up({ type: 'ide-diff-step', dir: e.key === ']' ? 1 : -1 });
+});
 
-var S = { path: null, saved: '', loaded: false, failed: false, pendingBuffer: null, pendingLine: null };
+var S = { path: null, saved: '', loaded: false, failed: false, pendingBuffer: null, pendingLine: null, still: false };
 
 /* ---------- editor ---------- */
 var mo = null, ed = null, dxEd = null, dxMarks = null, quiet = false, changed = function(){};
@@ -88,20 +93,21 @@ var editor = {
     quiet = false;
   },
   editable: function(){ if (ed) ed.updateOptions({ readOnly: false }); $('plain').readOnly = false; },
-  // line: 0-based.
-  jump: function(line){
+  // line: 0-based. still: without taking the keyboard (a diff's step).
+  jump: function(line, still){
     if (ed){
       var on = view();
       line = Math.min(line + 1, ed.getModel().getLineCount());
       on.setPosition({ lineNumber: line, column: 1 });
       on.revealLineNearTop(line);
-      on.focus();
+      if (!still) on.focus();
       var d = on.createDecorationsCollection([{ range: new mo.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'flash' } }]);
       setTimeout(function(){ d.clear(); }, 900);
       return;
     }
     var p = $('plain'), at = p.value.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0);
-    p.focus(); p.setSelectionRange(at, at);
+    if (!still) p.focus();
+    p.setSelectionRange(at, at);
     p.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(p).lineHeight));
   },
 };
@@ -289,7 +295,7 @@ function diffUpdated(){
   else stat(what || (m.original.getValue(0, true) === m.modified.getValue(0, true) ? 'no changes' : 'only its line ends changed'));
   var go = DX.go; DX.go = null;
   if (!go) return;
-  if (go.line != null) editor.jump(go.line);
+  if (go.line != null) editor.jump(go.line, go.still);
   else showChange(list, go.change);
 }
 function showChange(list, k){
@@ -346,7 +352,7 @@ changed = function(){
 };
 
 /* ---------- messages ---------- */
-function goto_(line, change){
+function goto_(line, change, still){
   if (change != null){
     DX.go = { change: typeof change === 'number' ? change : 0 };
     if (!diffShown()) DX.go = null;
@@ -355,8 +361,8 @@ function goto_(line, change){
   }
   if (line == null) return;
   // The diff, still to come, goes there again: it moves the lines.
-  if (diffShown() && !(document.body.classList.contains('dx-shown') && dxEd.getLineChanges())) DX.go = { line: line };
-  if (S.loaded) editor.jump(line); else S.pendingLine = line;
+  if (diffShown() && !(document.body.classList.contains('dx-shown') && dxEd.getLineChanges())) DX.go = { line: line, still: !!still };
+  if (S.loaded) editor.jump(line, still); else { S.pendingLine = line; S.still = !!still; }
 }
 window.addEventListener('message', function(e){
   if (e.origin !== location.origin || !e.data || typeof e.data.type !== 'string' || !embedded || e.source !== host) return;
@@ -364,6 +370,7 @@ window.addEventListener('message', function(e){
   switch (m.type){
   case 'ide-init': if (m.theme) theme(m.theme);
     DX.on = !!m.diffOn;
+    S.still = !!m.step;
     init(m.path, m.line, m.buffer);
     setBase(m.base, m.describe);
     if (m.diffGo != null) goto_(null, m.diffGo);
@@ -371,7 +378,7 @@ window.addEventListener('message', function(e){
   case 'ide-base': setBase(m.base, m.describe); break;
   case 'ide-diff-on': setDiffOn(!!m.on); break;
   case 'vandorf-theme': theme(m.theme); break;
-  case 'ide-goto': goto_(m.line, m.diffGo); break;
+  case 'ide-goto': goto_(m.line, m.diffGo, m.step); break;
   case 'ide-buffer':
     var saved = m.saved != null ? m.saved : !m.dirty ? m.text : null;
     if (!S.loaded){
@@ -393,7 +400,7 @@ function theme(t){
 function init(path, line, buffer){
   if (S.path != null) return;
   S.path = path;
-  if (line != null){ S.pendingLine = line; DX.go = { line: line }; }
+  if (line != null){ S.pendingLine = line; DX.go = { line: line, still: S.still }; }
   $('crumbT').textContent = path; $('crumb').title = path; document.title = path;
   status('Loading…');
   var got = fetch('/api/source?path=' + encodeURIComponent(path)).then(function(r){ return r.json(); });
@@ -412,7 +419,7 @@ function init(path, line, buffer){
     S.pendingBuffer = null; S.loaded = true;
     editor.editable();
     status('Ready');
-    if (S.pendingLine != null){ editor.jump(S.pendingLine); S.pendingLine = null; }
+    if (S.pendingLine != null){ editor.jump(S.pendingLine, S.still); S.pendingLine = null; }
     applyDiff();
   }).catch(function(e){ notice('Cannot load ' + path + ': ' + e); });
 }

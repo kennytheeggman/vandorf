@@ -318,7 +318,7 @@ pub fn without_procs(file: File, names: Map<Str, FailedProc>) -> Result<File, St
     Ok(File { nodes, ..file })
 }
 
-fn find_proc(p: &Program, name: &str) -> i64 {
+pub fn find_proc(p: &Program, name: &str) -> i64 {
     p.nodes
         .iter()
         .position(|n| matches!(n.kind, NodeKind::Proc(_)) && qual(n) == name)
@@ -464,7 +464,7 @@ fn unified(old: &str, new: &str, ctx: usize) -> Vec<String> {
 /// The edit script between two lists of lines, by longest common
 /// subsequence after their common ends; a middle too big for that is all
 /// removed and added.
-fn line_ops(a: &[&str], b: &[&str]) -> Vec<(char, usize, usize)> {
+pub fn line_ops(a: &[&str], b: &[&str]) -> Vec<(char, usize, usize)> {
     let mut pre = 0;
     while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
         pre += 1;
@@ -563,7 +563,7 @@ pub fn leaf_paths(side: DiffSide) -> Result<List<Str>, String> {
 /// of its line, by name (the first, if there are several), found as the
 /// viewer finds them. One pass over the file, so a side's many funcs don't
 /// each scan it again.
-fn function_starts(src: &str, go: bool) -> HashMap<String, usize> {
+pub fn function_starts(src: &str, go: bool) -> HashMap<String, usize> {
     // The identifier r starts with, and what's after it.
     fn ident(r: &str) -> (&str, &str) {
         let n = r
@@ -614,12 +614,9 @@ fn function_starts(src: &str, go: bool) -> HashMap<String, usize> {
     out
 }
 
-/// A function's text in an implementation file, with the comments and
-/// attributes directly above it, found by brace matching (as the viewer
-/// finds it) from at, the start of its line (from function_starts).
-fn function_text(src: &str, at: usize, go: bool) -> Option<String> {
-    let b = src.as_bytes();
-    // The comments and attributes right above it.
+/// Where a function's text starts: the comments and attributes right above
+/// at, the start of its line (from function_starts).
+pub fn function_head(src: &str, at: usize) -> usize {
     let mut start = at;
     while start > 0 {
         let above = src[..start - 1].rfind('\n').map_or(0, |i| i + 1);
@@ -629,6 +626,15 @@ fn function_text(src: &str, at: usize, go: bool) -> Option<String> {
         }
         start = above;
     }
+    start
+}
+
+/// A function's text in an implementation file, from its function_head,
+/// found by brace matching (as the viewer finds it) from at, the start of
+/// its line (from function_starts).
+fn function_text(src: &str, at: usize, go: bool) -> Option<String> {
+    let b = src.as_bytes();
+    let start = function_head(src, at);
     let mut i = at + src[at..].find('{')?;
     let mut depth = 0;
     while i < b.len() {

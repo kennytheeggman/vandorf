@@ -242,6 +242,29 @@ fn names_the_base_a_diff_compares_with() {
     assert!(req("POST", "/api/diff", &[], &[], "{}").body.contains(r#"provide \"path\""#));
 }
 
+/// Each change outside the diagrams says where the IDE opens it: a type at
+/// its declaration in the new text, a removed one where it was.
+#[test]
+fn places_a_diffs_changes_outside_the_diagrams() {
+    // A file outside a project, diffed alone against its commit.
+    let path = "tests/corpus/diff/types.new.sys.txt";
+    let old = std::fs::read_to_string(path).unwrap();
+    let gone = old.lines().position(|l| l.starts_with("type Ids")).unwrap();
+    let mut lines: Vec<&str> = old.lines().filter(|l| !l.starts_with("type Ids") && !l.starts_with("proc P(")).collect();
+    lines.truncate(gone + 2);
+    lines.extend(["", "// Added.", "type Added = int;"]);
+    let body = serde_json::json!({ "path": path, "source": lines.join("\n"), "base": "HEAD" }).to_string();
+    let d: serde_json::Value = serde_json::from_str(&req("POST", "/api/diff", &[], &[], &body).body).unwrap();
+    let at = |name: &str| {
+        let all = d["diff"]["outside"].as_array().unwrap_or_else(|| panic!("{d}"));
+        let o = all.iter().find(|o| o["name"] == name).unwrap_or_else(|| panic!("{name}: {d}"));
+        assert_eq!(o["at"]["path"], "types.new.sys.txt", "{o}");
+        o["at"]["line"].as_u64().unwrap() as usize
+    };
+    assert_eq!(at("Ids"), gone);
+    assert_eq!(at("Added"), lines.len() - 1);
+}
+
 #[test]
 fn reads_a_file_at_the_base() {
     // The source directory is this repository's rs/, so HEAD's files there

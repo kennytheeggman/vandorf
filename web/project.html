@@ -348,15 +348,12 @@ function loadDiff(){
 }
 
 // The diff, for the explorer's marks and stepper, as a diagram's tab tells
-// it (viewer.html's announceDiff); a change's tab is opened by its proc.
+// it (viewer.html's announceDiff).
 function announce(res){
   if (!res.ok || !res.diff){ up({ type: 'ide-diff', procs: null, error: res.error || 'no diff' }); return; }
   var d = res.diff;
   up({ type: 'ide-diff', procs: DX.procs, describe: res.describe || DX.describe || DX.base.slice(0, 10), oldChecks: !!(d.old && d.old.checks),
-    changes: (d.changes || []).map(function(c){
-      var q = c.kind === 'outside' ? ((d.outside || {})[c.outside] || {}).proc : c.proc;
-      return { key: [c.kind, c.proc || '', c.id || '', c.text].join('\u0000'), text: c.text, mark: c.mark, proc: q || null };
-    }) });
+    changes: d.changes || [], outside: d.outside || [] });
 }
 // Collapse all, kept across reloads; see the CSS for what it does.
 function setCollapsed(on){

@@ -162,6 +162,7 @@ body.dragging iframe{ pointer-events:none }
             <tr><td><kbd>Shift</kbd>+click</td><td>Select a proc in a diagram without expanding it</td></tr>
             <tr><td><kbd>Ctrl</kbd>/<kbd>&#8984;</kbd>+click</td><td>Open a proc in a new tab</td></tr>
             <tr><td>Middle-click a tab</td><td>Close it</td></tr>
+            <tr><td><kbd>]</kbd> / <kbd>[</kbd></td><td>With the diff on, the next or previous changed view</td></tr>
             <tr><td><kbd>Esc</kbd></td><td>Close this dialog</td></tr>
           </table>
         </section>
@@ -562,7 +563,7 @@ function addTab(o, g, at){
   var isProject = o.project != null;
   var t = { id: ++seq, project: o.project, path: o.path || null, proc: o.proc || null, group: g, preview: !!o.preview && !isProject,
             key: isProject ? projectKey(o.project) : keyOf(o.path, o.proc),
-            mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line, diffGo: o.diffGo };
+            mode: isProject ? 'project' : o.mode || (o.proc ? 'diagram' : 'text'), line: o.line, step: !!o.preview && o.line != null, diffGo: o.diffGo };
   t.el = document.createElement('div');
   t.el.className = 'tab';
   t.el.draggable = true;
@@ -598,26 +599,38 @@ function open(o, g){
   if (!o || (!o.path && o.project == null)) return;
   g = g || activeGroup;
   var key = o.project != null ? projectKey(o.project) : keyOf(o.path, o.proc);
-  var t = !o.newTab && g.tabs.find(function(x){ return x.key === key; });
+  var moved = false, t = !o.newTab && g.tabs.find(function(x){ return x.key === key; });
   // Opening a preview tab for good makes it a normal one.
   if (t && !o.preview) pin(t);
   if (!t && o.preview){
     var p = g.tabs.find(function(x){ return x.preview; });
     if (p && p.path === o.path && !p.popup){
-      // The same file: the preview tab goes there itself, as its viewer
-      // steps (ide-tab-state says where it went).
+      // The same file: the preview tab goes there itself. If its viewer is
+      // still loading, it starts there (viewer-ready).
       t = p;
+      t.proc = o.proc || null; t.key = key; t.line = o.line; t.step = o.line != null;
+      if (o.mode) t.mode = o.mode;
+      t.el.title = t.path + (t.proc ? ' — ' + t.proc : '');
+      label(t);
+      moved = true;
     } else if (p){
       // Another file: a new preview tab takes its place.
       var at = g.tabs.indexOf(p);
       discard(p);
-      return activate(addTab(o, g, at));
+      t = addTab(o, g, at);
+      activate(t);
+      return keysTo(t, o);
     }
   }
-  if (!t) return activate(addTab(o, g));
+  if (!t){ t = addTab(o, g); activate(t); return keysTo(t, o); }
   activate(t);
-  if (o.line != null || o.mode || o.diffGo) post(t.frame.contentWindow, { type: 'ide-goto', line: o.line, mode: o.mode, diffGo: o.diffGo });
+  if (o.line != null || o.mode || o.diffGo != null) post(t.frame.contentWindow, { type: 'ide-goto', line: o.line, mode: o.mode, diffGo: o.diffGo, proc: moved ? t.proc : undefined, step: !!o.preview });
   if (t.popup) t.popup.win.focus();
+  keysTo(t, o);
+}
+// A diff's step by key: the tab it went to gets the keyboard, for the next.
+function keysTo(t, o){
+  if (o.keys && !t.popup) t.frame.contentWindow.focus();
 }
 
 // A preview tab becomes a normal one: the diff's next step opens another.
@@ -773,7 +786,7 @@ window.addEventListener('message', function(e){
     open(m, t ? t.group : activeGroup); break;
   case 'viewer-ready':
     if (!t) return;
-    post(e.source, { type: 'ide-init', path: t.path, proc: t.proc, mode: t.mode, line: t.line, theme: theme,
+    post(e.source, { type: 'ide-init', path: t.path, proc: t.proc, mode: t.mode, line: t.line, step: t.step, theme: theme,
                      buffer: buffers[t.path] != null ? buffers[t.path] : null, active: t === t.group.active,
                      base: diffBase.base, describe: diffBase.describe, diffOn: diffOn, diffGo: t.diffGo });
     t.diffGo = null;
@@ -859,10 +872,10 @@ window.addEventListener('message', function(e){
     if (!t || t !== active) return;
     var fi = t.path && fileInfo(t.path);
     post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: m.procs, project: fi && fi.project ? fi.project.dir : t.project != null ? t.project : null, path: t.path,
-      changes: m.changes || null, describe: m.describe || '', oldChecks: m.oldChecks !== false, error: m.error || null });
+      changes: m.changes || null, outside: m.outside || null, describe: m.describe || '', oldChecks: m.oldChecks !== false, error: m.error || null });
     break;
   case 'ide-diff-step':
-    // ] or [ in a diagram: the explorer's stepper moves.
+    // ] or [ in a tab: the explorer's stepper moves.
     if (t && t === active) post($('explorer').contentWindow, { type: 'ide-diff-step', dir: m.dir });
     break;
   }

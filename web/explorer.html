@@ -33,7 +33,7 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
 .row .dx.added{ color:var(--dx-add) } .row .dx.deleted{ color:var(--dx-del) }
 .row .pj + .dx{ margin-left:0 } .row.gone .nm{ text-decoration:line-through }
  .row .dx.changed, .row .dx.touched, .row .dx.unchecked{ color:var(--dx-mod) }
-/* The stepper: the active tab's changes, one at a time. */
+/* The stepper: the views the active tab's diff changed, one at a time. */
 #dxbar{ display:none; gap:2px; padding:0 6px 0 4px }
 body.dx-on #dxbar{ display:flex }
 #dxn{ min-width:34px; text-align:center; font:12px/1 var(--mono); color:var(--mut); flex:none }
@@ -52,9 +52,9 @@ body.dx-on #dxbar{ display:flex }
 </div>
 <div class="bar"><input id="q" placeholder="Filter procs…" spellcheck="false" autocomplete="off"></div>
 <div class="bar" id="dxbar">
-  <button class="icon" id="dxPrev" title="Previous change ([)"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+  <button class="icon" id="dxPrev" title="Previous changed view ([)"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
   <span id="dxn"></span>
-  <button class="icon" id="dxNext" title="Next change (])"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+  <button class="icon" id="dxNext" title="Next changed view (])"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
   <span id="dxt"></span>
 </div>
 <div id="tree"><div class="empty">Loading…</div></div>
@@ -68,8 +68,8 @@ function post(m){ if (window.parent !== window) window.parent.postMessage(m, loc
 
 var data = null, active = { path: null, proc: null, project: null };
 /* The active tab's diff: its procs' statuses by qualified name, what it
-   covers (a project's directory, or one file), its changes and which of them
-   the stepper is on; null with the diff off. */
+   covers (a project's directory, or one file), the views it changed (views())
+   and which of them the stepper is on; null with the diff off. */
 var dx = null;
 /* Whether the next render scrolls to the active row: only once another tab,
    proc or filter is what changed. Any other render (a row opened or closed,
@@ -291,13 +291,67 @@ window.addEventListener('focus', loadChanges);
 
 /* ---------- the diff's stepper ---------- */
 var dxErr = null;
-// A tab's diff came in (or went): the stepper stays on the change it was
-// on, if that's still a change.
+// The path `rel`, relative to directory dir, as one under the source
+// directory.
+function under(dir, rel){
+  var out = [];
+  (dir + '/' + rel).split('/').forEach(function(s){
+    if (s === '..' && out.length && out[out.length - 1] !== '..') out.pop();
+    else if (s && s !== '.') out.push(s);
+  });
+  return out.join('/');
+}
+// The file declaring a proc, among the files the diff covers.
+function fileOf(proc){
+  function has(items){ return items.some(function(it){ return (it.kind === 'proc' && it.qual === proc) || has(it.children || []); }); }
+  var f = (data ? data.files : []).filter(dxCovers).find(function(x){ return has(x.items); });
+  return f ? f.path : null;
+}
+/* What a diff changed, as the views that show it, each once however many
+   changes it shows: a changed proc's diagram, or a file (a .sys file's text,
+   for its types and the like) at the change's place, a file's places in
+   order. The changes in files that are gone have no view: gone. */
+function views(m){
+  var at = {}, list = [], gone = [], files = [];
+  var dir = m.project != null ? m.project : String(m.path || '').replace(/[^/]*$/, '');
+  // where: what makes two changes' views the same. key: what a view is known
+  // by in the next diff, when an edit may have moved its line.
+  function add(where, v, c){
+    if (!at[where]){ v.changes = []; list.push(at[where] = v); }
+    at[where].changes.push({ text: c.text, mark: c.mark });
+  }
+  (m.changes || []).forEach(function(c){
+    var o = c.kind === 'outside' ? (m.outside || [])[c.outside] || {} : null;
+    // A proc that only fails to check at the base has its diagram.
+    var proc = !o ? c.proc : o.kind === 'proc' && o.mark === 'unchecked' && !(o.errors || {})['new'] ? o.proc : null;
+    if (proc) add('proc:' + proc, { key: 'proc:' + proc, proc: proc }, c);
+    else if (o && o.at){
+      var p = under(dir, o.at.path);
+      if (files.indexOf(p) < 0) files.push(p);
+      add('file:' + p + ':' + o.at.line, { key: 'file:' + p + ':' + o.kind + ' ' + o.name, path: p, line: o.at.line }, c);
+    }
+    else gone.push(c.text);
+  });
+  // Procs first, as declared, then the files.
+  list.sort(function(a, b){ return files.indexOf(a.path) - files.indexOf(b.path) || (a.line || 0) - (b.line || 0); });
+  list.forEach(function(v){
+    var n = v.changes.length;
+    v.mark = v.proc ? m.marks[v.proc] || 'changed' : n === 1 ? v.changes[0].mark : 'changed';
+    v.text = v.proc ? (DX_SIGN[v.mark] || '~') + ' ' + v.proc : n === 1 ? v.changes[0].text : '~ ' + v.path.split('/').pop() + ' (' + n + ' changes)';
+  });
+  return { list: list, gone: gone };
+}
+// A tab's diff came in (or went): the stepper stays on the view it was on,
+// if that's still changed.
 function setDiff(m){
-  var was = dx && dx.at != null && dx.changes ? dx.changes[dx.at].key : null;
-  dx = m.marks ? { marks: m.marks, project: m.project, path: m.path, changes: m.changes || [], describe: m.describe, oldChecks: m.oldChecks, at: null } : null;
+  var was = dx && dx.at != null ? dx.views[dx.at].key : null;
+  dx = null;
+  if (m.marks){
+    var v = views(m);
+    dx = { marks: m.marks, project: m.project, path: m.path, views: v.list, gone: v.gone, describe: m.describe, oldChecks: m.oldChecks, at: null };
+  }
   dxErr = !dx && m.error ? m.error : null;
-  if (dx && was != null){ var i = dx.changes.findIndex(function(c){ return c.key === was; }); dx.at = i >= 0 ? i : null; }
+  if (dx && was != null){ var i = dx.views.findIndex(function(x){ return x.key === was; }); dx.at = i >= 0 ? i : null; }
   stepper(); render();
 }
 function stepper(){
@@ -306,30 +360,32 @@ function stepper(){
   n.classList.toggle('bad', !!dxErr);
   if (dxErr){ n.textContent = '!'; n.title = dxErr; t.textContent = 'No diff'; t.className = 'none'; t.title = dxErr; return; }
   if (!dx) return;
-  var list = dx.changes, c = dx.at != null ? list[dx.at] : null;
-  var against = 'against ' + dx.describe + (dx.oldChecks ? '' : '\nThe base doesn\u2019t check as a whole: only its files are compared.');
-  n.textContent = !list.length ? '0' : c ? (dx.at + 1) + '/' + list.length : String(list.length);
+  var list = dx.views, v = dx.at != null ? list[dx.at] : null;
+  var against = 'against ' + dx.describe + (dx.oldChecks ? '' : '\nThe base doesn\u2019t check as a whole: only its files are compared.') +
+    (dx.gone.length ? '\nIn files that are gone, so not stepped to:\n  ' + dx.gone.join('\n  ') : '');
+  n.textContent = !list.length ? '0' : v ? (dx.at + 1) + '/' + list.length : String(list.length);
   n.title = against;
-  t.textContent = c ? c.text : !list.length ? 'Nothing changed' : list.length === 1 ? '1 change' : list.length + ' changes';
-  t.className = c ? 'm-' + c.mark : 'none';
-  t.title = (c ? c.text + (c.proc ? ' \u2014 ' + c.proc : '') + '\n' : '') + against;
+  t.textContent = v ? v.text : list.length ? list.length + ' changed view' + (list.length === 1 ? '' : 's') : dx.gone.length ? 'Only removed files' : 'Nothing changed';
+  t.className = v ? 'm-' + v.mark : 'none';
+  t.title = (v ? (v.proc || v.path + ':' + (v.line + 1)) + '\n  ' + v.changes.map(function(c){ return c.text; }).join('\n  ') + '\n' : '') + against;
   $('dxPrev').disabled = $('dxNext').disabled = !list.length;
 }
-// Moves to the next or previous change and shows it: in its proc's tab, or
-// the active tab for one outside the diagrams.
-function step(dir){
-  if (!dx || !dx.changes.length) return;
-  var n = dx.changes.length;
+// Moves to the next or previous changed view and shows it. keys: with ] or
+// [, so the keyboard goes along, for the next one.
+function step(dir, keys){
+  if (!dx || !dx.views.length) return;
+  var n = dx.views.length;
   dx.at = dx.at == null ? (dir > 0 ? 0 : n - 1) : (dx.at + dir + n) % n;
-  show();
+  show(keys);
 }
-function show(){
-  var c = dx && dx.at != null ? dx.changes[dx.at] : null;
-  if (!c) return;
+function show(keys){
+  var v = dx && dx.at != null ? dx.views[dx.at] : null;
+  if (!v) return;
   stepper();
   // In the preview tab: the next step replaces it, till it's clicked in.
-  if (c.proc) post({ type: 'ide-open', proc: c.proc, mode: 'diagram', diffGo: c.key, preview: true });
-  else if (active.path) post({ type: 'ide-open', path: active.path, proc: active.proc, mode: 'diagram', diffGo: c.key, preview: true });
+  // A proc not saved yet is in no file here: it's in the diffed tab's.
+  if (v.proc) post({ type: 'ide-open', path: fileOf(v.proc) || dx.path || undefined, proc: v.proc, mode: 'diagram', preview: true, keys: !!keys });
+  else post({ type: 'ide-open', path: v.path, proc: null, line: v.line, mode: 'text', preview: true, keys: !!keys });
 }
 $('dxPrev').onclick = function(){ step(-1); };
 $('dxNext').onclick = function(){ step(1); };
@@ -358,7 +414,7 @@ window.addEventListener('message', function(e){
   if (m.type === 'ide-refresh'){ load(); loadChanges(); }
   if (m.type === 'ide-diff-base'){ fxBase = m.base || ''; loadChanges(); }
   if (m.type === 'ide-diff-marks') setDiff(m);
-  if (m.type === 'ide-diff-step') step(m.dir);
+  if (m.type === 'ide-diff-step') step(m.dir, true);
   if (m.type === 'ide-active'){
     var was = active;
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
