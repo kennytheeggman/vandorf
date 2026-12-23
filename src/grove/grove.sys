@@ -103,6 +103,14 @@ interface Grove {
 	// As Notify, but waits up to secs seconds for grove's answer, for a
 	// request that starts something slow, as an agent is.
 	func NotifyWait(path: string, body: string, secs: int): Res<string> = "grove_io.rs:notify_wait";
+	// GETs path from the grove at $GROVE_URL, with no token, waiting up to secs
+	// seconds for its answer: the answer's body, or why there's none.
+	func Get(path: string, secs: int): Res<string> = "grove_io.rs:get";
+	// Exits with code, ending the proc that called it.
+	func Exit(code: int): void = "grove_io.rs:exit";
+	// Prints text on stdout, then exits with code, ending the proc that called
+	// it.
+	func ExitWith(text: string, code: int): void = "grove_io.rs:exit_with";
 	// The ids of the terminals grove opened in dir (by Spawn) since it
 	// started, running or not, sorted.
 	func OpenedIn(dir: string): []int = "grove_io.rs:opened_in";

@@ -936,6 +936,69 @@ pub fn read(key: Str, session: Str, from: i64, epoch: i64, wait: i64) -> Result<
     }
 }
 
+/// The sessions of root's open on processes that run, the one with the
+/// latest message first.
+pub fn recent(root: Str) -> Result<List<Str>, String> {
+    let all: Vec<Arc<Bridge>> = bridges().lock().unwrap().values().cloned().collect();
+    let mut found: Vec<(u64, usize, String)> = vec![];
+    for b in all {
+        let st = b.lock();
+        if st.exited {
+            continue;
+        }
+        let mine = |h: &Held| h.root == *root && h.state.is_some();
+        for (session, _) in st.sessions.iter().filter(|(_, h)| mine(h)) {
+            let last = st.log.iter().rposition(|e| e.session == *session);
+            found.push((
+                last.map_or(0, |i| st.log[i].at),
+                last.unwrap_or(0),
+                session.clone(),
+            ));
+        }
+    }
+    found.sort_by(|a, b| b.cmp(a));
+    Ok(found.into_iter().map(|(_, _, s)| Str::from(s)).collect())
+}
+
+/// A session's whole stream as it is now, as JSON text: {"events":
+/// [{"dir", "msg"}], "running"}, running whether a turn of its is.
+pub fn chat(key: Str, session: Str) -> Result<Str, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(json!({ "events": [], "running": false }).to_string().into());
+    };
+    let st = b.lock();
+    let events: Vec<Value> = st
+        .log
+        .iter()
+        .filter(|e| *e.session == *session)
+        .map(|e| json!({ "dir": e.dir, "msg": e.msg }))
+        .collect();
+    let running = !st.exited && st.turns.values().any(|s| **s == *session);
+    Ok(json!({ "events": events, "running": running })
+        .to_string()
+        .into())
+}
+
+/// Gives node from's sessions and status to node to, which it has become (a
+/// pull request opened from an idea), so what its agents do shows there.
+/// Gives how many sessions moved.
+pub fn moved(from: Str, to: Str) -> Result<i64, String> {
+    let all: Vec<Arc<Bridge>> = bridges().lock().unwrap().values().cloned().collect();
+    let mut n = 0;
+    for b in all {
+        let mut st = b.lock();
+        for h in st.sessions.values_mut().filter(|h| h.idea == *from) {
+            h.idea = to.to_string();
+            n += 1;
+        }
+        for (_, idea) in st.making.values_mut().filter(|(_, i)| *i == *from) {
+            *idea = to.to_string();
+        }
+    }
+    super::grove_io::move_status(&from, &to);
+    Ok(n)
+}
+
 /// The ids (as JSON text) of a session's permission requests still waiting
 /// for an answer.
 pub fn asking(key: Str, session: Str) -> Result<List<Str>, String> {

@@ -165,22 +165,79 @@ pub fn standings_json(m: Map<Str, Standing>) -> Result<Json, String> {
     ))
 }
 
+/// What agents last said of each node as JSON: an object by id, each {state,
+/// message, seen, report}.
+pub fn agents_json(m: Map<Str, AgentStatus>) -> Result<Json, String> {
+    Ok(Json::Obj(
+        m.iter()
+            .map(|(id, a)| JsonField {
+                key: id.clone(),
+                value: Json::Obj(
+                    [
+                        ("state", Json::Str(a.state.clone())),
+                        ("message", Json::Str(a.message.clone())),
+                        ("seen", Json::Bool(a.seen)),
+                        ("report", Json::Num(a.report)),
+                    ]
+                    .into_iter()
+                    .map(|(k, v)| JsonField {
+                        key: s(k),
+                        value: v,
+                    })
+                    .collect(),
+                ),
+            })
+            .collect(),
+    ))
+}
+
+fn get<'a>(j: &'a Json, key: &str) -> Option<&'a Json> {
+    match j {
+        Json::Obj(fs) => fs.iter().find(|f| &*f.key == key).map(|f| &f.value),
+        _ => None,
+    }
+}
+
+fn text(j: &Json, key: &str) -> Str {
+    match get(j, key) {
+        Some(Json::Str(x)) => x.clone(),
+        _ => s(""),
+    }
+}
+
+/// What agents last said of each node, from the running grove's answer to
+/// /api/agent/follow ("agents": AgentsJson); none if it couldn't be asked or
+/// said something else.
+pub fn agents_of(r: ResJson) -> Result<Map<Str, AgentStatus>, String> {
+    let ResJson::Ok(j) = r else {
+        return Ok(Map::default());
+    };
+    let Some(Json::Obj(fs)) = get(&j, "agents") else {
+        return Ok(Map::default());
+    };
+    Ok(fs
+        .iter()
+        .map(|f| {
+            (
+                f.key.clone(),
+                AgentStatus {
+                    state: text(&f.value, "state"),
+                    message: text(&f.value, "message"),
+                    seen: matches!(get(&f.value, "seen"), Some(Json::Bool(true))),
+                    report: match get(&f.value, "report") {
+                        Some(Json::Num(n)) => *n,
+                        _ => 0,
+                    },
+                },
+            )
+        })
+        .collect())
+}
+
 /// Where each node stands, from the running grove's answer to
 /// /api/agent/follow ({"ok", "follow": StandingsJson}); none if it couldn't
 /// be asked or said something else.
 pub fn standings_of(r: ResJson) -> Result<Map<Str, Standing>, String> {
-    fn get<'a>(j: &'a Json, key: &str) -> Option<&'a Json> {
-        match j {
-            Json::Obj(fs) => fs.iter().find(|f| &*f.key == key).map(|f| &f.value),
-            _ => None,
-        }
-    }
-    fn text(j: &Json, key: &str) -> Str {
-        match get(j, key) {
-            Some(Json::Str(x)) => x.clone(),
-            _ => s(""),
-        }
-    }
     let ResJson::Ok(j) = r else {
         return Ok(Map::default());
     };

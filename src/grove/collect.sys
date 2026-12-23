@@ -1,0 +1,274 @@
+// Collecting work handed out to agents: `grove wait`, `grove prompt` and
+// `grove chat`, and the routes behind the last two. An agent's status and
+// chat live in the running grove, so all three need it ($GROVE_URL).
+// Waiting only reads (GET /api/ideas/wait and /api/ideas), so it needs no
+// token and marks nothing seen.
+//   POST /api/agent/prompt {idea, session, prompt}   a turn in a session the idea has
+//   POST /api/agent/chat {idea, session, all}        what was said in one
+
+// One of an idea's agent sections: the agent, and its session.
+type AgentAt = { agent: string, session: string };
+
+// A session open on its agent's process, and the process's key.
+type OpenAt = { at: AgentAt, key: string };
+
+// What `grove wait` waits for. id: the node, followed when an idea becomes a
+// pull request's (worktree: where it was last seen). until: done, attention
+// or any. next: only a report after base, the one there was at first (-1
+// before looking). deadline: when to give up, in seconds since 1970 (0
+// for never). missing: since when an idea seen before isn't on the map (0
+// while it is). v: the count of changes last seen. state: what its agent
+// last said.
+type WaitS = { id: string, name: string, worktree: string, until: string, next: bool, base: int, deadline: int, missing: int, v: int, state: string };
+
+// How a wait ended: its exit code, and what it says, as text and as JSON.
+type Waited = { code: int, text: string, json: Json };
+
+// What a look at the tree says: how the wait ends, or what to wait on with.
+type Looked = enum { Settled(Waited), Again(WaitS) };
+
+// The wait a command line asks for, of node id, from now (--until,
+// --timeout, --next).
+func WaitOf(a: CliArgs, id: string, now: int): WaitS = "collect_leaf.rs:wait_of";
+// How many seconds to give grove's answer: at most 30, and no more than are
+// left before the deadline, but at least 1.
+func WaitSecs(s: WaitS, now: int): int = "collect_leaf.rs:wait_secs";
+// Whether the wait's deadline has passed.
+func Expired(s: WaitS, now: int): bool = "collect_leaf.rs:expired";
+// The count of changes in GET /api/ideas/wait's answer, or -1.
+func CountIn(answer: string): int = "collect_leaf.rs:count_in";
+// Looks for the wait's node in GET /api/ideas' answer: done or attention
+// once its agent says what's waited for; gone once it's discarded, merged
+// or off the map; an error when it has no agent's status to wait for; else
+// to wait again. An idea that vanishes is given a minute to come back as
+// the pull request opened from it, in the same worktree.
+func Look(s: WaitS, tree: string, now: int): Looked = "collect_leaf.rs:look";
+// The end of a wait whose time ran out.
+func TimedOut(s: WaitS): Waited = "collect_leaf.rs:timed_out";
+// The end of a wait that couldn't ask grove.
+func NoAnswer(why: string): Waited = "collect_leaf.rs:no_answer";
+// Which of an idea's sessions a command means: want, which must be one of
+// its sections', or for "" the one used most recently (recent: the open
+// ones, the latest first), else its last agent section's.
+func PickSession(xs: []Section, want: string, recent: []string): Res<AgentAt> = "collect_leaf.rs:pick_session";
+// Whether xs has x.
+func Has(xs: []string, x: string): bool = "collect_leaf.rs:has";
+// What was said in a session, from its stream (Acp.Chat), as JSON: {"ok",
+// "idea", "agent", "session", "state" (working, asking or idle), "asking"
+// (what it wants permission for, or ""), "answer" (what the agent last
+// said since the last prompt), "stop" (why the last turn ended, when it
+// didn't simply end)}, and with all "chat", every {"who" (user, agent,
+// tool or note), "text"} in order.
+func ChatJson(idea: string, at: AgentAt, log: string, all: bool): Json = "collect_leaf.rs:chat_json";
+// The chat as text: the last answer, or all of it, then in brackets whether
+// the agent is still working or what it waits for.
+func ChatText(chat: Json): string = "collect_leaf.rs:chat_text";
+// The body of a prompt or chat request: {"idea", "session", "prompt",
+// "all"}.
+func CollectBody(idea: string, session: string, prompt: string, all: bool): string = "collect_leaf.rs:collect_body";
+// grove's answer to a command that needs it running, or why there's none.
+func NeedsGrove(cmd: string, answer: Res<string>): Res<string> = "collect_leaf.rs:needs_grove";
+// The body telling grove that a pull request was opened from an idea (was),
+// so its agents' status goes to the pull request's node.
+func OpenedNotice(idea: string, was: string): string = "collect_leaf.rs:opened_notice";
+
+// Fails grove wait with msg and its own exit code for an error, 5: its 1 to
+// 4 say how a wait ended.
+proc WaitFailed(msg: string): void {
+	WaitFailed -> Console.Err(line = "error: " + this.msg);
+	Console.Err -> Grove.Exit(code = 5);
+}
+
+// `grove wait <idea> [--until done|attention|any] [--timeout <d>] [--next]`:
+// waits for the idea's agent (WaitFor), says how that ended, and exits with
+// its code: 0 done, 1 attention, 2 gone, 3 timed out, 4 grove unreachable.
+proc CliWait(s: { repo: Repo, a: CliArgs }): void {
+	CliWait -> Named(s = { repo = this.s.repo, name = this.s.a.idea });
+	Named -> Grove.Now(n = 0);
+	Grove.Now -> WaitFor(s = WaitOf(a = CliWait.s.a, id = Named, now = this));
+	WaitFor switch {
+		(CliWait.s.a.json) -> id(Compact(j = this.json)) as Said,
+		else -> id(this.text) as Said
+	};
+	Said switch {
+		(WaitFor.code < 4 || CliWait.s.a.json) -> id(Said) as Out,
+		else -> Console.Err(line = "error: " + this)
+	};
+	Out -> Grove.ExitWith(text = this, code = WaitFor.code);
+	Console.Err -> Grove.Exit(code = WaitFor.code);
+}
+
+// Waits on grove's count of changes, looking at the tree (Look) after each,
+// until the wait ends. The count is asked for before the tree, so a change
+// between the two is never missed.
+proc WaitFor(s: WaitS): Waited {
+	WaitFor -> Grove.Now(n = 0) as Before;
+	Before -> Grove.Get(path = "/api/ideas/wait?v=" + Itoa(i = WaitFor.s.v), secs = WaitSecs(s = WaitFor.s, now = this)) as Count;
+	Count switch {
+		Ok(_) -> Grove.Get(path = "/api/ideas", secs = 30) as Tree,
+		Err(e) -> id(e.msg) as Failed
+	};
+	Tree switch {
+		Ok(_) -> Grove.Now(n = 0) as After,
+		Err(e) -> id(e.msg) as Failed
+	};
+	Failed -> Grove.Now(n = 0) as Late;
+	Late switch {
+		(Expired(s = WaitFor.s, now = this)) -> id(TimedOut(s = WaitFor.s)),
+		else -> id(NoAnswer(why = Failed))
+	};
+	After -> id(Look(s = WaitFor.s, tree = UnwrapR2(r = Tree), now = this)) as Seen;
+	Seen switch {
+		Settled(w) -> id(w),
+		Again(s) -> switch {
+			(Expired(s = s, now = After)) -> id(TimedOut(s = s)),
+			else -> WaitFor(s = { ..s, v = CountIn(answer = UnwrapR2(r = Count)) })
+		}
+	};
+}
+
+// `grove prompt <idea> [--session <id>] <text>`: asks grove to send text to
+// an agent that's in the idea already, as its next turn. Doesn't wait for
+// the answer.
+proc CliPrompt(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliPrompt -> Named(s = { repo = this.s.repo, name = this.s.a.idea });
+	Named -> Grove.NotifyWait(path = "/api/agent/prompt", body = CollectBody(idea = this, session = Opt(a = CliPrompt.s.a, key = "session"), prompt = Arg0(a = CliPrompt.s.a), all = false), secs = 300);
+	Grove.NotifyWait -> id(NeedsGrove(cmd = "prompt", answer = this)) as Asked;
+	Asked switch {
+		Ok(_) -> id(Says(r = Ok("sent it to session " + SessionIn(answer = Asked) + " in " + OrStr(a = Named, d = "HEAD")), key = "session", value = SessionIn(answer = Asked))),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// `grove chat <idea> [--session <id>] [--all]`: the last answer of an agent
+// in the idea, or the whole chat.
+proc CliChat(s: { repo: Repo, a: CliArgs }): Res<Said> {
+	CliChat -> Named(s = { repo = this.s.repo, name = this.s.a.idea });
+	Named -> Grove.NotifyWait(path = "/api/agent/chat", body = CollectBody(idea = this, session = Opt(a = CliChat.s.a, key = "session"), prompt = "", all = CliChat.s.a.all), secs = 300);
+	Grove.NotifyWait -> id(NeedsGrove(cmd = "chat", answer = this)) as Asked;
+	Asked switch {
+		Ok(text) -> ParseJson(text = text),
+		Err(e) -> id(Err(e))
+	};
+	ParseJson switch {
+		Ok(j) -> id(SaysJson(r = Ok(j), text = ChatText(chat = j))),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// Finds a session of an idea's (PickSession) and has it open on its agent's
+// process, starting that and loading the session (AcpOpen) if it isn't.
+proc SessionAt(s: { repo: Repo, idea: string, session: string }): Res<OpenAt> {
+	SessionAt -> LoadNode(s = { repo = this.s.repo, id = this.s.idea });
+	LoadNode switch {
+		Ok(_) -> IdeaWorktree(s = { repo = SessionAt.s.repo, id = SessionAt.s.idea }),
+		Err(e) -> id(Err(e))
+	};
+	IdeaWorktree switch {
+		Ok(wt) -> Acp.Recent(root = wt),
+		Err(e) -> id(Err(e))
+	};
+	Acp.Recent -> id(PickSession(xs = UnwrapIdea(r = LoadNode).sections, want = SessionAt.s.session, recent = this)) as Picked;
+	Picked switch {
+		Ok(at) -> id(at) as At,
+		Err(e) -> id(Err(e))
+	};
+	At switch {
+		(Has(xs = Acp.Recent, x = this.session)) -> id(Ok(this.session)) as Open,
+		else -> AcpOpen(s = { repo = SessionAt.s.repo, idea = SessionAt.s.idea, agent = this.agent, session = this.session })
+	};
+	AcpOpen -> id(this) as Open;
+	Open switch {
+		Ok(_) -> AcpKeyOf(s = { repo = SessionAt.s.repo, idea = SessionAt.s.idea, agent = At.agent, session = At.session }),
+		Err(e) -> id(Err(e))
+	};
+	AcpKeyOf switch {
+		Ok(k) -> id(Ok({ at = At, key = k })),
+		Err(e) -> id(Err(e))
+	};
+}
+
+// Sends a session a prompt of text (session/prompt), without waiting for
+// the turn. The idea says working before it's sent, not once the pump
+// passes it on, so whoever waits right after doesn't see the last turn's
+// done.
+proc PromptTurn(s: { idea: string, key: string, session: string, text: string }): Res<int> {
+	PromptTurn -> Grove.SetStatus(id = this.s.idea, state = "working", message = "");
+	Grove.SetStatus -> Acp.Send(key = PromptTurn.s.key, method = "session/prompt", params = PromptParams(session = PromptTurn.s.session, body = Compact(j = Obj([{ key = "text", value = Str(PromptTurn.s.text) }]))));
+	Acp.Send switch {
+		Ok(n) -> id(Ok(n)),
+		Err(e) -> Grove.SetStatus(id = PromptTurn.s.idea, state = "attention", message = "couldn't be sent a prompt: " + e.msg) as Unsent
+	};
+	Unsent -> id(Acp.Send);
+}
+
+// What a prompt or chat request asks, let through (AgentGate): the
+// repository, the idea, the session ("" for the latest), and the rest.
+type Collecting = enum { Ask({ repo: Repo, idea: string, session: string, prompt: string, all: bool }), No(HttpResponse) };
+
+// Lets a prompt or chat request through: the agents' token, its JSON body,
+// then the repository, where agents run at all.
+proc CollectGate(req: HttpRequest): Collecting {
+	CollectGate -> AgentGate(req = this.req);
+	AgentGate switch {
+		Shut(r) -> id(No(r)),
+		else -> Session.Loopback(n = 0)
+	};
+	Session.Loopback switch {
+		(!this) -> id(No(ApiErr(msg = "agents are off: grove isn't listening on a loopback address"))),
+		else -> ParseJson(text = CollectGate.req.body)
+	};
+	ParseJson switch {
+		Ok(_) -> Grove.Repo(n = 0),
+		Err(e) -> id(No(ApiErr(msg = "bad request: " + e.msg)))
+	};
+	Grove.Repo switch {
+		Ok(r) -> id(Ask({ repo = r, idea = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""), session = StrOr(j = UnwrapJ(r = ParseJson), key = "session", d = ""), prompt = StrOr(j = UnwrapJ(r = ParseJson), key = "prompt", d = ""), all = BoolOr(j = UnwrapJ(r = ParseJson), key = "all", d = false) })),
+		Err(e) -> id(No(ApiErr(msg = e.msg)))
+	};
+}
+
+// Serves POST /api/agent/prompt {idea, session, prompt}: sends prompt to a
+// session the idea has (SessionAt), the latest for "", as its next turn.
+// Answers {idea, agent, session}.
+proc AgentPromptRoute(req: HttpRequest): HttpResponse {
+	AgentPromptRoute -> CollectGate(req = this.req);
+	CollectGate switch {
+		No(r) -> id(r),
+		Ask(q) -> id(q) as Q
+	};
+	Q switch {
+		(this.prompt == "") -> id(ApiErr(msg = "no prompt")),
+		else -> SessionAt(s = { repo = this.repo, idea = this.idea, session = this.session })
+	};
+	SessionAt switch {
+		Ok(f) -> id(f) as F,
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	F -> PromptTurn(s = { idea = Q.idea, key = this.key, session = this.at.session, text = Q.prompt });
+	PromptTurn -> Grove.Changed(n = 0);
+	Grove.Changed switch {
+		(!SentOk(r = PromptTurn)) -> id(ApiErr(msg = "couldn't send the prompt: the agent isn't running")),
+		else -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "idea", value = Str(Q.idea) }, { key = "agent", value = Str(F.at.agent) }, { key = "session", value = Str(F.at.session) }])))
+	};
+}
+
+// Whether a prompt was sent.
+func SentOk(r: Res<int>): bool = "collect_leaf.rs:sent_ok";
+
+// Serves POST /api/agent/chat {idea, session, all}: what was said in a
+// session the idea has (SessionAt), the latest for "" (ChatJson).
+proc AgentChatRoute(req: HttpRequest): HttpResponse {
+	AgentChatRoute -> CollectGate(req = this.req);
+	CollectGate switch {
+		No(r) -> id(r),
+		Ask(q) -> id(q) as Q
+	};
+	Q -> SessionAt(s = { repo = this.repo, idea = this.idea, session = this.session });
+	SessionAt switch {
+		Ok(f) -> id(f) as F,
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	F -> Acp.Chat(key = this.key, session = this.at.session);
+	Acp.Chat -> id(Api(j = ChatJson(idea = Q.idea, at = F.at, log = this, all = Q.all)));
+}

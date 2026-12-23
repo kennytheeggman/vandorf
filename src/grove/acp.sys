@@ -116,6 +116,16 @@ interface Acp {
 	// up to wait s (0: not at all), and at most 20, as for a negative one. An
 	// epoch that isn't the process's, but 0 (any), reads from 0.
 	func Read(key: string, session: string, from: int, epoch: int, wait: int): string = "acp_io.rs:read";
+	// The sessions of root's open on processes that run, the one with the
+	// latest message first.
+	func Recent(root: string): []string = "acp_io.rs:recent";
+	// A session's whole stream as it is now, as JSON text: {"events":
+	// [{"dir", "msg"}], "running"}, running whether a turn of its is.
+	func Chat(key: string, session: string): string = "acp_io.rs:chat";
+	// Gives node from's sessions and status to node to, which it has become (a
+	// pull request opened from an idea), so what its agents do shows there.
+	// Gives how many sessions moved.
+	func Moved(from: string, to: string): int = "acp_io.rs:moved";
 	// The ids (as JSON text) of a session's permission requests still waiting
 	// for an answer.
 	func Asking(key: string, session: string): []string = "acp_io.rs:asking";

@@ -1022,7 +1022,8 @@ what a command did, or its error, as JSON on stdout.
 
   list                       HEAD, the viewed pull requests and the ideas as
                              a tree; * marks this one
-  current                    this node: its id, name, branch and worktree;
+  current                    this node: its id, name, branch and worktree,
+                             and what its agent is doing;
                              for a pull request its number, base, checks,
                              review, mergeability, and how far it's ahead
                              of and behind its remote branch
@@ -1032,9 +1033,9 @@ what a command did, or its error, as JSON on stdout.
                              at its head, with a worktree of its own and
                              no sections. --run opens a terminal in it and
                              types a command there, such as
-                             --run 'claude \"try a cache\"'. --acp starts
-                             an agent's session in it, as grove acp does
-                             (--agent or --prompt imply it).
+                             --run 'npm run dev'. --acp starts an agent's
+                             session in it, as grove acp does (--agent or
+                             --prompt imply it).
   rename <name> [--idea <node>]
                              renames this node (or --idea)
   restore <idea>             gives a discarded idea its worktree back
@@ -1054,7 +1055,28 @@ what a command did, or its error, as JSON on stdout.
                              node (or --idea's), kept in its sections as a
                              chat on grove's agent page, and sends it
                              --prompt as its first turn without waiting for
-                             the answer. Needs grove running.
+                             the answer (grove wait does). Needs grove
+                             running.
+  wait <idea> [--until done|attention|any] [--timeout <d>] [--next]
+                             waits until the idea's agent is done or needs
+                             attention (any, the default), or the idea is
+                             discarded, merged or off the map, then says
+                             which. Exits 0 done, 1 attention, 2 gone, 3
+                             timed out (--timeout 90s, 10m, 1h30m), 4 grove
+                             unreachable, 5 any other error, such as an idea
+                             with no agent. Returns at once if the agent has
+                             stopped already, unless --next, which waits for
+                             its next report. Done is every end of a turn,
+                             also one that ends in a question: read the
+                             answer with grove chat.
+  prompt <idea> [--session <id>] <text>
+                             sends text to the agent already in the idea, as
+                             its next turn, without waiting for the answer:
+                             to its session used last, or --session's
+  chat <idea> [--session <id>] [--all]
+                             prints what the agent in the idea last said, or
+                             the whole chat with --all, and whether it's
+                             still working or waiting for a permission
   status                     deprecated: does nothing, whatever its
                              arguments, so old hooks that run it don't fail.
                              grove sees what its agents do itself, over ACP.
@@ -1127,6 +1149,8 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         ignore: false,
         draft: false,
         viewed: false,
+        next: false,
+        all: false,
         acp: false,
         opts: Map::default(),
         err: s(""),
@@ -1147,7 +1171,9 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         a.err = msg.into();
         Ok(a)
     };
-    const BOOLS: [&str; 11] = [
+    const BOOLS: [&str; 13] = [
+        "next",
+        "all",
         "no-terminal",
         "acp",
         "new",
@@ -1160,7 +1186,10 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
         "viewed",
         "help",
     ];
-    const VALUED: [&str; 13] = [
+    const VALUED: [&str; 16] = [
+        "until",
+        "timeout",
+        "session",
         "from",
         "agent",
         "prompt",
@@ -1209,6 +1238,8 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
                 "ignore-checks" => a.ignore = true,
                 "draft" => a.draft = true,
                 "viewed" => a.viewed = true,
+                "next" => a.next = true,
+                "all" => a.all = true,
                 "acp" => a.acp = true,
                 // --no-terminal: the default, still taken.
                 _ => {}
@@ -1246,8 +1277,9 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
             used.push("idea".into());
         }
     }
-    // merge's one argument is the node, as --idea is.
-    if &*a.cmd == "merge" && !args.is_empty() && !a.has_idea {
+    // merge's one argument is the node, as --idea is, and so is the first of
+    // wait's, prompt's and chat's.
+    if matches!(&*a.cmd, "merge" | "wait" | "prompt" | "chat") && !args.is_empty() && !a.has_idea {
         (a.idea, a.has_idea) = (args.remove(0).into(), true);
         used.push("idea".into());
     }
@@ -1261,6 +1293,9 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
             &["from", "run", "no-terminal", "acp", "agent", "prompt"],
         ),
         "acp" => (args.len(), 0, 0, &["idea", "agent", "prompt"]),
+        "wait" => (args.len(), 0, 0, &["idea", "until", "timeout", "next"]),
+        "prompt" => (args.len(), 1, 1, &["idea", "session"]),
+        "chat" => (args.len(), 0, 0, &["idea", "session", "all"]),
         "rename" => (args.len(), 1, 1, &["idea"]),
         "restore" | "discard" | "view" => (args.len(), 1, 1, &[]),
         "unview" => (args.len(), 1, 1, &["yes"]),
@@ -1300,6 +1335,36 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     if opts.contains_key("body") && opts.contains_key("body-file") {
         return fail(a, "give --body or --body-file, not both".into());
     }
+    // An agent waiting for itself would never stop, so these name their node.
+    if matches!(&*a.cmd, "wait" | "prompt" | "chat") && !a.has_idea {
+        let text = if &*a.cmd == "prompt" {
+            " and the text to send"
+        } else {
+            ""
+        };
+        return fail(
+            a.clone(),
+            format!(
+                "grove {} takes an idea's id, #<number> or HEAD{text}",
+                a.cmd
+            ),
+        );
+    }
+    if let Some(u) = opts
+        .get("until")
+        .filter(|u| !matches!(u.as_str(), "done" | "attention" | "any"))
+    {
+        return fail(a, format!("--until is done, attention or any, not {u}"));
+    }
+    if let Some(t) = opts
+        .get("timeout")
+        .filter(|t| super::collect_leaf::seconds(t).is_none())
+    {
+        return fail(
+            a,
+            format!("--timeout is a time such as 90s, 10m or 1h30m, not {t}"),
+        );
+    }
     if n < min || n > max {
         let want = match (min, max) {
             (0, 0) => "no arguments".to_string(),
@@ -1307,6 +1372,7 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
             (1, usize::MAX) => "a command, such as grove run -- make test".to_string(),
             _ if matches!(&*a.cmd, "view" | "unview") => "a pull request's number".to_string(),
             _ if &*a.cmd == "discard" => "an idea".to_string(),
+            _ if &*a.cmd == "prompt" => "a node and the text to send, as one argument".to_string(),
             _ => "one argument".to_string(),
         };
         return fail(a.clone(), format!("grove {} takes {want}, not {n}", a.cmd));
@@ -1328,6 +1394,12 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     if &*a.cmd == "rename" && args[0].is_empty() {
         return fail(a, "a name can't be empty".into());
     }
+    if &*a.cmd == "prompt" && args[0].trim().is_empty() {
+        return fail(
+            a,
+            "grove prompt takes a text to send, not an empty one".into(),
+        );
+    }
     if &*a.cmd == "run" && args.iter().all(|x| x.trim().is_empty()) {
         return fail(a, "grove run takes a command, not an empty one".into());
     }
@@ -1340,7 +1412,8 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
 }
 
 /// A flag's value (--method, --title, --body, --body-file, --branch,
-/// --author, --status, --updated, --agent, --prompt), or "".
+/// --author, --status, --updated, --agent, --prompt, --until, --timeout,
+/// --session), or "".
 pub fn opt(a: CliArgs, key: Str) -> Result<Str, String> {
     Ok(a.opts.get(&key).cloned().unwrap_or_default())
 }
@@ -1736,11 +1809,21 @@ fn label(i: &Json) -> String {
     }
 }
 
+/// What a node's agent last said, "working" or "attention: why", if it has.
+fn agent_words(i: &Json) -> Option<String> {
+    let a = field(i, "agent").filter(|a| !matches!(a, Json::Null))?;
+    Some(match (jfield(a, "state"), jfield(a, "message")) {
+        (state, m) if m.is_empty() => state,
+        (state, m) => format!("{state}: {m}"),
+    })
+}
+
 /// The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 /// and idea indented under its parent, with * on here's (none if here is
 /// "-"), how a node follows its parent when it isn't up to date ([conflict:
-/// why], [needs attention: why], [waiting for ...], [queued] or [behind]), and
-/// whether a pull request was rebased here and isn't pushed.
+/// why], [needs attention: why], [waiting for ...], [queued] or [behind]),
+/// whether a pull request was rebased here and isn't pushed, and what its
+/// agent last said ([agent working], [agent done] or [agent attention: why]).
 pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
     // How a node follows its parent, when it isn't up to date.
     fn note(i: &Json) -> String {
@@ -1748,7 +1831,7 @@ pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
             Some(Json::Bool(true)) => format!("  [{}]", jfield(i, "sync")),
             _ => String::new(),
         };
-        follow_note(i) + &sync
+        follow_note(i) + &sync + &agent_words(i).map_or(String::new(), |a| format!("  [agent {a}]"))
     }
     fn follow_note(i: &Json) -> String {
         let Some(f) = field(i, "follow").filter(|f| !matches!(f, Json::Null)) else {
@@ -1841,7 +1924,7 @@ pub fn tree_text(tree: Json, here: Str) -> Result<Str, String> {
 /// A node of the tree (TreeJson) as text: its id, name, branch and worktree;
 /// for a pull request its number, base, checks, review, mergeability and how
 /// far it is ahead of and behind its remote branch; for an idea its parent
-/// and top; an error if the tree hasn't it.
+/// and top; what its agent last said, if it has; an error if the tree hasn't it.
 pub fn idea_text(tree: Json, id: Str) -> Result<ResString, String> {
     let ideas = tree_ideas(&tree);
     let Some(i) = ideas.iter().find(|i| jfield(i, "id") == *id) else {
@@ -1931,6 +2014,9 @@ pub fn idea_text(tree: Json, id: Str) -> Result<ResString, String> {
             lines.push(format!("status:    {}", jfield(i, "status")));
         }
         _ => {}
+    }
+    if let Some(a) = agent_words(i) {
+        lines.push(format!("agent:     {a}"));
     }
     Ok(ResString::Ok(lines.join("\n").into()))
 }

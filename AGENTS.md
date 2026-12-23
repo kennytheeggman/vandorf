@@ -25,8 +25,9 @@ Work happens in ideas. An idea is a branch with a worktree of its own (see
    - **There's one, with no agent working in it**: start one there:
      `"$GROVE_BIN" acp --idea <id> --prompt "<the task>"`.
    - **An agent is already working in it**: message that agent instead of
-     starting another. If you can't reach it, or can't tell whether there
-     is one, ask the user.
+     starting another: `"$GROVE_BIN" prompt <id> "<the task>"`. If you
+     can't reach it, or can't tell whether there is one (`list --json` has
+     each node's `agent`), ask the user.
 3. Tell the user which idea has the work, and leave it to that agent.
 
 The agent you start knows nothing of your conversation, so the prompt must

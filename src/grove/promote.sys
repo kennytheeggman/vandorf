@@ -189,8 +189,8 @@ proc OpenPr(s: { repo: Repo, id: string, branch: string, title: string, body: st
 		Err(e) -> id(Err(e))
 	};
 	Reparent -> Grove.Remove(common = OpenPr.s.repo.common, path = MetaPath(common = OpenPr.s.repo.common, id = OpenPr.s.id));
-	Grove.Remove -> Grove.SetStatus(id = OpenPr.s.id, state = "", message = "");
-	Grove.SetStatus -> id(SavePr);
+	Grove.Remove -> Acp.Moved(from = OpenPr.s.id, to = UnwrapR2(r = SavePr));
+	Acp.Moved -> id(SavePr);
 }
 
 // Merges a viewed pull request on GitHub (`gh pr merge`) with method (the

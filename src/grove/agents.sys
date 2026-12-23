@@ -13,12 +13,12 @@
 // A command line, read: the command, its positional arguments, and its
 // flags (--from, --idea, --run, --new as fresh, --continue as cont,
 // --json, --yes, --keep-branch as keep, --ignore-checks as ignore, --draft,
-// --viewed, --acp (implied by grove branch's --agent and --prompt), and the
+// --viewed, --next, --all, --acp (implied by grove branch's --agent and --prompt), and the
 // other flags with values in opts). terminal: whether grove branch opens a
 // terminal, which only --run does; --no-terminal, once needed for none, is
 // still taken.
 // err: why it can't run.
-type CliArgs = { cmd: string, args: []string, from: string, has_from: bool, idea: string, has_idea: bool, run: string, terminal: bool, fresh: bool, cont: bool, json: bool, yes: bool, keep: bool, ignore: bool, draft: bool, viewed: bool, acp: bool, opts: map[string]string, err: string };
+type CliArgs = { cmd: string, args: []string, from: string, has_from: bool, idea: string, has_idea: bool, run: string, terminal: bool, fresh: bool, cont: bool, json: bool, yes: bool, keep: bool, ignore: bool, draft: bool, viewed: bool, next: bool, all: bool, acp: bool, opts: map[string]string, err: string };
 
 // What a command says: text for people, json for --json.
 type Said = { text: string, json: Json };
@@ -31,7 +31,8 @@ type Said = { text: string, json: Json };
 // deprecated, takes anything.
 func ParseCli(argv: []string): CliArgs = "grove_leaf.rs:parse_cli";
 // A flag's value (--method, --title, --body, --body-file, --branch,
-// --author, --status, --updated, --agent, --prompt), or "".
+// --author, --status, --updated, --agent, --prompt, --until, --timeout,
+// --session), or "".
 func Opt(a: CliArgs, key: string): string = "grove_leaf.rs:opt";
 // Whether a flag with a value was given.
 func HasOpt(a: CliArgs, key: string): bool = "grove_leaf.rs:has_opt";
@@ -101,13 +102,14 @@ func WithTerminal(xs: []Section, term: int): []Section = "grove_leaf.rs:with_ter
 // The tree (TreeJson) as text, a node a line, from HEAD, each pull request
 // and idea indented under its parent, with * on here's (none if here is
 // "-"), how a node follows its parent when it isn't up to date ([conflict:
-// why], [needs attention: why], [waiting for ...], [queued] or [behind]), and
-// whether a pull request was rebased here and isn't pushed.
+// why], [needs attention: why], [waiting for ...], [queued] or [behind]),
+// whether a pull request was rebased here and isn't pushed, and what its
+// agent last said ([agent working], [agent done] or [agent attention: why]).
 func TreeText(tree: Json, here: string): string = "grove_leaf.rs:tree_text";
 // A node of the tree (TreeJson) as text: its id, name, branch and worktree;
 // for a pull request its number, base, checks, review, mergeability and how
 // far it is ahead of and behind its remote branch; for an idea its parent
-// and top; an error if the tree hasn't it.
+// and top; what its agent last said, if it has; an error if the tree hasn't it.
 func IdeaText(tree: Json, id: string): Res<string> = "grove_leaf.rs:idea_text";
 // What `grove branch` says it did: the new idea, where its worktree is, and
 // whether grove opened a terminal in it (notified: grove's answer, or why it
@@ -157,11 +159,13 @@ proc WaitRoute(req: HttpRequest): HttpResponse {
 	Grove.Wait -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "v", value = Num(this) }])));
 }
 
-// Serves POST /api/agent/notify {idea, open, run, rebase, restore}: counts a
+// Serves POST /api/agent/notify {idea, open, run, rebase, restore, was}: counts a
 // change to the tree, made by `grove` on the command line; with open, first
 // opens a terminal in the idea (OpenTerminal), typing run into it; with
 // rebase (the idea was rebased), queues its children and runs the queue
-// (AfterRebase); with restore (it was restored), queues it (Restored).
+// (AfterRebase); with restore (it was restored), queues it (Restored); with
+// was (the idea a pull request was opened from), gives the pull request's
+// node that idea's sessions and status (Acp.Moved).
 proc NotifyRoute(req: HttpRequest): HttpResponse {
 	NotifyRoute -> AgentGate(req = this.req);
 	AgentGate switch {
@@ -174,6 +178,7 @@ proc NotifyRoute(req: HttpRequest): HttpResponse {
 	};
 	Grove.Repo switch {
 		Ok(r) -> switch {
+			(StrOr(j = UnwrapJ(r = ParseJson), key = "was", d = "") != "") -> Acp.Moved(from = StrOr(j = UnwrapJ(r = ParseJson), key = "was", d = ""), to = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "")),
 			(BoolOr(j = UnwrapJ(r = ParseJson), key = "restore", d = false)) -> Restored(s = { repo = r, id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "") }),
 			(BoolOr(j = UnwrapJ(r = ParseJson), key = "rebase", d = false)) -> AfterRebase(s = { repo = r, id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = "") }),
 			(BoolOr(j = UnwrapJ(r = ParseJson), key = "open", d = false)) -> OpenTerminal(s = { repo = r, id = StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""), run = StrOr(j = UnwrapJ(r = ParseJson), key = "run", d = "") }),
@@ -181,6 +186,7 @@ proc NotifyRoute(req: HttpRequest): HttpResponse {
 		},
 		Err(e) -> id(ApiErr(msg = e.msg))
 	};
+	Acp.Moved -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told;
 	AfterRebase -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told;
 	Restored -> id(Ok(StrOr(j = UnwrapJ(r = ParseJson), key = "idea", d = ""))) as Told;
 	OpenTerminal -> id(this) as Told;
@@ -315,7 +321,7 @@ proc AgentAcpRoute(req: HttpRequest): HttpResponse {
 // Starts a new session of an agent in an idea's worktree (AcpOpen, which
 // starts the agent's process there if none runs), keeps it in the idea's
 // sections (WithSession), so the page shows it there as a chat, and sends
-// it prompt, unless it's "", as its first turn (session/prompt), without
+// it prompt, unless it's "", as its first turn (PromptTurn), without
 // waiting for the turn to end: it goes on the session's stream, where the
 // page finds it. Gives the session's id.
 proc AcpIn(s: { repo: Repo, id: string, agent: string, prompt: string }): Res<string> {
@@ -345,10 +351,10 @@ proc AcpIn(s: { repo: Repo, id: string, agent: string, prompt: string }): Res<st
 		Err(e) -> id(Err(e))
 	};
 	AcpKeyOf switch {
-		Ok(k) -> Acp.Send(key = k, method = "session/prompt", params = PromptParams(session = Sid, body = Compact(j = Obj([{ key = "text", value = Str(AcpIn.s.prompt) }])))),
+		Ok(k) -> PromptTurn(s = { idea = AcpIn.s.id, key = k, session = Sid, text = AcpIn.s.prompt }),
 		Err(e) -> id(Err(e))
 	};
-	Acp.Send switch {
+	PromptTurn switch {
 		Ok(_) -> id(Ok(Sid)),
 		Err(e) -> id(Err(GroveErr(msg = "started session " + Sid + ", but couldn't send it the prompt: " + e.msg)))
 	};
@@ -369,17 +375,26 @@ proc GroveCli(argv: []string): void {
 		(this.cmd == "status") -> Silent(n = 0) as StatusQuiet,
 		else -> Grove.Agent(n = 0)
 	};
-	Bad -> CliFail(msg = A.err + " (see grove help)") as BadFail;
+	Bad switch {
+		(A.cmd == "wait") -> WaitFailed(msg = A.err + " (see grove help)") as BadWait,
+		else -> CliFail(msg = A.err + " (see grove help)") as BadFail
+	};
 	Grove.Agent switch {
 		(this && PeopleOnly(a = A) != "") -> CliErrorJson(s = { a = A, msg = PeopleOnly(a = A) }) as NotAgents,
 		else -> Grove.Repo(n = 0)
 	};
 	NotAgents -> CliFail(msg = PeopleOnly(a = A)) as NotAgentsFail;
 	Grove.Repo switch {
-		Ok(r) -> CliRun(s = { repo = r, a = A }),
+		Ok(r) -> switch {
+			(A.cmd == "wait") -> CliWait(s = { repo = r, a = A }),
+			else -> CliRun(s = { repo = r, a = A })
+		},
 		Err(e) -> CliErrorJson(s = { a = A, msg = e.msg }) as NoRepo
 	};
-	NoRepo -> CliFail(msg = UnwrapErrRepo(r = Grove.Repo)) as NoRepoFail;
+	NoRepo switch {
+		(A.cmd == "wait") -> WaitFailed(msg = UnwrapErrRepo(r = Grove.Repo)) as NoRepoWait,
+		else -> CliFail(msg = UnwrapErrRepo(r = Grove.Repo)) as NoRepoFail
+	};
 	CliRun switch {
 		Ok(said) -> switch {
 			(A.json) -> Console.Out(text = Compact(j = said.json)) as Json,
@@ -422,6 +437,8 @@ proc CliRun(s: { repo: Repo, a: CliArgs }): Res<Said> {
 		(this.s.a.cmd == "rename") -> CliRename(s = this.s) as Rename,
 		(this.s.a.cmd == "run") -> CliRunIn(s = this.s) as Run,
 		(this.s.a.cmd == "acp") -> CliAcp(s = this.s),
+		(this.s.a.cmd == "prompt") -> CliPrompt(s = this.s),
+		(this.s.a.cmd == "chat") -> CliChat(s = this.s),
 		(this.s.a.cmd == "rebase") -> CliRebase(s = this.s) as Rebase,
 		else -> CliRestore(s = this.s) as Restore
 	};
@@ -481,26 +498,27 @@ proc Here(repo: Repo): Res<string> {
 }
 
 // `grove list`: the ideas, as a tree, with * on the one here, and how each
-// follows its parent, as the running grove has it (Standings).
+// follows its parent and what its agent last said, as the running grove has
+// them (Standings).
 proc CliList(repo: Repo): Res<Said> {
 	CliList -> Here(repo = this.repo);
 	Here -> Standings(n = 0);
-	Standings -> TreeWith(s = { repo = CliList.repo, follows = this });
+	Standings -> TreeWith(s = { repo = CliList.repo, live = this });
 	TreeWith switch {
 		Ok(j) -> id(SaysJson(r = Ok(j), text = TreeText(tree = j, here = OkOr(r = Here, d = "-")))),
 		Err(e) -> id(Err(e))
 	};
 }
 
-// `grove current`: the idea here, and how it follows its parent, as the
-// running grove has it (Standings).
+// `grove current`: the idea here, how it follows its parent, and what its
+// agent last said, as the running grove has them (Standings).
 proc CliCurrent(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliCurrent -> Target(s = this.s);
 	Target switch {
 		Ok(_) -> Standings(n = 0),
 		Err(e) -> id(Err(e))
 	};
-	Standings -> TreeWith(s = { repo = CliCurrent.s.repo, follows = this });
+	Standings -> TreeWith(s = { repo = CliCurrent.s.repo, live = this });
 	TreeWith switch {
 		Ok(j) -> switch {
 			(IsOk(r = IdeaText(tree = j, id = UnwrapR2(r = Target)))) -> id(SaysJson(r = NodeJson(tree = j, id = UnwrapR2(r = Target)), text = UnwrapR2(r = IdeaText(tree = j, id = UnwrapR2(r = Target))))),
@@ -708,7 +726,7 @@ proc CliOpenPr(s: { repo: Repo, a: CliArgs }): Res<Said> {
 		Err(e) -> id(Err(e))
 	};
 	OpenPr switch {
-		Ok(p) -> Grove.Notify(path = "/api/agent/notify", body = NotifyBody(idea = p, open = false, run = "")),
+		Ok(p) -> Grove.Notify(path = "/api/agent/notify", body = OpenedNotice(idea = p, was = UnwrapR2(r = Target))),
 		Err(e) -> id(Err(e))
 	};
 	Grove.Notify -> id(Says(r = Ok(ToldText(done = "opened #" + Itoa(i = PrNumber(id = UnwrapR2(r = OpenPr))) + " from " + UnwrapR2(r = Target), notified = this)), key = "id", value = UnwrapR2(r = OpenPr)));
