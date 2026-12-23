@@ -50,7 +50,7 @@ vcc build                        # generate Go and Rust, build both
 ide                              # the IDE on http://127.0.0.1:8080
 ```
 
-`vcc init` sets up a project of your own (see
+`vcc init` starts a project of your own (see
 [Projects](docs/projects.md#commands)).
 
 A project is a `vandorf.toml` naming its source directories and what to

@@ -1,88 +1,16 @@
-// `vcc init`: sets a project up for vandorf and for the agents that work on
-// it, and `vcc init --refresh`, which brings AGENTS.md's vandorf section to
-// this vcc's. An existing vandorf.toml, AGENTS.md or CLAUDE.md keeps its text.
-
-// A file's vandorf section. Missing: it has none. Current: it's this vcc's.
-// Outdated: it isn't; the payload is the file with this vcc's. Broken: it
-// begins and doesn't end.
-type GuideSection = enum { Missing, Current, Outdated(string), Broken };
+// `vcc init`: starts a project, writing the vandorf.toml it needs.
 
 // A new project's vandorf.toml, named after its directory.
 func StarterManifest(root: string): string = "init_leaf.rs:starter_manifest";
-// The vandorf section of AGENTS.md, between its markers.
-func AgentsSection(n: int): string = "init_leaf.rs:agents_section";
-// Finds the vandorf section in a file's text and compares it with this
-// vcc's.
-func SectionIn(text: string): GuideSection = "init_leaf.rs:section_in";
-// Adds the vandorf section to the end of a file's text, a blank line after
-// what's there.
-func AppendSection(text: string): string = "init_leaf.rs:append_section";
-// Whether CLAUDE.md brings in AGENTS.md, or has the section itself.
-func ReadsAgents(text: string): bool = "init_leaf.rs:reads_agents";
-// The lines to print: these notes, or that there was nothing to do.
-func NoteLines(xs: []string): string = "init_leaf.rs:note_lines";
 
-// Sets up the project around the working directory, or a new one in it:
-// vandorf.toml, AGENTS.md's section and CLAUDE.md. With refresh,
-// only brings the section up to date. Prints what it did, a line each.
-proc InitProject(refresh: bool): void {
+// Writes a vandorf.toml in the working directory, to be filled in, unless
+// there's one there or above it, which is left as it is. Says which.
+proc InitProject(n: int): void {
 	InitProject -> Fs.Cwd(n = 0);
 	Fs.Cwd -> FindUp(s = { dir = this, marker = "vandorf.toml" });
 	FindUp switch {
-		(this != "") -> id({ root = this, note = "kept vandorf.toml" }) as At,
-		(InitProject.refresh) -> Usage(msg = "no vandorf.toml in " + Fs.Cwd + " or its parents: vcc init sets up a project"),
+		(this != "") -> Console.Note(line = "this is a project already: " + JoinP(a = this, b = "vandorf.toml")) as Kept,
 		else -> Fs.Write(path = JoinP(a = Fs.Cwd, b = "vandorf.toml"), text = StarterManifest(root = Fs.Cwd))
 	};
-	Fs.Write -> id({ root = Fs.Cwd, note = "wrote vandorf.toml" }) as At;
-	At -> InstallSection(root = this.root, refresh = InitProject.refresh);
-	InstallSection switch {
-		(InitProject.refresh) -> Console.Out(text = NoteLines(xs = this)) as Refreshed,
-		else -> InstallClaude(root = At.root)
-	};
-	InstallClaude -> Console.Out(text = NoteLines(xs = [At.note] + InstallSection + this));
-}
-
-// Adds the vandorf section to the AGENTS.md at root, after what it says, or
-// makes one. A refresh only updates a section that's there. Gives the line
-// saying what it did.
-proc InstallSection(root: string, refresh: bool): []string {
-	InstallSection -> id(JoinP(a = this.root, b = "AGENTS.md")) as Path;
-	Path -> Fs.IsFile(path = this);
-	Fs.IsFile switch {
-		(this) -> Fs.Read(path = Path),
-		(InstallSection.refresh) -> id([]),
-		else -> id({ text = AgentsSection(n = 0), note = "wrote AGENTS.md" }) as Put
-	};
-	Fs.Read -> SectionIn(text = this);
-	SectionIn switch {
-		Missing() -> switch {
-			(InstallSection.refresh) -> id([]),
-			else -> id({ text = AppendSection(text = Fs.Read), note = "added a vandorf section to AGENTS.md" }) as Put
-		},
-		Current() -> id([]),
-		Outdated(text) -> switch {
-			(InstallSection.refresh) -> id({ text = text, note = "updated AGENTS.md's vandorf section" }) as Put,
-			else -> id(["kept AGENTS.md's vandorf section, which isn't this vcc's: vcc init --refresh updates it"])
-		},
-		Broken() -> id(["kept AGENTS.md: its vandorf section has no line with vandorf:end"])
-	};
-	Put -> Fs.Write(path = Path, text = this.text);
-	Fs.Write -> id([Put.note]);
-}
-
-// Makes a CLAUDE.md at root that brings in AGENTS.md, which Claude Code
-// doesn't read by itself. One that's there is kept, saying so if it doesn't
-// bring it in.
-proc InstallClaude(root: string): []string {
-	InstallClaude -> id(JoinP(a = this.root, b = "CLAUDE.md")) as Path;
-	Path -> Fs.IsFile(path = this);
-	Fs.IsFile switch {
-		(this) -> Fs.Read(path = Path),
-		else -> Fs.Write(path = Path, text = "@AGENTS.md\n")
-	};
-	Fs.Write -> id(["wrote CLAUDE.md, which brings in AGENTS.md"]);
-	Fs.Read switch {
-		(ReadsAgents(text = this)) -> id([]),
-		else -> id(["kept CLAUDE.md, which doesn't bring in AGENTS.md: add a line @AGENTS.md to it, for Claude Code to read the vandorf section"])
-	};
+	Fs.Write -> Console.Note(line = "wrote vandorf.toml");
 }

@@ -7,7 +7,7 @@ other's types, interfaces and procs.
 ## Commands
 
 ```
-vcc init [--refresh]     # set up a project here, or update its AGENTS.md section
+vcc init                 # start a project here: a vandorf.toml to fill in
 vcc check                # check the project
 vcc build [<bin>]        # generate the libraries, and every bin or just <bin>
 vcc test                 # build, then run each language's test commands
@@ -50,23 +50,10 @@ edges:
   Twice -> Total(xs = [Eval, Twice, 100])
 ```
 
-`vcc init` sets up a project in the current directory (or the one it's in
-already), for you and for the agents that work on it:
+`vcc init` writes a `vandorf.toml` to fill in, named after the current directory.
+In a project already, it changes nothing.
 
-- a `vandorf.toml` to fill in;
-- a short vandorf section in `AGENTS.md`, between two comments that mark it:
-  read `vcc help language`, write the `.sys` first, check it, then build;
-- a `CLAUDE.md` of one line, `@AGENTS.md`, as Claude Code doesn't read
-  `AGENTS.md` by itself.
-
-It never overwrites what's there: a file that exists is kept, and the section
-goes after what `AGENTS.md` says already. It prints what it did, and what it
-left to you. Commit what it wrote.
-
-After upgrading vcc, `vcc init --refresh` brings the section to the new
-version's, if it's there. It's rewritten whole: write outside it.
-
-`vcc help language` prints a guide to writing vandorf, made for agents: the
+`vcc help language` prints a guide to writing vandorf, for people and agents: the
 workflow, the language with the error each rule gives, idioms, and projects. It's
 built into vcc, so it matches its version and there's nothing to install.
 

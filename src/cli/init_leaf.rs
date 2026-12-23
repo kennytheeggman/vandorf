@@ -1,11 +1,6 @@
-//! Leaves of `vcc init` (init.sys): a new project's vandorf.toml, and
-//! AGENTS.md's vandorf section.
+//! The leaf of `vcc init` (init.sys): a new project's vandorf.toml.
 
 use crate::vcc::types::*;
-
-const SECTION: &str = include_str!("agents_section.md");
-const BEGIN: &str = "<!-- vandorf:begin";
-const END: &str = "<!-- vandorf:end -->";
 
 /// A new project's vandorf.toml, named after its directory.
 pub fn starter_manifest(root: Str) -> Result<Str, String> {
@@ -35,56 +30,4 @@ sources = ["sys"]            # where the .sys files are
 "#
     )
     .into())
-}
-
-/// The vandorf section of AGENTS.md, between its markers.
-pub fn agents_section(_n: i64) -> Result<Str, String> {
-    Ok(SECTION.into())
-}
-
-/// Finds the vandorf section in a file's text and compares it with this
-/// vcc's.
-pub fn section_in(text: Str) -> Result<GuideSection, String> {
-    let Some(at) = text.find(BEGIN) else {
-        return Ok(GuideSection::Missing);
-    };
-    let Some(len) = text[at..].find(END) else {
-        return Ok(GuideSection::Broken);
-    };
-    let end = at + len + END.len();
-    let ours = SECTION.trim_end();
-    if text[at..end].replace("\r\n", "\n") == ours {
-        return Ok(GuideSection::Current);
-    }
-    Ok(GuideSection::Outdated(
-        format!("{}{ours}{}", &text[..at], &text[end..]).into(),
-    ))
-}
-
-/// Adds the vandorf section to the end of a file's text, a blank line after
-/// what's there.
-pub fn append_section(text: Str) -> Result<Str, String> {
-    let gap = match &*text {
-        "" => "",
-        t if t.ends_with("\n\n") => "",
-        t if t.ends_with('\n') => "\n",
-        _ => "\n\n",
-    };
-    Ok(format!("{text}{gap}{SECTION}").into())
-}
-
-/// Whether CLAUDE.md brings in AGENTS.md, or has the section itself.
-pub fn reads_agents(text: Str) -> Result<bool, String> {
-    Ok(["@AGENTS.md", "@./AGENTS.md", BEGIN]
-        .iter()
-        .any(|s| text.contains(s)))
-}
-
-/// The lines to print: these notes, or that there was nothing to do.
-pub fn note_lines(xs: List<Str>) -> Result<Str, String> {
-    Ok(if xs.is_empty() {
-        "up to date".into()
-    } else {
-        xs.join("\n").into()
-    })
 }

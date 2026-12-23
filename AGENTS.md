@@ -13,13 +13,6 @@ Work happens in ideas. An idea is a branch with a worktree of its own (see
 - **Hand anything else off.** However small the change, if it isn't your
   own idea's task, give it to an agent in an idea of its own.
 
-## Writing vandorf
-
-vcc and grove are written in vandorf. Before you change a `.sys` file, run
-`vcc help language` (or read it [here](src/cli/language_guide.md));
-[the language](docs/language.md) is the full reference. [Contributing](docs/contributing.md) has the
-conventions, and how to build and test.
-
 ## Handing work off
 
 1. Run `"$GROVE_BIN" current` to see which node you're in. If it's the idea

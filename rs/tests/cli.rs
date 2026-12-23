@@ -409,88 +409,28 @@ edges:
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Every file under dir, relative to it, with its text.
-fn tree(dir: &Path) -> std::collections::BTreeMap<String, String> {
-    let (mut out, mut todo) = (std::collections::BTreeMap::new(), vec![dir.to_path_buf()]);
-    while let Some(d) = todo.pop() {
-        for e in std::fs::read_dir(&d).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                todo.push(p);
-            } else {
-                let name = p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
-                out.insert(name, std::fs::read_to_string(&p).unwrap());
-            }
-        }
-    }
-    out
-}
-
 #[test]
-fn init_sets_up_an_empty_directory() {
-    let dir = project("init", &[("sys/a.sys", "proc P(n: int): int { P -> id(this.n); }")]);
+fn init_starts_a_project() {
+    let dir = project("init", &[("sys/a.sys", "proc P(n: int): int { P -> id(this.n); }"), ("AGENTS.md", "mine")]);
     let (ok, out) = vcc(&dir, &["init"]);
-    assert!(ok && out.contains("wrote vandorf.toml") && out.contains("wrote AGENTS.md") && out.contains("wrote CLAUDE.md"), "{out}");
-    // The manifest it writes is one vcc takes.
+    assert!(ok && out.trim() == "wrote vandorf.toml", "{out}");
+    // The manifest it writes is one vcc takes, and it writes nothing else.
     let (ok, out) = vcc(&dir, &["check"]);
     assert!(ok && out.contains("ok: 1 files, 1 procs"), "{out}");
-    assert!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap().contains("`vcc help language`"));
-    assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
+    let mut there: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
+    assert_eq!(there, ["AGENTS.md", "sys", "vandorf.toml"]);
+    assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "mine");
 
-    // Again, it changes nothing; nor does a refresh.
-    let before = tree(&dir);
-    let (ok, out) = vcc(&dir, &["init"]);
-    assert!(ok && !out.contains("wrote"), "{out}");
-    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
-    assert!(ok && out.trim() == "up to date", "{out}");
-    assert_eq!(tree(&dir), before);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn init_keeps_what_is_there() {
-    let toml = format!("# mine\n{MANIFEST}");
-    let dir = project("init-kept", &[("vandorf.toml", &toml), ("AGENTS.md", "# Mine\n\nKeep this."), ("CLAUDE.md", "# Claude\n")]);
-    let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
-    let (ok, out) = vcc(&dir, &["init"]);
-    assert!(ok && out.contains("kept vandorf.toml") && out.contains("add a line @AGENTS.md"), "{out}");
-    assert_eq!((read("vandorf.toml"), read("CLAUDE.md")), (toml, "# Claude\n".into()));
-    assert!(read("AGENTS.md").starts_with("# Mine\n\nKeep this.\n\n<!-- vandorf:begin"), "{}", read("AGENTS.md"));
-    std::fs::remove_dir_all(&dir).unwrap();
-
-    let dir = project("init-none", &[]);
-    std::fs::create_dir_all(&dir).unwrap();
-    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
-    assert!(!ok && out.contains("no vandorf.toml in") && tree(&dir).is_empty(), "{out}");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn init_refresh_updates_only_the_section() {
-    let dir = project("refresh", &[("AGENTS.md", "# Mine\n")]);
-    assert!(vcc(&dir, &["init"]).0);
-    let agents = dir.join("AGENTS.md");
-    let read = || std::fs::read_to_string(&agents).unwrap();
-    // As an earlier vcc would have left it, with text after it.
-    let ours = read();
-    let old = ours.replace("\n## vandorf\n", "\n## outdated\n") + "after\n";
-    assert_ne!(old, ours.clone() + "after\n");
-    std::fs::write(&agents, &old).unwrap();
-
-    // init says so, and leaves it.
-    let (ok, out) = vcc(&dir, &["init"]);
-    assert!(ok && out.contains("section, which isn't this vcc's") && read() == old, "{out}");
-    // A refresh updates it, and keeps the text around it.
-    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
-    assert!(ok && out.trim() == "updated AGENTS.md's vandorf section", "{out}");
-    assert_eq!(read(), ours.clone() + "after\n");
-
-    // One that doesn't end is left, and one taken out isn't put back.
-    std::fs::write(&agents, ours.replace("vandorf:end", "end")).unwrap();
-    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
-    assert!(ok && out.contains("no line with vandorf:end"), "{out}");
-    std::fs::write(&agents, "# Mine\n").unwrap();
-    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
-    assert!(ok && out.trim() == "up to date" && read() == "# Mine\n", "{out}");
+    // In a project, or below one, it changes nothing.
+    std::fs::write(dir.join("vandorf.toml"), MANIFEST).unwrap();
+    for at in [dir.clone(), dir.join("sys")] {
+        let (ok, out) = vcc(&at, &["init"]);
+        assert!(ok && out.contains("this is a project already"), "{out}");
+    }
+    assert!(!dir.join("sys/vandorf.toml").exists());
+    assert_eq!(std::fs::read_to_string(dir.join("vandorf.toml")).unwrap(), MANIFEST);
+    let (ok, out) = vcc(&dir, &["init", "x"]);
+    assert!(!ok && out.contains("too many arguments for init"), "{out}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

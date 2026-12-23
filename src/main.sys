@@ -6,8 +6,7 @@
 // builds it and runs its tests. A mistake in the command line fails with a
 // message pointing at --help.
 //
-//   vcc init           sets up a project: vandorf.toml, and a section for
-//                      agents in AGENTS.md (--refresh: updates that)
+//   vcc init           starts a project: a vandorf.toml to fill in
 //   vcc check          checks the project around the working directory
 //   vcc check --json   the same, its errors as JSON on stdout
 //   vcc graph [proc..] prints each proc's graph, or the named ones', as text
@@ -50,8 +49,7 @@ proc Vcc(argv: []string): void {
 		(this.len > 1 && this[0] == "help") -> Usage(msg = "no help on " + this[1] + ", only on language (see vcc --help)") as NoTopic,
 		(this[0] == "-h" || this[0] == "--help" || this[0] == "help") -> Console.Out(text = Help(n = 0)),
 		(this.len == 2 && this[0] == "check" && this[1] == "--json") -> CheckJson(n = 0),
-		(this.len == 1 && this[0] == "init") -> InitProject(refresh = false),
-		(this.len == 2 && this[0] == "init" && this[1] == "--refresh") -> InitProject(refresh = true) as Refresh,
+		(this.len == 1 && this[0] == "init") -> InitProject(n = 0),
 		(FirstFlag(args = this) != "") -> Usage(msg = "unknown flag " + FirstFlag(args = this) + " (see vcc --help)") as BadFlag,
 		(this.len == 1 && this[0] == "check") -> CheckProject(n = 0) as ForCheck,
 		(this[0] == "graph") -> CheckProject(n = 0) as ForGraph,

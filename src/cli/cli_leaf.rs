@@ -620,21 +620,17 @@ pub fn manifest_error(text: Str) -> Result<Str, String> {
 
 const USAGE: &str = "\
 usage:
-  vcc init [--refresh]         # set up a project here; --refresh: update its AGENTS.md section
+  vcc init                     # start a project here: a vandorf.toml to fill in
   vcc build [<bin>]            # libraries, and every bin or just <bin>
   vcc test                     # build, then each language's test commands
   vcc check [--json]           # check it; --json: the errors as JSON, on stdout
   vcc graph [<proc>...]        # each proc's nodes and edges (or these procs'), as text
   vcc doc                      # the visualizer document, on stdout
-  vcc help language            # how to write vandorf: a guide, for agents and people
+  vcc help language            # the guide to the language (below)
 
-init makes a vandorf.toml, and a section in AGENTS.md that tells agents how to
-work on it. It keeps what's there. After upgrading vcc, init --refresh updates
-the section.
-
-The others work on the project: the nearest vandorf.toml in the current directory
-or its parents (see the README for its fields). A project's .sys files share
-one namespace. -C <dir>, anywhere in a command, runs it as if started in <dir>.
+All but init and help work on the project: the nearest vandorf.toml in the
+current directory or its parents (see the README for its fields). A project's
+.sys files share one namespace. -C <dir>, anywhere in a command, runs it as if started in <dir>.
 
 build generates what the manifest configures: [go] and [rust] libraries (the
 types and the procs), an executable per [bin.<name>] running its entry proc
@@ -645,6 +641,10 @@ uses the reference with its extension (.go / .rs). After generating a
 language, build runs that language's `post` commands; test runs each
 language's `test` commands. They run in the manifest's directory; the first
 that fails fails the command.
+
+vcc help language prints a guide to writing vandorf, for people and agents: the
+workflow; the language, each rule with the error it gives; idioms; and projects,
+with vandorf.toml and how to implement funcs in Rust and Go.
 
 The IDE is the ide executable built alongside vcc: ide [--addr 127.0.0.1:8080],
 on the working directory. It offers terminals only when listening on a
