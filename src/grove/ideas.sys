@@ -1,7 +1,7 @@
 // grove's idea routes: the tree, and branching, discarding, restoring,
 // renaming and laying out ideas (rename and layout take HEAD and pull
 // requests too). Reads are open; writes pass WriteGate.
-//   GET  /api/ideas                      HEAD, the viewed pull requests and the ideas, and the interiors
+//   GET  /api/ideas                      HEAD, the viewed pull requests and the ideas, with their actions, and the interiors
 //   POST /api/ideas/branch {from, name?} a new idea at from's head (HEAD's, a pull request's or an idea's), its id
 //   POST /api/ideas/discard {id}         removes its worktree and its subtree's, keeps their branches
 //   POST /api/ideas/delete {id}          permanently deletes a discarded or merged idea without children
@@ -97,12 +97,17 @@ proc IdeasRoute(req: HttpRequest): HttpResponse {
 }
 
 // Loads the tree's JSON (TreeWith), with where each node stands in this
-// grove's queue (Follow) and what its agents last said.
+// grove's queue (Follow), what its agents last said, and its actions
+// (AddActions).
 proc LoadTree(repo: Repo): Res<Json> {
 	LoadTree -> Follow.All(n = 0);
 	Follow.All -> Grove.Statuses(n = 0);
 	Grove.Statuses -> TreeWith(s = { repo = LoadTree.repo, live = { follows = Follow.All, agents = this } });
-	TreeWith -> id(this);
+	TreeWith switch {
+		Ok(j) -> AddActions(tree = j),
+		Err(e) -> id(Err(e))
+	};
+	AddActions -> id(Ok(this));
 }
 
 // Loads the tree's JSON (TreeJson): HEAD, the viewed pull requests and the

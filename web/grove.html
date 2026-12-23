@@ -123,9 +123,14 @@ body{ background:var(--app) }
 
 /* ---- The interior: stacked sections ---- */
 #main{ flex:1; min-width:0; display:flex; flex-direction:column; background:var(--bg) }
-/* The shown idea's name, over its sections. */
-#title{ flex:none; height:26px; line-height:25px; padding:0 10px; background:var(--bar); border-bottom:1px solid var(--line);
-  font-size:12px; font-weight:600; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+/* The shown idea's name, over its sections, and its actions' buttons: a
+   long name is cut off, never the buttons. */
+#head{ flex:none; display:flex; align-items:center; height:26px; padding:0 4px 0 10px; background:var(--bar); border-bottom:1px solid var(--line); font-size:12px }
+#title{ flex:1; min-width:0; line-height:25px; font-weight:600; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#actions{ flex:none; display:flex; gap:4px; margin-left:8px }
+#actions:empty{ display:none }
+#actions button{ height:20px; font-size:11px }
+#actions .bad{ color:var(--err) }
 #views{ flex:1; min-height:0; position:relative }
 .idea{ position:absolute; inset:0; display:flex; flex-direction:column; visibility:hidden }
 .idea.on{ visibility:visible }
@@ -231,7 +236,7 @@ dialog.form .destructive{ color:var(--err); border-color:var(--err); background:
     <div id="foot"></div>
   </aside>
   <div id="sash"></div>
-  <main id="main"><div id="title"></div><div id="views"></div></main>
+  <main id="main"><div id="head"><div id="title"></div><div id="actions"></div></div><div id="views"></div></main>
   <button id="showSide" title="Show the tree (Alt+Shift+B)">›</button>
 </div>
 <div id="tip"></div>
@@ -820,10 +825,35 @@ function hideTip(){ hovered = null; var t = $('tip'); t.classList.remove('on'); 
 function drawFoot(){
   var i = byId[cur], f = $('foot'); f.innerHTML = '';
   $('title').textContent = i ? i.name : ''; $('title').title = i ? i.name : '';
+  drawActions(i);
   if (!i) return;
   f.appendChild(el('b', '', i.name));
   var c = el('code', '', (isPr(i) ? '#' + i.number + ' · ' : '') + gitOf(i) + (i.head ? ' @ ' + i.head.slice(0, 8) : ''));
   f.appendChild(c);
+}
+/* The shown node's Build, Run and Test, as its worktree's grove.toml has
+   them: each runs its command in one of the node's terminals. The file comes
+   from the branch, so the tooltip shows the command. They're drawn again
+   only when they change: the page refreshes every few seconds, and a button
+   replaced under a click would lose it. */
+var LABELS = { build: 'Build', run: 'Run', test: 'Test' };
+var drawnActions = '';
+function drawActions(i){
+  var acts = i && i.actions || [], err = i && i.actionsError || '';
+  var key = JSON.stringify([i ? i.id : null, acts, err]);
+  if (key === drawnActions) return;
+  drawnActions = key;
+  var box = $('actions'); box.textContent = '';
+  acts.forEach(function(a){
+    var b = el('button', 'outline', LABELS[a.name]); b.title = a.cmd;
+    b.onclick = function(){ var v = viewOf(i.id); if (v && !v.gone) run(v, a.cmd); };
+    box.appendChild(b);
+  });
+  if (err){
+    var bad = el('button', 'bad', 'grove.toml has an error'); bad.title = err;
+    bad.onclick = function(){ toast(err); };
+    box.appendChild(bad);
+  }
 }
 /* Shown nodes in the tree's order, for moving up and down. */
 function order(){
@@ -1452,7 +1482,6 @@ window.addEventListener('message', function(e){
     s.el.classList.add('att'); s.el.title = String(m.message || '');
     attention[s.v.id] = String(m.message || s.interior + ' needs attention'); drawTree();
     break;
-  case 'run': if (m.cmd) run(s.v, String(m.cmd)); break;
   case 'keys': key(m); break;
   }
 });
