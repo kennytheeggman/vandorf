@@ -408,3 +408,100 @@ edges:
     assert!(!ok && out.contains("no proc named B"), "{out}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Every file under dir, relative to it, with its text.
+fn tree(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let (mut out, mut todo) = (std::collections::BTreeMap::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                let name = p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
+                out.insert(name, std::fs::read_to_string(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn init_sets_up_an_empty_directory() {
+    let dir = project("init", &[("sys/a.sys", "proc P(n: int): int { P -> id(this.n); }")]);
+    let (ok, out) = vcc(&dir, &["init"]);
+    assert!(ok && out.contains("wrote vandorf.toml") && out.contains("wrote AGENTS.md") && out.contains("wrote CLAUDE.md"), "{out}");
+    // The manifest it writes is one vcc takes.
+    let (ok, out) = vcc(&dir, &["check"]);
+    assert!(ok && out.contains("ok: 1 files, 1 procs"), "{out}");
+    // Every skill in this repository is installed, as it is there.
+    let mut installed = tree(&dir.join(".claude/skills"));
+    assert!(installed.remove("vandorf/installed.json").is_some());
+    assert_eq!(installed, tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills")));
+    assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
+
+    // Again, it changes nothing; nor does a refresh.
+    let before = tree(&dir);
+    let (ok, out) = vcc(&dir, &["init"]);
+    assert!(ok && !out.contains("wrote"), "{out}");
+    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
+    assert!(ok && out.trim() == "up to date", "{out}");
+    assert_eq!(tree(&dir), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn init_keeps_what_is_there() {
+    let toml = format!("# mine\n{MANIFEST}");
+    let dir = project("init-kept", &[("vandorf.toml", &toml), ("AGENTS.md", "# Mine\n\nKeep this."), ("CLAUDE.md", "# Claude\n"), (".claude/skills/vandorf-add-proc/SKILL.md", "my own")]);
+    let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
+    let (ok, out) = vcc(&dir, &["init"]);
+    assert!(ok && out.contains("kept vandorf.toml") && out.contains("add a line @AGENTS.md"), "{out}");
+    assert!(out.contains("kept .claude/skills/vandorf-add-proc/SKILL.md, which was changed here"), "{out}");
+    assert_eq!((read("vandorf.toml"), read("CLAUDE.md"), read(".claude/skills/vandorf-add-proc/SKILL.md")), (toml, "# Claude\n".into(), "my own".into()));
+    assert!(read("AGENTS.md").starts_with("# Mine\n\nKeep this.\n\n<!-- vandorf:begin"), "{}", read("AGENTS.md"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let dir = project("init-none", &[]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
+    assert!(!ok && out.contains("no vandorf.toml in") && tree(&dir).is_empty(), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn init_refresh_updates_only_what_vcc_wrote() {
+    let dir = project("refresh", &[("AGENTS.md", "# Mine\n")]);
+    assert!(vcc(&dir, &["init"]).0);
+    let at = |p: &str| dir.join(".claude/skills").join(p);
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let (old, edited, gone) = (at("vandorf/projects.md"), at("vandorf/idioms.md"), at("vandorf-add-route/SKILL.md"));
+    let ours = read(&old);
+    // As an earlier vcc would have left it: other text, and that text's hash
+    let record = at("vandorf/installed.json");
+    let mut hashes: serde_json::Value = serde_json::from_str(&read(&record)).unwrap();
+    std::fs::write(&old, "a").unwrap();
+    hashes[".claude/skills/vandorf/projects.md"] = "af63dc4c8601ec8c".into(); // FNV-1a of "a"
+    hashes[".claude/skills/vandorf-old/SKILL.md"] = "0".into();
+    std::fs::write(&record, hashes.to_string()).unwrap();
+    std::fs::write(&edited, "edited").unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    let agents = read(&dir.join("AGENTS.md"));
+    std::fs::write(dir.join("AGENTS.md"), agents.replace("\n## vandorf\n", "\n## outdated\n") + "after\n").unwrap();
+
+    // init says so, and updates neither.
+    let (ok, out) = vcc(&dir, &["init"]);
+    assert!(ok && out.contains("projects.md, which is another vcc's") && out.contains("section, which isn't this vcc's"), "{out}");
+    assert_eq!(read(&old), "a");
+    std::fs::remove_file(&gone).unwrap();
+
+    let (ok, out) = vcc(&dir, &["init", "--refresh"]);
+    assert!(ok, "{out}");
+    for want in ["wrote .claude/skills/vandorf/projects.md", "idioms.md, which was changed here", "left out .claude/skills/vandorf-add-route/SKILL.md", "vcc no longer has .claude/skills/vandorf-old/SKILL.md", "updated AGENTS.md's vandorf section"] {
+        assert!(out.contains(want), "missing {want:?} in\n{out}");
+    }
+    assert_eq!((read(&old), read(&edited), gone.exists()), (ours, "edited".into(), false));
+    // The text around the section is kept.
+    assert_eq!(read(&dir.join("AGENTS.md")), agents + "after\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

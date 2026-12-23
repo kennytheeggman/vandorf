@@ -7,6 +7,7 @@ vcc check [--json]       # check it
 vcc graph [<proc>...]    # procs' nodes and edges, as text
 vcc build [<bin>]        # generate code, check implementations, run the post commands
 vcc test                 # build, then run the test commands
+vcc init --refresh       # after upgrading vcc: update this guide and the skills
 ```
 
 Each finds the nearest `vandorf.toml` at or above the working directory. `-C

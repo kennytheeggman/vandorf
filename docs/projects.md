@@ -7,6 +7,7 @@ other's types, interfaces and procs.
 ## Commands
 
 ```
+vcc init [--refresh]     # set up a project here, or update its guide and skills
 vcc check                # check the project
 vcc build [<bin>]        # generate the libraries, and every bin or just <bin>
 vcc test                 # build, then run each language's test commands
@@ -15,7 +16,7 @@ vcc doc                  # the visualizer document (JSON), on stdout
 vcc --help
 ```
 
-Each works on the nearest `vandorf.toml` in the current directory or its
+All but `init` work on the nearest `vandorf.toml` in the current directory or its
 parents. `-C <dir>`, anywhere in a command, runs it as if started in `<dir>`:
 `vcc check -C examples/demo`. Errors name the file and position they're in,
 with the line and a caret under it.
@@ -47,6 +48,27 @@ edges:
   Eval -> Eval(e = Build, scale = 2) as Twice
   Twice -> Total(xs = [Eval, Twice, 100])
 ```
+
+`vcc init` sets up a project in the current directory (or the one it's in
+already), for you and for the agents that work on it:
+
+- a `vandorf.toml` to fill in;
+- the guide and the skills for writing vandorf (this repository's
+  [`skills/`](../skills/vandorf/SKILL.md), which are embedded in vcc, so they
+  match its version), in `.claude/skills/`;
+- a short vandorf section in `AGENTS.md`, between two comments that mark it,
+  pointing to them;
+- a `CLAUDE.md` of one line, `@AGENTS.md`, as Claude Code doesn't read
+  `AGENTS.md` by itself.
+
+It never overwrites what's there: a file that exists is kept, and the section
+goes after what `AGENTS.md` says already. It prints what it did, and what it
+left to you. Commit what it wrote.
+
+After upgrading vcc, `vcc init --refresh` updates the skills and the section
+to the new version's. `.claude/skills/vandorf/installed.json` records what was
+installed, so files you've edited are kept, and ones you've deleted stay
+deleted. The section is rewritten whole: write outside it.
 
 After generating a language, `build` runs that language's `post` commands;
 `test` builds everything, then runs each language's `test` commands. They're

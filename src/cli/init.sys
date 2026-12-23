@@ -1,0 +1,183 @@
+// `vcc init`: sets a project up for vandorf and for the agents that work on
+// it, and `vcc init --refresh`, which brings what it installed up to date
+// with this vcc. The guide and the skills (skills/) are embedded in vcc.
+//
+// Neither overwrites what someone wrote. An existing vandorf.toml,
+// AGENTS.md or CLAUDE.md keeps its text. A record of what was installed
+// (RecordPath) tells a skill's file that was changed since from one that's
+// only old.
+
+// A file vcc installs: its path in the project, and its text.
+type Shipped = { path: string, text: string };
+// What's become of an installed file. Absent: it isn't there. Removed: it
+// was installed and has been deleted. Same: it's this vcc's. Old: as an
+// earlier vcc wrote it. Changed: someone edited it, or wrote it themselves.
+type FileState = enum { Absent, Removed, Same, Old, Changed };
+// A file's vandorf section. Missing: it has none. Current: it's this vcc's.
+// Outdated: it isn't; the payload is the file with this vcc's. Broken: it
+// begins and doesn't end.
+type GuideSection = enum { Missing, Current, Outdated(string), Broken };
+
+// The guide and the skills, as installed: .claude/skills/<skill>/<file>.
+func ShippedFiles(n: int): []Shipped = "init_leaf.rs:shipped_files";
+// Where the record of installed files is, in the project.
+func RecordPath(n: int): string = "init_leaf.rs:record_path";
+// Reads the record: each installed file's path, and a hash of the text it
+// was installed with. Empty if it isn't one.
+func ParseRecord(text: string): map[string]string = "init_leaf.rs:parse_record";
+// Writes the record, as JSON.
+func RecordText(record: map[string]string): string = "init_leaf.rs:record_text";
+// A hash of text, telling a changed file from one that isn't. Line endings
+// don't count.
+func TextHash(text: string): string = "init_leaf.rs:text_hash";
+// The recorded paths this vcc doesn't install.
+func Dropped(record: map[string]string, files: []Shipped): []string = "init_leaf.rs:dropped";
+// A new project's vandorf.toml, named after its directory.
+func StarterManifest(root: string): string = "init_leaf.rs:starter_manifest";
+// The vandorf section of AGENTS.md, between its markers.
+func AgentsSection(n: int): string = "init_leaf.rs:agents_section";
+// Finds the vandorf section in a file's text and compares it with this
+// vcc's.
+func SectionIn(text: string): GuideSection = "init_leaf.rs:section_in";
+// Adds the vandorf section to the end of a file's text, a blank line after
+// what's there.
+func AppendSection(text: string): string = "init_leaf.rs:append_section";
+// Whether CLAUDE.md brings in AGENTS.md, or has the section itself.
+func ReadsAgents(text: string): bool = "init_leaf.rs:reads_agents";
+// The lines to print: these notes, or that there was nothing to do.
+func NoteLines(xs: []string): string = "init_leaf.rs:note_lines";
+
+// Sets up the project around the working directory, or a new one in it:
+// vandorf.toml, the skills, AGENTS.md's section and CLAUDE.md. With refresh,
+// only brings what's installed up to date. Prints what it did, a line each.
+proc InitProject(refresh: bool): void {
+	InitProject -> Fs.Cwd(n = 0);
+	Fs.Cwd -> FindUp(s = { dir = this, marker = "vandorf.toml" });
+	FindUp switch {
+		(this != "") -> id({ root = this, note = "kept vandorf.toml" }) as At,
+		(InitProject.refresh) -> Usage(msg = "no vandorf.toml in " + Fs.Cwd + " or its parents: vcc init sets up a project"),
+		else -> Fs.Write(path = JoinP(a = Fs.Cwd, b = "vandorf.toml"), text = StarterManifest(root = Fs.Cwd))
+	};
+	Fs.Write -> id({ root = Fs.Cwd, note = "wrote vandorf.toml" }) as At;
+	At -> InstallSkills(root = this.root, refresh = InitProject.refresh);
+	InstallSkills -> InstallSection(root = At.root, refresh = InitProject.refresh);
+	InstallSection switch {
+		(InitProject.refresh) -> Console.Out(text = NoteLines(xs = InstallSkills + this)) as Refreshed,
+		else -> InstallClaude(root = At.root)
+	};
+	InstallClaude -> Console.Out(text = NoteLines(xs = [At.note] + InstallSkills + InstallSection + this));
+}
+
+// Installs the guide and the skills in the project at root (InstallFiles),
+// going by its record and then writing the new one. Gives a line for each
+// file, saying what it did.
+proc InstallSkills(root: string, refresh: bool): []string {
+	InstallSkills -> id(JoinP(a = this.root, b = RecordPath(n = 0))) as Path;
+	Path -> Fs.IsFile(path = this);
+	Fs.IsFile switch {
+		(this) -> Fs.Read(path = Path),
+		else -> id("") as Text
+	};
+	Fs.Read -> id(this) as Text;
+	Text -> InstallFiles(s = { root = InstallSkills.root, refresh = InstallSkills.refresh, files = ShippedFiles(n = 0), i = 0, record = ParseRecord(text = this), notes = [] });
+	InstallFiles -> Fs.Write(path = Path, text = RecordText(record = this.record));
+	Fs.Write -> id(InstallFiles.notes);
+}
+
+// Installs each file in turn, unless that would lose something: a file that
+// was changed is kept, one from an earlier vcc is replaced only by a
+// refresh, and a refresh doesn't put back one that was deleted. A refresh
+// also says which files this vcc no longer has.
+proc InstallFiles(s: { root: string, refresh: bool, files: []Shipped, i: int, record: map[string]string, notes: []string }): { record: map[string]string, notes: []string } {
+	func DroppedNotes(paths: []string): []string = "init_leaf.rs:dropped_notes";
+	InstallFiles switch {
+		(this.s.i < this.s.files.len) -> id(this.s.files[this.s.i]) as F,
+		(this.s.refresh) -> Dropped(record = this.s.record, files = this.s.files),
+		else -> id({ record = this.s.record, notes = this.s.notes })
+	};
+	Dropped -> id({ record = InstallFiles.s.record - this, notes = InstallFiles.s.notes + DroppedNotes(paths = this) });
+	F switch {
+		(this.path in InstallFiles.s.record) -> FileStateOf(path = JoinP(a = InstallFiles.s.root, b = this.path), text = this.text, was = InstallFiles.s.record[this.path]),
+		else -> FileStateOf(path = JoinP(a = InstallFiles.s.root, b = this.path), text = this.text, was = "") as New
+	};
+	FileStateOf -> id(this) as State;
+	New -> id(this) as State;
+	State switch {
+		Absent() -> id(F) as Put,
+		Removed() -> switch {
+			(InstallFiles.s.refresh) -> id("left out " + F.path + ": it was deleted here (vcc init puts it back)") as Kept,
+			else -> id(F) as Put
+		},
+		Same() -> InstallFiles(s = { ..InstallFiles.s, i = InstallFiles.s.i + 1, record = InstallFiles.s.record + [F.path: TextHash(text = F.text)] }),
+		Old() -> switch {
+			(InstallFiles.s.refresh) -> id(F) as Put,
+			else -> id("kept " + F.path + ", which is another vcc's: vcc init --refresh updates it") as Kept
+		},
+		Changed() -> id("kept " + F.path + ", which was changed here: to have this vcc's, delete it and run vcc init") as Kept
+	};
+	Kept -> InstallFiles(s = { ..InstallFiles.s, i = InstallFiles.s.i + 1, notes = InstallFiles.s.notes + [this] });
+	Put -> Fs.Write(path = JoinP(a = InstallFiles.s.root, b = this.path), text = this.text);
+	Fs.Write -> InstallFiles(s = { ..InstallFiles.s, i = InstallFiles.s.i + 1, record = InstallFiles.s.record + [F.path: TextHash(text = F.text)], notes = InstallFiles.s.notes + ["wrote " + F.path] });
+}
+
+// How the file at path stands, against text, this vcc's, and was, the hash
+// it was installed with ("" if it wasn't).
+proc FileStateOf(path: string, text: string, was: string): FileState {
+	FileStateOf -> Fs.IsFile(path = this.path);
+	Fs.IsFile switch {
+		(this) -> Fs.Read(path = FileStateOf.path),
+		(FileStateOf.was != "") -> id(Removed()),
+		else -> id(Absent())
+	};
+	Fs.Read -> TextHash(text = this);
+	TextHash switch {
+		(this == TextHash(text = FileStateOf.text)) -> id(Same()),
+		(this == FileStateOf.was) -> id(Old()),
+		else -> id(Changed())
+	};
+}
+
+// Adds the vandorf section to the AGENTS.md at root, after what it says, or
+// makes one. A refresh only updates a section that's there. Gives the line
+// saying what it did.
+proc InstallSection(root: string, refresh: bool): []string {
+	InstallSection -> id(JoinP(a = this.root, b = "AGENTS.md")) as Path;
+	Path -> Fs.IsFile(path = this);
+	Fs.IsFile switch {
+		(this) -> Fs.Read(path = Path),
+		(InstallSection.refresh) -> id([]),
+		else -> id({ text = AgentsSection(n = 0), note = "wrote AGENTS.md" }) as Put
+	};
+	Fs.Read -> SectionIn(text = this);
+	SectionIn switch {
+		Missing() -> switch {
+			(InstallSection.refresh) -> id([]),
+			else -> id({ text = AppendSection(text = Fs.Read), note = "added a vandorf section to AGENTS.md" }) as Put
+		},
+		Current() -> id([]),
+		Outdated(text) -> switch {
+			(InstallSection.refresh) -> id({ text = text, note = "updated AGENTS.md's vandorf section" }) as Put,
+			else -> id(["kept AGENTS.md's vandorf section, which isn't this vcc's: vcc init --refresh updates it"])
+		},
+		Broken() -> id(["kept AGENTS.md: its vandorf section has no line with vandorf:end"])
+	};
+	Put -> Fs.Write(path = Path, text = this.text);
+	Fs.Write -> id([Put.note]);
+}
+
+// Makes a CLAUDE.md at root that brings in AGENTS.md, which Claude Code
+// doesn't read by itself. One that's there is kept, saying so if it doesn't
+// bring it in.
+proc InstallClaude(root: string): []string {
+	InstallClaude -> id(JoinP(a = this.root, b = "CLAUDE.md")) as Path;
+	Path -> Fs.IsFile(path = this);
+	Fs.IsFile switch {
+		(this) -> Fs.Read(path = Path),
+		else -> Fs.Write(path = Path, text = "@AGENTS.md\n")
+	};
+	Fs.Write -> id(["wrote CLAUDE.md, which brings in AGENTS.md"]);
+	Fs.Read switch {
+		(ReadsAgents(text = this)) -> id([]),
+		else -> id(["kept CLAUDE.md, which doesn't bring in AGENTS.md: add a line @AGENTS.md to it, for Claude Code to read the vandorf section"])
+	};
+}

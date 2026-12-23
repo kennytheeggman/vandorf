@@ -1,11 +1,13 @@
 // Runs vcc's command line: takes out the `-C <dir>`s and changes into each,
-// then runs the command on the project around the working directory. `check`
-// prints how many files and procs it has (`--json`: its errors as JSON),
+// then runs the command on the project around the working directory. `init`
+// sets a project up, `check` prints how many files and procs it has (`--json`: its errors as JSON),
 // `graph` prints procs' nodes and edges as text, `doc` its visualizer
 // document, `build` generates its Go and Rust (and builds them), `test`
 // builds it and runs its tests. A mistake in the command line fails with a
 // message pointing at --help.
 //
+//   vcc init           sets up a project: vandorf.toml, and the guide and
+//                      skills for agents (--refresh: updates those)
 //   vcc check          checks the project around the working directory
 //   vcc check --json   the same, its errors as JSON on stdout
 //   vcc graph [proc..] prints each proc's graph, or the named ones', as text
@@ -43,13 +45,15 @@ proc Vcc(argv: []string): void {
 		(this.len == 0) -> Usage(msg = Help(n = 0)) as NoCommand,
 		(this[0] == "-h" || this[0] == "--help" || this[0] == "help") -> Console.Out(text = Help(n = 0)),
 		(this.len == 2 && this[0] == "check" && this[1] == "--json") -> CheckJson(n = 0),
+		(this.len == 1 && this[0] == "init") -> InitProject(refresh = false),
+		(this.len == 2 && this[0] == "init" && this[1] == "--refresh") -> InitProject(refresh = true) as Refresh,
 		(FirstFlag(args = this) != "") -> Usage(msg = "unknown flag " + FirstFlag(args = this) + " (see vcc --help)") as BadFlag,
 		(this.len == 1 && this[0] == "check") -> CheckProject(n = 0) as ForCheck,
 		(this[0] == "graph") -> CheckProject(n = 0) as ForGraph,
 		(this.len == 1 && this[0] == "doc") -> CheckProject(n = 0) as ForDoc,
 		(this.len >= 1 && this.len <= 2 && this[0] == "build") -> CheckProject(n = 0) as ForBuild,
 		(this.len == 1 && this[0] == "test") -> CheckProject(n = 0) as ForTest,
-		(this[0] == "check" || this[0] == "doc" || this[0] == "build" || this[0] == "test") -> Usage(msg = "too many arguments for " + this[0] + " (see vcc --help)") as TooMany,
+		(this[0] == "init" || this[0] == "check" || this[0] == "doc" || this[0] == "build" || this[0] == "test") -> Usage(msg = "too many arguments for " + this[0] + " (see vcc --help)") as TooMany,
 		else -> Usage(msg = "unknown command " + this[0] + " (see vcc --help)")
 	};
 	ForCheck switch {

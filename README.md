@@ -50,6 +50,9 @@ vcc build                        # generate Go and Rust, build both
 ide                              # the IDE on http://127.0.0.1:8080
 ```
 
+`vcc init` sets up a project of your own, with a guide and skills that teach
+agents to write vandorf (see [Projects](docs/projects.md#commands)).
+
 A project is a `vandorf.toml` naming its source directories and what to
 build; every command works on the nearest one, or on `-C <dir>`. A first
 project, with a Rust crate in `rs/` for the generated code to live in:
