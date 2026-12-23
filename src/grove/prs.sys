@@ -7,7 +7,7 @@
 // keeps its name and sections in grove/root.toml, a viewed pull request in
 // grove/prs/<number>.toml, as an idea does in grove/ideas/<id>.toml. A pull
 // request has a worktree for its interiors and terminals: the one its local
-// branch is checked out in, or else grove's, grove/worktrees/pr@<number>.
+// branch is checked out in (or being rebased in), or else grove's, grove/worktrees/pr@<number>.
 //
 // A pull request's id is pr@<number>. An idea's id can't have an @, so the
 // two never meet. Pins (#35) are gone: the first time grove reads a
@@ -65,12 +65,12 @@ func PrWorktreePath(common: string, id: string): string = "prs_leaf.rs:pr_worktr
 func ParsePr(text: string, file: string): Res<Pr> = "prs_leaf.rs:parse_pr";
 // Writes a viewed pull request's metadata as TOML.
 func PrToml(p: Pr): string = "prs_leaf.rs:pr_toml";
-// Finds a viewed pull request's worktree in the output of `git worktree list
-// --porcelain`: the one its local branch is checked out in; "" if there's
-// none.
+// Finds a viewed pull request's worktree in Grove.Worktrees' output: the one
+// its local branch is checked out in, or being rebased in (its HEAD is
+// detached then); "" if there's none.
 func PrWorktreeOf(porcelain: string, p: Pr): string = "prs_leaf.rs:pr_worktree_of";
-// The viewed pull request whose worktree (PrWorktreeOf) is top, in the
-// output of `git worktree list --porcelain`; "" if none's is.
+// The viewed pull request whose worktree (PrWorktreeOf) is top, in
+// Grove.Worktrees' output; "" if none's is.
 func PrAt(porcelain: string, prs: []Pr, top: string): string = "prs_leaf.rs:pr_at";
 // A pull request as an idea, for what they share: its id, name and
 // sections, with no parent or fork, active.
@@ -225,7 +225,7 @@ proc PrHeads(s: { repo: Repo, prs: []Pr, i: int, acc: map[string]string }): map[
 // grove's if it has none: grove/worktrees/pr@<number> (PrWorktreePath) with
 // its local branch checked out.
 proc PrWorktree(s: { repo: Repo, pr: Pr }): Res<string> {
-	PrWorktree -> Grove.Git(dir = this.s.repo.top, args = ["worktree", "list", "--porcelain"]) as Worktrees;
+	PrWorktree -> Grove.Worktrees(dir = this.s.repo.top) as Worktrees;
 	Worktrees switch {
 		Ok(out) -> switch {
 			(PrWorktreeOf(porcelain = out, p = PrWorktree.s.pr) != "") -> id(Ok(PrWorktreeOf(porcelain = out, p = PrWorktree.s.pr))),
