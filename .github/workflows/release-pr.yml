@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      statuses: write
     env:
       STAGE: beta # as in release.yml
     steps:
@@ -37,13 +38,26 @@ jobs:
       - name: Commit the version to dev
         env:
           TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # The "release version" status is what main can require. It's posted
+          # by hand since the commit pushed below starts no workflow, so this
+          # job's own check would be missing from it.
+          status() {
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$1" --silent -f context='release version' \
+              -f state="$2" -f description="$3" -f target_url="$RUN"
+          }
+          head=$(git rev-parse HEAD)
+          status "$head" pending "Choosing the version"
+          trap 'status "$head" failure "No version set: see the run"' ERR
           chosen=$(python3 .github/release/version.py --dry-run --title="$TITLE")
           version=$(sed -n 's/^version=//p' <<< "$chosen")
           echo "::notice::Merging this releases v$version."
           python3 .github/release/stamp.py "$version"
           if git diff --quiet -- rs; then
             echo "rs/Cargo.toml has it already."
+            status "$head" success "Releases v$version"
             exit
           fi
           git config user.name 'github-actions[bot]'
@@ -51,3 +65,5 @@ jobs:
           git commit -m "release: version $version" -- rs/Cargo.toml rs/Cargo.lock
           # Refused if dev has moved on, but then this runs again for that push.
           git push origin HEAD:dev
+          trap - ERR
+          status "$(git rev-parse HEAD)" success "Releases v$version"

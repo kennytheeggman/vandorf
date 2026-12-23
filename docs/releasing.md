@@ -32,6 +32,9 @@ if you don't, the executables still get the right version, since the release
 build sets it too, but the source keeps the old one. The version in
 `rs/Cargo.toml` never decides the release's.
 
+It reports on `dev`'s last commit as the `release version` status, which a
+ruleset on `main` can require, so that nothing merges before it.
+
 The tag is `v1.2.0`; the release's name adds the stage, `v1.2.0-beta`. The
 stage is `STAGE` at the top of the workflow (and in `release-pr`). `alpha` also marks the release
 a prerelease.
