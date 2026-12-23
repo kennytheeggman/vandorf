@@ -17,9 +17,9 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // the repository's own worktree, its name and sections), each viewed pull
 // request (kind pr: its number, title, author, branches, base and parent,
 // whether it hangs from HEAD loosely, its checks, review and mergeability,
-// its worktree and sections, and how far its branch is ahead of its remote
-// branch and what's to pull, or that it was rebased here, from counts:
-// sync, in words), each idea that has a branch (kind idea:
+// its worktree and sections, and whether its branch was rebased here since
+// it was pushed (rebased) and how it stands to its remote branch in words
+// (sync)), each idea that has a branch (kind idea:
 // its parent, top (HEAD or the pull request its line hangs from), worktree,
 // head and sections; one with no worktree is discarded), whether pull
 // requests are on (mode), and the interiors that can be opened. An idea is
@@ -28,14 +28,34 @@ type Writing = enum { Go({ repo: Repo, j: Json }), Stop(HttpResponse) };
 // they're all in its top (merged: by top, `git for-each-ref --merged
 // <head>` lines). It's behind when it's active and its fork isn't its
 // parent's head. own: whether it has commits its parent doesn't (commits of
-// its own, and its head isn't its parent's). agents: what agents said of
+// its own, and its head isn't its parent's). Every
+// node says how far its branch is ahead of its upstream (ahead), how many of
+// the upstream's commits it hasn't (missing) and how many of those are to
+// pull (pull: a pull request's leaves out ones it had before it was rebased
+// here), and whether it has one (tracked), from counts (PrCounts, by id) or
+// else tracks (Tracks), and
+// whether its worktree has changes that aren't committed (dirty: by
+// worktree, Grove.Dirty). agents: what agents said of
 // each node. follow: how a node follows its parent (follows, from the
 // queue: follow.sys), null when it's up to date: state queued, waiting, conflict (also while a rebase is
 // stopped in its worktree) or behind (not in the queue), why in words, and
 // whether a person has seen it; HEAD's says why it can't fast-forward; a
 // pull request is behind whenever the queue has it standing somewhere, also
 // in state pull or by hand (see Standing).
-func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, interiors: []Interior, agents: map[string]AgentStatus, follows: map[string]Standing, mode: PrMode): Json = "grove_leaf.rs:tree_json";
+func TreeJson(repo: Repo, worktrees: string, forest: Forest, merged: map[string]string, counts: map[string]string, tracks: map[string]string, dirty: map[string]bool, interiors: []Interior, agents: map[string]AgentStatus, follows: map[string]Standing, mode: PrMode): Json = "grove_leaf.rs:tree_json";
+// The refs TreeWith asks `git for-each-ref` about: HEAD's branch, each viewed
+// pull request's local one, and the ideas'.
+func TrackedRefs(f: Forest): []string = "grove_leaf.rs:tracked_refs";
+// How far each branch is ahead of its upstream and behind it, by branch, as
+// CountsOf gives it ("1 2"), from lines of `git for-each-ref
+// --format=%(refname) %(upstream) %(upstream:track,nobracket)`: none for one
+// with no upstream, or whose upstream is gone.
+func Tracks(out: string): map[string]string = "grove_leaf.rs:tracks";
+// What m (Tracks) says of branch; "" for nothing.
+func TrackOf(m: map[string]string, branch: string): string = "grove_leaf.rs:track_of";
+// The worktrees of the tree's nodes, each once: the repository's own, the
+// viewed pull requests' and the ideas', from Grove.Worktrees' output.
+func NodeDirs(top: string, worktrees: string, f: Forest): []string = "grove_leaf.rs:node_dirs";
 // Whether pull requests are on, as kept (KeepMode): "on", or why they're
 // off; "" before grove has checked.
 func KeptMode(kept: string): PrMode = "prs_leaf.rs:kept_mode";
@@ -85,10 +105,10 @@ proc LoadTree(repo: Repo): Res<Json> {
 }
 
 // Loads the tree's JSON (TreeJson): HEAD, the viewed pull requests and the
-// ideas (LoadForest), how far each pull request's branch is from its
-// remote's (PrCounts), whether pull requests are on as last checked, where
-// each node stands in the queue (follows), and the interiors that can be
-// opened.
+// ideas (LoadForest), how far each node's branch is from its upstream
+// (Tracks), which worktrees have changes that aren't committed
+// (Grove.Dirty), whether pull requests are on as last checked, where each
+// node stands in the queue (follows), and the interiors that can be opened.
 proc TreeWith(s: { repo: Repo, follows: map[string]Standing }): Res<Json> {
 	TreeWith -> Grove.Worktrees(dir = this.s.repo.top) as Worktrees;
 	Worktrees switch {
@@ -99,29 +119,32 @@ proc TreeWith(s: { repo: Repo, follows: map[string]Standing }): Res<Json> {
 		Ok(f) -> MergedInto(s = { repo = TreeWith.s.repo, ids = Candidates(prs = f.prs), heads = f.heads, i = 0, acc = [:] }),
 		Err(e) -> id(Err(e))
 	};
-	MergedInto -> PrCounts(s = { repo = TreeWith.s.repo, prs = UnwrapForest(r = LoadForest).prs, i = 0, acc = [:] });
-	PrCounts -> LoadInteriors(repo = TreeWith.s.repo);
+	MergedInto -> Grove.Git(dir = TreeWith.s.repo.top, args = ["for-each-ref", "--format=%(refname) %(upstream) %(upstream:track,nobracket)"] + TrackedRefs(f = UnwrapForest(r = LoadForest))) as Upstreams;
+	Upstreams -> PrCounts(s = { repo = TreeWith.s.repo, prs = UnwrapForest(r = LoadForest).prs, tracks = Tracks(out = OkOr(r = this, d = "")), i = 0, acc = [:] });
+	PrCounts -> Grove.Dirty(dirs = NodeDirs(top = TreeWith.s.repo.top, worktrees = UnwrapR2(r = Worktrees), f = UnwrapForest(r = LoadForest)));
+	Grove.Dirty -> LoadInteriors(repo = TreeWith.s.repo);
 	LoadInteriors switch {
 		Ok(xs) -> Grove.Statuses(n = 0),
 		Err(e) -> id(Err(e))
 	};
 	Grove.Statuses -> Grove.Kept(key = "mode");
-	Grove.Kept -> id(Ok(TreeJson(repo = TreeWith.s.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, follows = TreeWith.s.follows, mode = KeptMode(kept = this))));
+	Grove.Kept -> id(Ok(TreeJson(repo = TreeWith.s.repo, worktrees = UnwrapR2(r = Worktrees), forest = UnwrapForest(r = LoadForest), merged = MergedInto, counts = PrCounts, tracks = Tracks(out = OkOr(r = Upstreams, d = "")), dirty = Grove.Dirty, interiors = UnwrapInteriors(r = LoadInteriors), agents = Grove.Statuses, follows = TreeWith.s.follows, mode = KeptMode(kept = this))));
 }
 
 // How far each viewed pull request's local branch is ahead of and behind
-// its upstream, and how many of the upstream's commits it never had
-// (SyncCounts), by id, added to acc: "" for one with none.
-proc PrCounts(s: { repo: Repo, prs: []Pr, i: int, acc: map[string]string }): map[string]string {
+// its upstream (tracks, by branch: Tracks), and how many of the upstream's
+// commits it never had (SyncCounts), by id, added to acc: "" for one with
+// none.
+proc PrCounts(s: { repo: Repo, prs: []Pr, tracks: map[string]string, i: int, acc: map[string]string }): map[string]string {
 	PrCounts switch {
 		(this.s.i == this.s.prs.len) -> id(this.s.acc),
-		else -> Grove.Git(dir = this.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + this.s.prs[this.s.i].branch + "..." + this.s.prs[this.s.i].branch + "@{upstream}"])
+		else -> id(TrackOf(m = this.s.tracks, branch = this.s.prs[this.s.i].branch)) as Track
 	};
-	Grove.Git switch {
-		(BehindOf(c = CountsOf(r = this)) == 0 || PrCounts.s.prs[PrCounts.s.i].remote == "") -> id(SyncCounts(c = CountsOf(r = this), unseen = Err(GroveErr(msg = "")))) as Count,
+	Track switch {
+		(BehindOf(c = this) == 0 || PrCounts.s.prs[PrCounts.s.i].remote == "") -> id(SyncCounts(c = this, unseen = Err(GroveErr(msg = "")))) as Count,
 		else -> Grove.Git(dir = PrCounts.s.repo.top, args = ["rev-list", "--count", PrCounts.s.prs[PrCounts.s.i].branch + "@{upstream}", "^" + PrCounts.s.prs[PrCounts.s.i].remote, "^refs/heads/" + PrCounts.s.prs[PrCounts.s.i].branch]) as Unseen
 	};
-	Unseen -> id(SyncCounts(c = CountsOf(r = Grove.Git), unseen = this)) as Count;
+	Unseen -> id(SyncCounts(c = Track, unseen = this)) as Count;
 	Count -> PrCounts(s = { ..PrCounts.s, i = PrCounts.s.i + 1, acc = PrCounts.s.acc + [PrCounts.s.prs[PrCounts.s.i].id: this] });
 }
 

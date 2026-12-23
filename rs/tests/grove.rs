@@ -83,7 +83,7 @@ fn ideas_are_branches_with_worktrees() {
     // worktree, named after it. Pull requests are off until grove checks.
     let tree = req("GET", "/api/ideas", "", "", "").body;
     let top = dir.to_str().unwrap();
-    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"behind":false,"branch":"main","follow":null,"fork":"","head":"{head}","id":"","kind":"head","name":"main","parent":null,"sections":[],"status":"active","top":"","worktree":"{top}"}}]"#)), "{tree}");
+    assert!(tree.starts_with(&format!(r#"{{"ideas":[{{"agent":null,"ahead":0,"behind":false,"branch":"main","dirty":false,"follow":null,"fork":"","head":"{head}","id":"","kind":"head","missing":0,"name":"main","parent":null,"pull":0,"sections":[],"status":"active","top":"","tracked":false,"worktree":"{top}"}}]"#)), "{tree}");
     assert!(tree.contains(r#""interiors":[{"mode":"builtin","name":"terminal"},{"mode":"per-worktree","name":"ide"},{"mode":"agent","name":"claude"}]"#), "{tree}");
     assert!(tree.contains(r#""prs":{"on":false,"why":""}"#), "{tree}");
 
@@ -102,7 +102,7 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(lay.body, format!(r#"{{"id":"{a}","ok":true}}"#));
     let b = id_of(&req("POST", "/api/ideas/branch", "", &token, &format!(r#"{{"from": "{a}"}}"#)).body);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","own":false,"parent":"{a}","rebasing":false,"sections":[],"status":"active","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","missing":0,"name":"{b}","own":false,"parent":"{a}","pull":0,"rebasing":false,"sections":[],"status":"active","top":"""#)), "{tree}");
     for (body, err) in [
         (r#"{"id": "../x", "sections": []}"#, "invalid idea id: ../x"),
         (r#"{"id": "nobranch", "sections": []}"#, "no such idea: nobranch"),
@@ -122,9 +122,9 @@ fn ideas_are_branches_with_worktrees() {
     assert!(!wt.exists());
     assert_eq!(git(&dir, &["rev-parse", &format!("idea/{a}")]), head);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","name":"first try","own":false,"parent":"","rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","worktree":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{a}","kind":"idea","missing":0,"name":"first try","own":false,"parent":"","pull":0,"rebasing":false,"sections":[{{"expanded":false,"interior":"terminal","term":0}},{{"expanded":true,"interior":"ide","term":0}}],"status":"discarded","top":"","tracked":false,"worktree":"""#)), "{tree}");
     // Its child went with it, and still hangs from it.
-    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","name":"{b}","own":false,"parent":"{a}","rebasing":false,"sections":[],"status":"discarded","top":"""#)), "{tree}");
+    assert!(tree.contains(&format!(r#""id":"{b}","kind":"idea","missing":0,"name":"{b}","own":false,"parent":"{a}","pull":0,"rebasing":false,"sections":[],"status":"discarded","top":"""#)), "{tree}");
     let again = req("POST", "/api/ideas/discard", "", &token, &format!(r#"{{"id": "{a}"}}"#));
     assert!(again.body.contains("has no worktree"), "{}", again.body);
     assert_eq!(req("POST", "/api/ideas/restore", "", &token, &format!(r#"{{"id": "{a}"}}"#)).status, 200);
@@ -138,7 +138,7 @@ fn ideas_are_branches_with_worktrees() {
     assert_eq!(req("POST", "/api/ideas/rename", "", &token, r#"{"id": "", "name": "trunk"}"#).status, 200);
     let lay = req("POST", "/api/ideas/layout", "", &token, r#"{"id": "", "sections": [{"interior": "terminal"}]}"#);
     assert_eq!(lay.body, r#"{"id":"","ok":true}"#);
-    assert!(req("GET", "/api/ideas", "", "", "").body.contains(r#""id":"","kind":"head","name":"trunk","parent":null,"sections":[{"expanded":true,"interior":"terminal","term":0}]"#));
+    assert!(req("GET", "/api/ideas", "", "", "").body.contains(r#""id":"","kind":"head","missing":0,"name":"trunk","parent":null,"pull":0,"sections":[{"expanded":true,"interior":"terminal","term":0}]"#));
     assert!(std::fs::read_to_string(common.join("grove/root.toml")).unwrap().contains("name = \"trunk\""));
     for (path, body, err) in [
         ("discard", r#"{"id": "pr@7"}"#, "a pull request isn't discarded: stop viewing it, which discards the ideas on it"),
@@ -155,7 +155,7 @@ fn ideas_are_branches_with_worktrees() {
     // forks from: here HEAD.
     git(&dir, &["branch", "idea/byhand"]);
     let tree = req("GET", "/api/ideas", "", "", "").body;
-    assert!(tree.contains(r#""id":"byhand","kind":"idea","name":"byhand","own":false,"parent":"","rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
+    assert!(tree.contains(r#""id":"byhand","kind":"idea","missing":0,"name":"byhand","own":false,"parent":"","pull":0,"rebasing":false,"sections":[],"status":"discarded","top":"""#), "{tree}");
 
     // Interiors from the repository's manifest: they can replace the IDE's
     // entry, not the terminal's, and add their own after.
@@ -376,7 +376,7 @@ fn agents_branch_from_the_command_line() {
     let (ok, out) = grove(&wt, &[("GROVE_TOKEN", "t")], &["merge", "--json"]);
     assert_eq!((ok, out.split('\n').next().unwrap()), (false, r#"{"error":"merging is left to people: merge in grove's tree (right-click the node), or run grove merge outside grove's terminals; grove rebase gets an idea ready","ok":false}"#));
     let (ok, out) = grove(&wt, &[], &["current", "--json"]);
-    assert!(ok && out.starts_with(&format!(r#"{{"agent":null,"behind":false,"branch":"idea/{a}","#)), "{out}");
+    assert!(ok && out.starts_with(&format!(r#"{{"agent":null,"ahead":0,"behind":false,"branch":"idea/{a}","#)), "{out}");
     let (ok, out) = grove(&wt, &[], &["prs"]);
     assert!(!ok && out.contains("no GitHub remote"), "{out}");
     let (ok, out) = grove(&wt, &[], &["bogus"]);
@@ -594,6 +594,86 @@ fn ideas_with_commits_of_their_own() {
     assert_eq!(head_of(&b, "HEAD~1"), head_of(&a, "HEAD"));
     assert!(own_in(port, "B"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// How each node's work stands with its remote: (dirty, tracked, ahead,
+/// pull) for HEAD, an idea and a pull request, through edits, commits,
+/// pushes and fetches.
+#[test]
+fn work_that_is_only_here() {
+    let dir = repo_named("grove-work-test");
+    let gh = fake_gh("grove-work-test");
+    let origin = gh.join("origin.git");
+    git(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&dir, &["branch", "-M", "main"]);
+    git(&dir, &["branch", "feat"]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&dir, &["push", "-q", "origin", "main", "feat"]);
+    git(&dir, &["branch", "-qD", "feat"]);
+    std::fs::write(gh.join("repo-view"), r#"{"nameWithOwner":"o/r"}"#).unwrap();
+    std::fs::write(gh.join("pr-view-7"), gh_pr(7, "feat", "main", "me", "OPEN")).unwrap();
+    let path = format!("{}:/usr/bin:/bin", gh.join("bin").display());
+    let (_server, port, token) = serve(&dir, &[("PATH", Path::new(&path)), ("FAKE_GH", &gh)]);
+    let work = |id: &str| -> (bool, bool, i64, i64) {
+        let tree: serde_json::Value = serde_json::from_str(&call(port, "GET", "/api/ideas", "", "").1).unwrap();
+        let n = tree["ideas"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap().clone();
+        (n["dirty"].as_bool().unwrap(), n["tracked"].as_bool().unwrap(), n["ahead"].as_i64().unwrap(), n["pull"].as_i64().unwrap())
+    };
+    let commit = |wt: &Path, file: &str| {
+        std::fs::write(wt.join(file), "x\n").unwrap();
+        git(wt, &["add", "."]);
+        git(wt, &["commit", "-qm", file]);
+    };
+
+    // HEAD: no upstream, then one; behind it; and both ahead and behind.
+    assert_eq!(work(""), (false, false, 0, 0));
+    git(&dir, &["branch", "-q", "--set-upstream-to=origin/main"]);
+    assert_eq!(work(""), (false, true, 0, 0));
+    commit(&dir, "one");
+    assert_eq!(work(""), (false, true, 1, 0));
+    git(&dir, &["push", "-q"]);
+    git(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert_eq!(work(""), (false, true, 0, 1));
+    commit(&dir, "other");
+    assert_eq!(work(""), (false, true, 1, 1));
+    // An upstream that's gone is none.
+    git(&dir, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_eq!(work(""), (false, false, 0, 0));
+
+    // An idea: a new file counts, a staged one too; its worktree alone.
+    let a = id_of(&call(port, "POST", "/api/ideas/branch", &token, r#"{"from": "", "name": "A"}"#).1);
+    let wa = dir.join(".git/grove/worktrees").join(&a);
+    assert_eq!(work(&a), (false, false, 0, 0));
+    std::fs::write(wa.join("new"), "x\n").unwrap();
+    assert_eq!(work(&a), (true, false, 0, 0));
+    assert!(!work("").0);
+    git(&wa, &["add", "."]);
+    assert_eq!(work(&a), (true, false, 0, 0));
+    git(&wa, &["commit", "-qm", "new"]);
+    assert_eq!(work(&a), (false, false, 0, 0));
+    // Pushed by hand, it has a remote.
+    git(&wa, &["push", "-qu", "origin", "HEAD"]);
+    assert_eq!(work(&a), (false, true, 0, 0));
+
+    // A pull request: a changed file, a commit, and pushed.
+    let r = call(port, "POST", "/api/prs/view", &token, r#"{"number": 7}"#).1;
+    assert_eq!(r, r#"{"id":"pr@7","ok":true}"#);
+    let w7 = dir.join(".git/grove/worktrees/pr@7");
+    assert_eq!(work("pr@7"), (false, true, 0, 0));
+    commit(&w7, "seven");
+    std::fs::write(w7.join("seven"), "changed\n").unwrap();
+    assert_eq!(work("pr@7"), (true, true, 1, 0));
+    git(&w7, &["checkout", "-q", "seven"]);
+    git(&w7, &["push", "-q"]);
+    assert_eq!(work("pr@7"), (false, true, 0, 0));
+    // Reset to before a commit it pushed, it's missing one, to pull or not.
+    git(&w7, &["reset", "-q", "--hard", "HEAD~1"]);
+    let tree: serde_json::Value = serde_json::from_str(&call(port, "GET", "/api/ideas", "", "").1).unwrap();
+    let n = tree["ideas"].as_array().unwrap().iter().find(|n| n["id"] == "pr@7").unwrap();
+    assert_eq!((n["ahead"].as_i64(), n["missing"].as_i64()), (Some(0), Some(1)));
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&gh);
 }
 
 #[test]
@@ -895,7 +975,7 @@ fn pins_move_over_to_head() {
     // v1's worktree with it, and dev's ideas hang from the node they fork
     // from, HEAD.
     let tree = call(port, "GET", "/api/ideas", "", "").1;
-    assert!(tree.contains(&format!(r#""head":"{head}","id":"","kind":"head","name":"trunk","parent":null,"sections":[{{"expanded":false,"interior":"terminal","term":0}}]"#)), "{tree}");
+    assert!(tree.contains(&format!(r#""head":"{head}","id":"","kind":"head","missing":0,"name":"trunk","parent":null,"pull":0,"sections":[{{"expanded":false,"interior":"terminal","term":0}}]"#)), "{tree}");
     assert_eq!(idea_in(port, "old"), ("active".into(), false, false, String::new(), "".into()));
     assert_eq!(idea_in(port, "ondev").4, "");
     assert_eq!(idea_in(port, "kid").4, "ondev");
@@ -996,7 +1076,7 @@ fn viewing_pull_requests() {
     assert_eq!(&log[before.len()..], "pr-view-7 pr view 7 --json number,title,author,headRefName,baseRefName,isDraft,state,reviewDecision,statusCheckRollup,mergeable,updatedAt,url,isCrossRepository\n");
     let tree = call(port, "GET", "/api/ideas", "", "").1;
     assert!(tree.contains(r#""author":"alice","base":"main","basePr":0,"#), "{tree}");
-    assert!(tree.contains(r#""id":"pr@7","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"PR 7","number":7,"parent":"","#), "{tree}");
+    assert!(tree.contains(r#""id":"pr@7","kind":"pr","loose":false,"mergeable":"MERGEABLE","missing":0,"name":"PR 7","number":7,"parent":"","#), "{tree}");
     let nodes: serde_json::Value = serde_json::from_str(&tree).unwrap();
     let sections = |id: &str| nodes["ideas"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap()["sections"].as_array().unwrap().len();
     assert_eq!((sections(""), sections("pr@7")), (1, 0), "{tree}");
@@ -1145,7 +1225,7 @@ fn opening_and_merging_pull_requests() {
     assert_eq!(git(&dir, &["ls-remote", "--heads", "origin", "try-a-cache"]).len() > 0, true);
     assert!(!common.join(format!("grove/ideas/{a}.toml")).exists());
     let tree = call(port, "GET", "/api/ideas", "", "").1;
-    assert!(tree.contains(r#""id":"pr@9","kind":"pr","loose":false,"mergeable":"MERGEABLE","name":"Try a cache","number":9,"parent":"""#), "{tree}");
+    assert!(tree.contains(r#""id":"pr@9","kind":"pr","loose":false,"mergeable":"MERGEABLE","missing":0,"name":"Try a cache","number":9,"parent":"""#), "{tree}");
     assert!(!tree.contains(&format!(r#""id":"{a}""#)), "{tree}");
     assert_eq!(idea_in(port, "kid").4, "pr@9");
 
@@ -1844,6 +1924,23 @@ fn map_layout() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// The form and the words a node's circle and tooltip give its work, by its
+/// changes, its commits and its remote. grove_work.js checks it with node;
+/// without node the test says so and passes.
+#[test]
+fn node_work() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let page = here.join("../web/grove.html");
+    let out = match Command::new("node").arg(here.join("tests/grove_work.js")).arg(&page).output() {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("node_work: skipped, no node ({e})");
+            return;
+        }
+    };
+    assert!(out.status.success(), "grove_work.js:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
 /// What the page adopts into a view built before grove added to the idea's

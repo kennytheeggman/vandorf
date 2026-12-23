@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -151,6 +151,28 @@ fn rebasing(path: &str) -> Option<String> {
         let name = name.trim_end();
         name.starts_with("refs/heads/").then(|| name.to_string())
     })
+}
+
+/// Which of dirs, worktrees, have changes that aren't committed (`git status
+/// --porcelain` says anything, as Idleness asks; one it can't be asked of has
+/// none), several asked at once. It takes no locks (--no-optional-locks), so
+/// it's never in the way of the git an agent runs there.
+pub fn dirty(dirs: List<Str>) -> Result<Map<Str, bool>, String> {
+    const AT_ONCE: usize = 6;
+    let next = AtomicUsize::new(0);
+    let found = Mutex::new(vec![]);
+    std::thread::scope(|t| {
+        for _ in 0..AT_ONCE.min(dirs.len()) {
+            t.spawn(|| {
+                while let Some(d) = dirs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let out = run_git(d, &["--no-optional-locks", "status", "--porcelain"]);
+                    let changed = out.is_ok_and(|o| !o.is_empty());
+                    found.lock().unwrap().push((d.clone(), changed));
+                }
+            });
+        }
+    });
+    Ok(found.into_inner().unwrap().into_iter().collect())
 }
 
 /// Runs gh (GitHub's command line) in dir with args, never prompting,
