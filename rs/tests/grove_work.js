@@ -51,6 +51,7 @@ for (const [what, n, want] of [
   ['working', { status: 'active', agent: { state: 'working' } }, true],
   ['working on a conflict', { status: 'active', agent: { state: 'working' }, follow: { state: 'conflict' } }, true],
   ['done', { status: 'active', agent: { state: 'done' } }, false],
+  ['waiting on a background job', { status: 'active', agent: { state: 'waiting' } }, false],
   ['no agent', { status: 'active', agent: null }, false],
   ['discarded', { status: 'discarded', agent: { state: 'working' } }, false],
 ]) if (busy(n) !== want){ failed++; console.error('FAIL: busy, ' + what); }

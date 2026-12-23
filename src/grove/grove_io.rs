@@ -748,8 +748,8 @@ fn statuses_map() -> &'static Mutex<HashMap<String, AgentStatus>> {
     ST.get_or_init(Default::default)
 }
 
-/// Keeps what an agent says of an idea (state working, attention or
-/// done; "" forgets it), unseen, for as long as grove runs. Gives how many ideas
+/// Keeps what an agent says of an idea (state working, waiting,
+/// attention or done; "" forgets it), unseen, for as long as grove runs. Gives how many ideas
 /// have a status.
 pub fn set_status(id: Str, state: Str, message: Str) -> Result<i64, String> {
     static REPORTS: AtomicI64 = AtomicI64::new(1);

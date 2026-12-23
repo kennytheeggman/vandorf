@@ -119,12 +119,16 @@ interface Acp {
 	// The ids (as JSON text) of a session's permission requests still waiting
 	// for an answer.
 	func Asking(key: string, session: string): []string = "acp_io.rs:asking";
-	// Whether a prompt turn is running in worktree, on any agent's process,
-	// shared or its own: a session/prompt sent (or queued) for a session of
-	// worktree's that the agent hasn't answered, however long ago, and whatever
-	// it waits for (a permission request's answer, say). A process that has
+	// Whether a turn or a background job is running in worktree, on any agent's process, shared or
+	// its own: a session/prompt sent (or queued) for a session of worktree's
+	// that the agent hasn't answered, however long ago, and whatever it waits
+	// for (a permission request's answer, say), or a turn the agent started by
+	// itself, or a background job, that it says is running. A process that has
 	// exited runs none.
 	func Turning(worktree: string): bool = "acp_io.rs:turning";
+	// Whether all that Turning finds in worktree is background jobs, for
+	// saying what's waited for.
+	func OnlyJobs(worktree: string): bool = "acp_io.rs:only_jobs";
 	// Reads a text file at path, absolute and inside root once symlinks are
 	// resolved.
 	func ReadText(root: string, path: string): Res<string> = "acp_io.rs:read_text";
@@ -181,8 +185,11 @@ func RpcNotice(method: string, params: string): string = "bridge_leaf.rs:rpc_not
 // request's line (from 1) and limit ask for, all of them without.
 func ReadResult(req: string, text: string): string = "bridge_leaf.rs:read_result";
 // initialize's params: ACP version 1, and the client's capabilities: files
-// read and written (fs), no terminals, and compactions told as updates of
-// their own (session.compaction), not as messages.
+// read and written (fs), no terminals, compactions told as updates of their
+// own (session.compaction), not as messages, and the turns the agent starts
+// by itself and its background jobs told as async_task_* updates: JetBrains'
+// AIR extension (asyncTasks), which Claude's and Codex's adapters have, until
+// ACP v2 has them as its own.
 func InitializeParams(n: int): string = "bridge_leaf.rs:initialize_params";
 // Why initialize's result can't be worked with (another protocol version),
 // or "".
@@ -199,9 +206,12 @@ func CanClose(init: string): bool = "bridge_leaf.rs:can_close";
 func ListParams(cwd: string): string = "bridge_leaf.rs:list_params";
 // The title session/list's result gives a session, or "".
 func TitleIn(list: string, session: string): string = "bridge_leaf.rs:title_in";
-// session/new's params: the worktree as cwd, no MCP servers.
+// session/new's params: the worktree as cwd, no MCP servers, and for
+// Claude's agent, no suggestions of a next prompt: it makes them for clients
+// of the AIR extension, at a request a turn, and grove shows none.
 func NewSessionParams(cwd: string): string = "bridge_leaf.rs:new_session_params";
-// session/load's params: the session, the worktree as cwd, no MCP servers.
+// session/load's params: the session, the worktree as cwd, no MCP servers,
+// and no suggestions, as for a new one (NewSessionParams).
 func LoadSessionParams(cwd: string, session: string): string = "bridge_leaf.rs:load_session_params";
 // session/prompt's params from the page's request (JSON text): its
 // "prompt", ACP content blocks (text, image, resource, resource_link; any
@@ -261,7 +271,7 @@ proc AcpRouteAll(s: { key: string, root: string, idea: string, out: []Routed, i:
 }
 
 // Routes one message: to the agent (Acp.Write); a grove event (a status, on
-// the idea's node, or its last turn having ended, which may free the idea to
+// the idea's node, or its last turn or background job having ended, which may free the idea to
 // be rebased: Freed, on a thread of its own, so the pump doesn't wait for
 // the queue); or for the page, which grove answers itself for
 // fs/* (inside the worktree, root) and the requests it doesn't serve, and

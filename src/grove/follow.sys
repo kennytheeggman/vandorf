@@ -5,11 +5,11 @@
 // moved in a queue, run outwards along the tree, parents first
 // (Propagate). There are no checks on a timer: only events queue ideas.
 //
-// An idea is rebased only while it's idle (Idleness): no agent's turn is
-// running there (Acp.Turning), its worktree has no changes that aren't
+// An idea is rebased only while it's idle (Idleness): no agent's turn
+// or background job is running there (Acp.Turning), its worktree has no changes that aren't
 // committed, and no rebase or merge is going on there. One that isn't
 // waits, its subtree with it, until an event frees it: its agent's turn
-// ending (Freed), or the minute's refresh finding it clean. Nothing is
+// or job ending (Freed), or the minute's refresh finding it clean. Nothing is
 // stashed. A conflict takes the idea and its subtree out of the queue, its
 // siblings carrying on, and is remembered by the heads it was found
 // between (its parent's and its own), so it isn't tried again until one of
@@ -330,8 +330,9 @@ proc Step(s: { repo: Repo, xs: []Idea, i: int, m: map[string]Standing }): []Idea
 
 // Why an idea isn't idle, in words, or "" if it is: a rebase or a merge is
 // going on in its worktree (dir), it has changes there that aren't
-// committed, or an agent's turn is running there, whatever its node's status
-// says: one waiting for a permission shows attention, say.
+// committed, or an agent's turn, prompted or its own, or a background job of
+// its is running there, whatever its node's status says: one waiting for a
+// permission shows attention, say.
 proc Idleness(s: { repo: Repo, id: string, dir: string }): string {
 	Idleness -> Grove.Git(dir = this.s.dir, args = ["symbolic-ref", "--quiet", "HEAD"]) as Attached;
 	Attached switch {
@@ -350,8 +351,12 @@ proc Idleness(s: { repo: Repo, id: string, dir: string }): string {
 		Err(e) -> id("waiting: " + e.msg)
 	};
 	Acp.Turning switch {
-		(this) -> id("waiting for the agent to finish"),
+		(this) -> Acp.OnlyJobs(worktree = Idleness.s.dir),
 		else -> id("")
+	};
+	Acp.OnlyJobs switch {
+		(this) -> id("waiting for the agent's background job to finish"),
+		else -> id("waiting for the agent to finish")
 	};
 }
 
@@ -519,8 +524,8 @@ proc RebaseFailed(s: { repo: Repo, id: string }): int {
 	Propagate -> id(this);
 }
 
-// After an agent's last turn in an idea ended: runs the queue if the idea
-// (its worktree dir) waits, unless another agent's turn runs there still, and
+// After an agent's last turn or background job in an idea ended: runs the queue if the idea
+// (its worktree dir) waits, unless another agent's runs there still, and
 // counts a change. One only queued counts too: a run going on now may have
 // found it busy just before. Gives how many ideas the run looked at (0
 // without one, or when it was left to another).

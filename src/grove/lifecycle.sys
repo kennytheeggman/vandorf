@@ -17,7 +17,8 @@
 // that's busy waits in the queue, and one that conflicts is left as it was
 // (follow.sys). A detached HEAD has no branch to merge into.
 
-// What an agent last said of its idea: state is working, attention or done.
+// What an agent last said of its idea: state is working, waiting (on a
+// background job), attention or done.
 // seen: whether a person has shown the idea since it reported done or attention.
 // Any new status unsets it.
 type AgentStatus = { state: string, message: string, seen: bool, report: int };
@@ -33,8 +34,8 @@ func Subtree(xs: []Idea, id: string): []Idea = "grove_leaf.rs:subtree";
 func ChildrenOf(xs: []Idea, id: string): []Idea = "grove_leaf.rs:children_of";
 // The ideas of xs, those whose parent is from given to instead.
 func WithParents(xs: []Idea, from: string, to: string): []Idea = "grove_leaf.rs:with_parents";
-// Whether state is one an agent can report: working, attention, done, or
-// "" (none).
+// Whether state is one an agent can report: working, waiting (on a
+// background job), attention, done, or "" (none).
 func ValidState(state: string): bool = "grove_leaf.rs:valid_state";
 // What a merge says it did: the idea merged, what it was merged into (and
 // whether that's a pull request, whose branch then has commits to push),
