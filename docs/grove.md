@@ -690,6 +690,12 @@ agent's name.
   in the tool call. Otherwise grove enforces only what it does already:
   the agent has `$GROVE_TOKEN`, so it can't merge, discard or `unview
   --yes`.
+- **The note.** An agent that takes additions to its system prompt, and says so
+  (`sessionCapabilities.systemPrompt`, as Claude's does), is told with each
+  session that it's in one of grove's ideas and to run `"$GROVE_BIN" help
+  agents` before handing work out. Its own system prompt stays as it is
+  (`mode: append`). An agent that doesn't say so isn't told: grove never adds
+  to your prompts.
 - **Status.** The bridge sets the node's status, from the messages it
   passes on, and nothing else says what an agent is doing:
   **working** while a turn runs, **attention** on a permission request, an
@@ -795,6 +801,7 @@ grove push                          # this pull request's branch
 grove merge '#42' --method squash   # people only
 grove discard <idea>                # people only
 grove help
+grove help agents                   # the guide for agents
 ```
 
 Each command runs in the node whose worktree it's in: HEAD in the
@@ -1002,10 +1009,14 @@ branch}`, `/api/prs/open {id, branch, title, body, draft}`,
 `/api/prs/push {id}`, `/api/prs/pull {id}`, and `/api/prefs {key,
 value}`.
 
-To have Claude use these on its own, tell it in a `CLAUDE.md`, for example:
-"If `$GROVE_URL` is set, you're in a grove idea: see `"$GROVE_BIN" help`,
-and branch with `"$GROVE_BIN" branch <name> --acp --prompt "<prompt>"` to
-try an alternative in parallel."
+**`grove help agents`** prints a guide for agents: handing work out to ideas,
+waiting for it in the background, reading what came of it, and what's left to
+people. It's built into grove, so there's nothing to install or commit in a
+repository whose other contributors may not use grove. grove tells the agents
+it starts to read it, if they let it
+([Agents over ACP](#agents-over-acp)). For others, say it in your own
+instructions, for example in a `CLAUDE.md`: "If `$GROVE_URL` is set, you're in
+a grove idea: run `"$GROVE_BIN" help agents` before handing work out."
 
 ## Not yet
 

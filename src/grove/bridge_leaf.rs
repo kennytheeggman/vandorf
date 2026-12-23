@@ -226,19 +226,40 @@ fn session_meta() -> Value {
     json!({ "claudeCode": { "options": { "promptSuggestions": false } } })
 }
 
+/// What grove tells an agent about where it is, added to its system prompt.
+const NOTE: &str = "You were started by grove, which keeps this repository's work as a tree of \
+ideas, each a git branch with a worktree of its own; you're in one of them, the worktree you were \
+started in. Before handing work to another agent, waiting for one or reading its result, branching, \
+or opening a pull request, run `\"$GROVE_BIN\" help agents`, which says how.";
+
+/// Adds NOTE to a session's params, if the agent takes additions to its
+/// system prompt; otherwise it isn't told.
+fn with_note(mut params: Value, init: &str) -> Value {
+    if parse(init)["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_object() {
+        params["systemPrompt"] =
+            json!({ "mode": "append", "content": [{ "type": "text", "text": NOTE }] });
+    }
+    params
+}
+
 /// session/new's params: the worktree as cwd, no MCP servers, and for
 /// Claude's agent, no suggestions of a next prompt: it makes them for clients
-/// of the AIR extension, at a request a turn, and grove shows none.
-pub fn new_session_params(cwd: Str) -> Result<Str, String> {
-    to_text(json!({ "cwd": &*cwd, "mcpServers": [], "_meta": session_meta() }))
+/// of the AIR extension, at a request a turn, and grove shows none. If
+/// initialize's result says the agent takes additions to its system prompt
+/// (sessionCapabilities.systemPrompt), also a note that it's in grove and how
+/// to read the guide for agents.
+pub fn new_session_params(cwd: Str, init: Str) -> Result<Str, String> {
+    let params = json!({ "cwd": &*cwd, "mcpServers": [], "_meta": session_meta() });
+    to_text(with_note(params, &init))
 }
 
 /// session/load's params: the session, the worktree as cwd, no MCP servers,
-/// and no suggestions, as for a new one (NewSessionParams).
-pub fn load_session_params(cwd: Str, session: Str) -> Result<Str, String> {
-    to_text(json!({
+/// and the rest as for a new one (NewSessionParams).
+pub fn load_session_params(cwd: Str, session: Str, init: Str) -> Result<Str, String> {
+    let params = json!({
         "sessionId": &*session, "cwd": &*cwd, "mcpServers": [], "_meta": session_meta()
-    }))
+    });
+    to_text(with_note(params, &init))
 }
 
 /// session/prompt's params from the page's request (JSON text): its

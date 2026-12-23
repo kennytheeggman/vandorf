@@ -2074,7 +2074,9 @@ fn terminals_are_their_own_worktrees() {
 /// <dir>/say, a message a line, or exits at a line `exit`).
 ///
 /// session/close ends the session's turn and what it ran, unless there's a
-/// <dir>/no-close, when it doesn't offer it. In a worktree with a file
+/// <dir>/no-close, when it doesn't offer it; with a <dir>/system-prompt it
+/// says it takes additions to its system prompt. The last session/new's and
+/// session/load's params go to <dir>/new-params and <dir>/load-params. In a worktree with a file
 /// `early`, session/new is answered only after an update and a file read
 /// for the new session; the read's answer goes to <dir>/early-answer.
 #[test]
@@ -2129,12 +2131,16 @@ fn fake_acp_agent() {
                 // Without it, Claude's replays a compaction as a user message.
                 assert!(params["clientCapabilities"]["session"]["compaction"].is_object());
                 assert_eq!(params["clientCapabilities"]["_meta"]["jetbrains"]["air"], json!({"version": 1, "capabilities": ["asyncTasks"]}));
-                let can = if dir.join("no-close").exists() { json!({"list": {}}) } else { json!({"list": {}, "close": {}}) };
+                let mut can = if dir.join("no-close").exists() { json!({"list": {}}) } else { json!({"list": {}, "close": {}}) };
+                if dir.join("system-prompt").exists() {
+                    can["systemPrompt"] = json!({"mode": {"override": {}}});
+                }
                 std::fs::write(dir.join("cwd"), std::env::current_dir().unwrap().display().to_string()).unwrap();
                 reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": can, "promptCapabilities": {"image": true, "embeddedContext": true}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
             }
             "session/new" => {
                 assert_eq!(params["_meta"]["claudeCode"]["options"]["promptSuggestions"], false);
+                std::fs::write(dir.join("new-params"), params.to_string()).unwrap();
                 sessions += 1;
                 let sid = format!("s{sessions}-{}", std::process::id());
                 std::fs::write(dir.join(format!("{sid}.jsonl")), "").unwrap();
@@ -2147,6 +2153,7 @@ fn fake_acp_agent() {
                 reply(json!({"sessionId": sid, "modes": modes, "configOptions": options("small")}))
             }
             "session/load" => {
+                std::fs::write(dir.join("load-params"), params.to_string()).unwrap();
                 let sid = params["sessionId"].as_str().unwrap();
                 let Ok(chat) = std::fs::read_to_string(dir.join(format!("{sid}.jsonl"))) else {
                     send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": format!("no session {sid}")}}));
@@ -3789,4 +3796,61 @@ fn an_agent_goes_with_its_idea_into_a_pull_request() {
     assert_eq!(run(&["prompt", "#9", "hello pr"]).0, 0);
     assert_eq!(run(&["wait", "#9", "--timeout", "20"]).0, 0);
     assert_eq!(run(&["chat", "#9"]).1.trim(), "hi: hello pr");
+}
+
+// The guide for agents: printed anywhere, with no grove and no repository.
+// Every command and flag it names is in grove's usage.
+#[test]
+fn the_guide_for_agents_is_built_in() {
+    let anywhere = std::env::temp_dir();
+    let (ok, guide) = grove(&anywhere, &[], &["help", "agents"]);
+    assert!(ok && guide.starts_with("# grove, for agents\n"), "{guide}");
+    let help = grove(&anywhere, &[], &["help"]).1;
+    assert!(help.contains("help [agents]"));
+    for part in guide.split("\"$GROVE_BIN\"").skip(1) {
+        let line = part.split(['\n', '`']).next().unwrap();
+        for word in line.split_whitespace().filter(|w| *w != "<command>").take(1).chain(line.split_whitespace().filter(|w| w.starts_with("--"))) {
+            assert!(help.contains(word.trim_end_matches(')')), "{word} in {line}");
+        }
+    }
+    let (code, _, e) = grove_code(&anywhere, &[], &["help", "me"]);
+    assert!(code == 1 && e.contains("no help on me, only on agents"), "{e}");
+}
+
+// An agent that says it takes additions to its system prompt is told it's in
+// grove, in each session, new or loaded; one that doesn't say so isn't, and
+// neither's prompts are touched.
+#[test]
+fn agents_that_take_a_system_prompt_are_told_where_they_are() {
+    for takes in [true, false] {
+        let dir = repo_named(&format!("grove-note-{takes}-test"));
+        let fake = fake_agents(&dir.join(".git"), &["fake"]);
+        if takes {
+            std::fs::write(fake.join("system-prompt"), "").unwrap();
+        }
+        let params = |file: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(fake.join(file)).unwrap()).unwrap() };
+        let told = |p: serde_json::Value| {
+            if !takes {
+                return assert!(p.get("systemPrompt").is_none(), "{p}");
+            }
+            assert_eq!((&p["systemPrompt"]["mode"], &p["systemPrompt"]["content"][0]["type"]), (&"append".into(), &"text".into()), "{p}");
+            assert!(p["systemPrompt"]["content"][0]["text"].as_str().unwrap().contains("`\"$GROVE_BIN\" help agents`"), "{p}");
+        };
+        let (server, port, token) = serve(&dir, &[]);
+        let (url, agent) = agent_env(&dir, port, &token);
+        let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+        let a = id_of(&grove_code(&dir, &env, &["branch", "a", "--agent", "fake", "--prompt", "hello", "--json"]).1);
+        assert_eq!(grove_code(&dir, &env, &["wait", &a, "--timeout", "20"]).0, 0);
+        told(params("new-params"));
+        assert_eq!(grove_code(&dir, &env, &["chat", &a, "--all"]).1.trim(), "> hello\n\nhi: hello");
+        drop(server);
+
+        let (server, port, token) = serve(&dir, &[]);
+        let (url, agent) = agent_env(&dir, port, &token);
+        let env = [("GROVE_URL", url.as_str()), ("GROVE_TOKEN", agent.as_str())];
+        assert_eq!(grove_code(&dir, &env, &["chat", &a]).1.trim(), "hi: hello");
+        told(params("load-params"));
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

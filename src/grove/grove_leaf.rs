@@ -1114,7 +1114,8 @@ Pull requests (with gh, https://cli.github.com, logged in):
   push, pull                 pushes this pull request's branch (forcing,
                              with a lease, after a rebase), or pulls it,
                              fast-forward only
-  help                       this
+  help [agents]              this, or the guide for agents: handing work out
+                             to other ideas, waiting for it and collecting it
 
 Agents (anything run with $GROVE_TOKEN set, as in grove's terminals) can't
 merge, discard, or unview --yes: those are left to people. Each command
@@ -1126,7 +1127,7 @@ and bash's startup files), and $GROVE_BIN, grove's own executable: scripts
 and agents can run \"$GROVE_BIN\" branch ... wherever PATH has been reset.";
 
 /// Reads grove's command line: a command first (help for -h, --help or
-/// none), then its arguments and flags, as `--flag value` or `--flag=value`;
+/// none; its one argument can only be `agents`), then its arguments and flags, as `--flag value` or `--flag=value`;
 /// a bare #<number> names the node (as --idea does) for commands but view
 /// and unview, whose argument is the number. err says what's wrong, for an
 /// unknown command or flag or the wrong number of arguments. status, which is
@@ -1157,7 +1158,16 @@ pub fn parse_cli(argv: List<Str>) -> Result<CliArgs, String> {
     };
     let mut it = argv.iter().map(|x| x.to_string());
     match it.next().as_deref() {
-        None | Some("-h" | "--help" | "help") => return Ok(a),
+        None | Some("-h" | "--help") => return Ok(a),
+        Some("help") => {
+            // `help <topic>`: agents is the only one.
+            match it.next().as_deref() {
+                None | Some("-h" | "--help" | "help") => {}
+                Some("agents") => a.args = vec![s("agents")].into(),
+                Some(x) => a.err = format!("no help on {x}, only on agents").into(),
+            }
+            return Ok(a);
+        }
         Some(c) => a.cmd = s(c),
     }
     if &*a.cmd == "status" {
@@ -1520,6 +1530,11 @@ pub fn only_viewed(rows: Json) -> Result<Json, String> {
 /// grove's usage, for `grove help`.
 pub fn cli_usage(_n: i64) -> Result<Str, String> {
     Ok(s(USAGE))
+}
+
+/// The guide for agents, for `grove help agents`.
+pub fn agents_guide(_n: i64) -> Result<Str, String> {
+    Ok(s(include_str!("agents_guide.md")))
 }
 
 /// Fails with msg, which grove prints as its error.

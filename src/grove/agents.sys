@@ -24,7 +24,7 @@ type CliArgs = { cmd: string, args: []string, from: string, has_from: bool, idea
 type Said = { text: string, json: Json };
 
 // Reads grove's command line: a command first (help for -h, --help or
-// none), then its arguments and flags, as `--flag value` or `--flag=value`;
+// none; its one argument can only be `agents`), then its arguments and flags, as `--flag value` or `--flag=value`;
 // a bare #<number> names the node (as --idea does) for commands but view
 // and unview, whose argument is the number. err says what's wrong, for an
 // unknown command or flag or the wrong number of arguments. status, which is
@@ -61,6 +61,8 @@ func OnlyViewed(rows: Json): Json = "grove_leaf.rs:only_viewed";
 func RowsText(rows: Json): string = "prs_leaf.rs:rows_text";
 // grove's usage, for `grove help`.
 func CliUsage(n: int): string = "grove_leaf.rs:cli_usage";
+// The guide for agents, for `grove help agents`.
+func AgentsGuide(n: int): string = "grove_leaf.rs:agents_guide";
 // Prints nothing: what a command that succeeds quietly gives.
 func Silent(n: int): void = "grove_leaf.rs:silent";
 // Fails with msg, which grove prints as its error.
@@ -370,6 +372,7 @@ proc GroveCli(argv: []string): void {
 	GroveCli -> id(ParseCli(argv = this.argv)) as A;
 	A switch {
 		(this.err != "") -> CliErrorJson(s = { a = this, msg = this.err + " (see grove help)" }) as Bad,
+		(this.cmd == "help" && this.args.len > 0) -> Console.Out(text = AgentsGuide(n = 0)) as Guide,
 		(this.cmd == "help") -> Console.Out(text = CliUsage(n = 0)) as Help,
 		(this.cmd == "status" && this.json) -> Console.Out(text = Compact(j = Obj([{ key = "message", value = Str("grove status is deprecated: it does nothing") }, { key = "ok", value = Bool(true) }]))) as StatusJson,
 		(this.cmd == "status") -> Silent(n = 0) as StatusQuiet,
