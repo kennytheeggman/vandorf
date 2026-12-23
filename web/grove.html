@@ -9,7 +9,9 @@
 /* grove: the idea tree (the exterior, left) and the shown idea's interiors
    as stacked sections (the interior, right). */
 body{ background:var(--app) }
-:root{ --seen:color-mix(in srgb, var(--accent) 55%, var(--mut)) }
+:root{ --seen:color-mix(in srgb, var(--accent) 55%, var(--mut)); --draft:#7fb0f7 }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --draft:#b3d3ff } }
+:root[data-theme="dark"]{ --draft:#b3d3ff }
 #app{ display:flex; height:100% }
 
 /* ---- The exterior: the idea tree ---- */
@@ -41,46 +43,55 @@ body{ background:var(--app) }
 .e.loose{ stroke-dasharray:5 4 }
 .n{ cursor:pointer }
 .n .hit{ fill:transparent }
-.n .dot{ fill:var(--bar); stroke:var(--mut); stroke-width:1.6; transition:fill .25s, stroke .25s, opacity .25s }
-/* An idea with commits its parent doesn't have: filled with its outline's
-   gray. Any state's own colour, below, wins. */
-.n.own .dot{ fill:var(--mut) }
-.n .halo, .n .spin, .n .crown, .n .arc{ transform-box:fill-box; transform-origin:center }
+/* A node's circle: its form says how its work stands with git (workOf), its
+   colour (--c) everything else, never changing the form. The outline (dot)
+   is always there; inside it the core is nothing (the same as its parent), a
+   solid centre with a gap around it (work that's only here), all of it (in
+   sync with the remote), or a ring (behind the remote). */
+.n{ --c:var(--mut) }
+.n .dot{ fill:var(--bar); stroke:var(--c); stroke-width:1.6; transition:stroke .25s }
+.n .core{ fill:none; stroke:none; stroke-width:1.3; transition:fill .25s, stroke .25s }
+.n.w-local .core, .n.w-synced .core{ fill:var(--c) }
+.n.w-behind .core{ stroke:var(--c) }
+.n .halo, .n .sel, .n .spin, .n .crown, .n .arc{ transform-box:fill-box; transform-origin:center }
 .n .halo{ fill:var(--accent); opacity:0; transition:opacity .25s }
 .n .spin{ fill:none; stroke:var(--accent); stroke-width:1.8; stroke-linecap:round; stroke-dasharray:13 44; opacity:0; transition:opacity .25s }
 .n .crown{ fill:none; stroke:var(--ink); stroke-width:1; opacity:.55; transition:transform .25s cubic-bezier(.2,.8,.2,1), stroke .25s, opacity .25s }
 .n:hover .dot{ stroke:var(--ink) }
-.n.on .dot{ fill:var(--accent); stroke:var(--accent) }
-.n.on .halo{ opacity:.18 }
+/* The shown node: a halo of its own, so a pulse (below) doesn't hide it. */
+.n .sel{ fill:var(--accent); opacity:0; transition:opacity .25s }
+.n.on .sel{ opacity:.34 }
 /* HEAD: the large blue node with a ring, in the middle. */
-.n.head .dot{ fill:var(--accent); stroke:var(--accent) }
+.n.head{ --c:var(--accent) }
 .n.head:hover .crown, .n.head.on .crown{ stroke:var(--accent); opacity:1; transform:scale(1.2) }
 /* A viewed pull request: a blue node with an outer arc for its checks
    (green passing, red failing, amber pending, none without checks); a
-   draft's is hollow and dashed. */
-.n.pr .dot{ fill:var(--accent); stroke:var(--accent) }
-.n.pr.draft .dot{ fill:var(--bar); stroke-dasharray:2 2 }
+   draft's is a paler blue. */
+.n.pr{ --c:var(--accent) }
+.n.draft{ --c:var(--draft) }
 .n .arc{ fill:none; stroke-width:2.2; stroke:none; transition:stroke .25s, transform .25s cubic-bezier(.2,.8,.2,1) }
 .n .arc.passing{ stroke:var(--ok) } .n .arc.failing{ stroke:var(--err) } .n .arc.pending{ stroke:var(--dirty) }
 .n.pr:hover .arc, .n.pr.on .arc{ transform:scale(1.15) }
-.n.done .dot{ fill:var(--ok); stroke:var(--ok) }
+.n.done{ --c:var(--ok) }
 /* Needed attention, and someone has shown it since: a quieter blue. (Done
    and shown since is 'cleared', drawn as idle, so only the done ideas no
    one has looked at yet stand out, in green.) */
-.n.seen .dot{ fill:var(--seen); stroke:var(--seen) }
-.n.att .dot{ fill:var(--dirty); stroke:var(--dirty) }
+.n.seen{ --c:var(--seen) }
+.n.att{ --c:var(--dirty) }
 .n.att .halo{ fill:var(--dirty); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
 /* A conflict with its parent (or HEAD diverged from its upstream), or a
    pull request to pull or to rebase by hand: red, a quieter red once someone has shown it. HEAD waiting to fast-forward: a
    yellow ring. */
-.n.conflict .dot, .n.head.conflict .dot{ fill:var(--err); stroke:var(--err) }
+.n.conflict{ --c:var(--err) }
 .n.conflict .halo{ fill:var(--err); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
-.n.conflict.quiet .dot{ opacity:.55 }
+.n.conflict.quiet{ --c:color-mix(in srgb, var(--err) 55%, var(--bar)) }
 .n.conflict.quiet .halo{ animation:none; opacity:0 }
 .n.head.waiting .crown{ stroke:var(--dirty); opacity:1 }
 .n.working .spin{ opacity:1; animation:spin 1.1s linear infinite }
-.n.gone .dot{ fill:var(--bar); stroke-dasharray:2 2; opacity:.45 }
-.n.merged .dot{ fill:var(--bar); stroke:var(--ok); opacity:.7 }
+/* Faded by colour, not opacity, so the edge doesn't show through. */
+.n.gone{ --c:color-mix(in srgb, var(--mut) 45%, var(--bar)) }
+.n.gone .dot{ stroke-dasharray:2 2 }
+.n.merged{ --c:color-mix(in srgb, var(--ok) 70%, var(--bar)) }
 @keyframes spin{ to{ transform:rotate(360deg) } }
 @keyframes pulse{ 0%{ opacity:.5; transform:scale(.55) } 100%{ opacity:0; transform:scale(1.7) } }
 @media (prefers-reduced-motion: reduce){ .n.working .spin{ animation-duration:4s } .n.att .halo, .n.conflict .halo{ animation:none; opacity:.25 } }
@@ -99,6 +110,7 @@ body{ background:var(--app) }
 #tip .t-state.working i{ background:var(--accent) } #tip .t-state.att i{ background:var(--dirty) } #tip .t-state.done i{ background:var(--ok) } #tip .t-state.seen i{ background:var(--seen) }
 #tip .t-state.merged i{ background:none; border:1.5px solid var(--ok) } #tip .t-state.gone i{ background:none; border:1.5px dashed var(--mut) }
 #tip .t-msg{ color:var(--ink); margin-top:2px; white-space:pre-wrap }
+#tip .t-work{ margin-top:2px }
 #tip .t-git{ color:var(--mut); font:11px var(--mono); margin-top:4px }
 #tip .t-num{ color:var(--mut); font-weight:400 }
 #tip .t-row{ margin-top:2px; display:flex; gap:6px; align-items:center }
@@ -539,14 +551,56 @@ function stateOf(i){
 /* Whether only a person can get i following its parent again: a conflict, or a pull request to pull or
    to rebase by hand. */
 function stuck(i){ return !!i.follow && /^(conflict|pull|by hand)$/.test(i.follow.state); }
+/* node work: begin. Pure: how a node's work stands with git, and in words. */
+/* The form its circle takes: 'local', work that's only here (changes not
+   committed, or commits not pushed), which wins over being behind the
+   remote too; 'none', nothing its parent hasn't; 'behind' the remote, with
+   nothing local; or 'synced', all of it on the remote.
+   An idea has a remote only if someone pushed its branch by hand, so its
+   commits are local. So are those of HEAD's branch with no upstream. A pull
+   request's branch with none (a fork's), or a detached HEAD, can't be
+   compared, and isn't said to have any. A merged idea's commits are in what
+   it merged into. */
+function workOf(i){
+  if (i.dirty) return 'local';
+  if (i.kind === 'idea' && (i.status === 'merged' || !i.own)) return i.tracked && i.missing && !i.ahead && i.status === 'active' ? 'behind' : 'none';
+  if (i.tracked) return i.ahead ? 'local' : i.missing ? 'behind' : 'synced';
+  return i.kind === 'idea' || (i.kind === 'head' && i.branch) ? 'local' : 'synced';
+}
+/* The same in words, for the tooltip: "uncommitted changes, 3 commits to
+   push, 2 to pull", or that it was rebased here (sync). */
+function workWords(i){
+  var w = [], idea = i.kind === 'idea', plain = idea && (i.status === 'merged' || !i.own);
+  if (i.dirty) w.push('uncommitted changes');
+  if (i.rebased) w.push(i.sync);
+  else if (i.tracked){
+    if (i.ahead && !plain) w.push(i.ahead + (i.ahead === 1 ? ' commit' : ' commits') + ' to push');
+    if (i.pull && i.status === 'active') w.push(i.pull + (i.ahead && !plain ? '' : i.pull === 1 ? ' commit' : ' commits') + ' to pull');
+    if (i.missing && !i.pull && !i.ahead) w.push(i.missing + (i.missing === 1 ? ' commit' : ' commits') + ' on the remote dropped here');
+    if (!w.length && !plain) w.push('everything committed and pushed');
+  } else if (idea){
+    if (!plain) w.push('commits not pushed');
+  } else w.push(i.kind === 'pr' ? 'no upstream to compare with' : i.branch ? 'commits not pushed: no upstream' : 'detached: no upstream to compare with');
+  if (!w.length && i.status !== 'merged') w.push('no changes of its own');
+  return w.join(', ');
+}
+/* Whether an agent's turn is running there: it has the spinner whatever its
+   colour says, since an agent may be at work on a conflict, say. */
+function busy(i){ return i.status === 'active' && !!i.agent && i.agent.state === 'working'; }
+/* node work: end */
+/* The core's radius for each form, in an outline of radius r. */
+function coreR(work, r){ return work === 'synced' ? r : work === 'local' ? r - 2.7 : work === 'behind' ? Math.min(r - 2.9, r * .6) : 0; }
 function nodeEl(i){
   var head = isHead(i), pr = isPr(i);
   var g = svg('g', { class: 'n' });
-  g.appendChild(svg('circle', { class: 'halo', r: head ? 18 : pr ? 15 : 11 }));
+  g.appendChild(svg('circle', { class: 'halo', r: head ? 18 : pr ? 15 : 12 }));
+  g.appendChild(svg('circle', { class: 'sel', r: head ? 18 : pr ? 15 : 12 }));
   if (head) g.appendChild(svg('circle', { class: 'crown', r: 13 }));
   if (pr) g.appendChild(svg('circle', { class: 'arc', r: 10.5 }));
   g.appendChild(svg('circle', { class: 'spin', r: head ? 11 : 9 }));
-  g.appendChild(svg('circle', { class: 'dot', r: head ? 9 : pr ? 7 : 5 }));
+  g.size = head ? 9 : pr ? 7 : 6;
+  g.appendChild(svg('circle', { class: 'dot', r: g.size }));
+  g.appendChild(svg('circle', { class: 'core', r: 0 }));
   g.appendChild(svg('circle', { class: 'hit', r: head ? 16 : 14 }));
   g.addEventListener('click', function(e){ e.stopPropagation(); if (moved) return; show(g.idea); });
   g.addEventListener('dblclick', function(e){ e.stopPropagation(); });
@@ -583,8 +637,9 @@ function drawTree(){
       pos[id] = { a: to[id].a, r: p.r };
     }
     x.g.idea = id;
-    var st = stateOf(i);
-    x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : i.own ? ' own' : '') + (id === cur ? ' on' : '') + (st ? ' ' + st : ''));
+    var st = stateOf(i), work = workOf(i);
+    x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : '') + ' w-' + work + (id === cur ? ' on' : '') + (st ? ' ' + st : '') + (busy(i) && st !== 'working' ? ' working' : ''));
+    x.g.querySelector('.core').setAttribute('r', coreR(work, x.g.size));
     var arc = x.g.querySelector('.arc'); if (arc) arc.setAttribute('class', 'arc' + (i.checks ? ' ' + i.checks : ''));
     var fs = i.follow ? i.follow.state : '';
     if (x.e) x.e.setAttribute('class', 'e' + (onPath(id) ? ' path' : '') + (stuck(i) ? ' conflict' : fs === 'waiting' ? ' waiting' : i.behind ? ' behind' : '') + (i.loose ? ' loose' : '') + (st === 'gone' || st === 'merged' ? ' gone' : ''));
@@ -721,11 +776,14 @@ function tip(e, i){
     i.behind ? 'Behind ' + onto + ': rebase it' : 'Idle');
   if (isHead(i) && f && f.state === 'waiting') what = 'Not fast-forwarded to its upstream yet';
   var line = el('div', 't-state ' + (st || (f && f.state === 'waiting' ? 'waiting' : ''))); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
+  if (busy(i) && st !== 'working'){ var at = el('div', 't-state working'); at.appendChild(el('i')); at.appendChild(el('span', '', 'Working')); t.appendChild(at); }
   // Why it's behind, in words: waiting for the agent to finish, waiting for
   // uncommitted changes, conflicts in: a.rs, b.rs, HEAD has diverged from ...
   if (f && (isPr(i) || f.state !== 'queued' && f.state !== 'behind')) t.appendChild(el('div', 't-msg', f.why));
   var msg = attention[i.id] || (i.agent && i.agent.message) || '';
   if (msg) t.appendChild(el('div', 't-msg', msg));
+  var work = workWords(i);
+  if (work) t.appendChild(el('div', 't-work', work.charAt(0).toUpperCase() + work.slice(1)));
   if (isPr(i)){
     var row = function(k, v, cls){ var d = el('div', 't-row'); if (cls !== undefined){ d.appendChild(el('i', 'chk ' + cls)); } d.appendChild(el('b', '', k)); d.appendChild(el('span', '', v)); t.appendChild(d); };
     row('by', i.author);
@@ -733,7 +791,6 @@ function tip(e, i){
     row('checks', i.checks || 'none', i.checks || '');
     row('review', ({ APPROVED: 'approved', CHANGES_REQUESTED: 'changes requested', REVIEW_REQUIRED: 'review required' })[i.review] || 'none');
     row('mergeable', ({ MERGEABLE: 'yes', CONFLICTING: 'no: it conflicts with ' + i.base })[i.mergeable] || 'unknown');
-    if (i.sync) row('', i.sync);
     if (i.loose) t.appendChild(el('div', 't-msg', 'Its base, ' + i.base + ', is neither HEAD’s branch nor a viewed pull request’s' + (i.basePr ? ': #' + i.basePr + ' is open' : '') + '.'));
   }
   if (isHead(i) || isPr(i)){

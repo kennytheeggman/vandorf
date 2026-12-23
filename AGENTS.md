@@ -7,6 +7,9 @@ Work happens in ideas. An idea is a branch with a worktree of its own (see
   you were started in. Reading others is fine.
 - **Never work on HEAD.** HEAD is the repository's own checkout (usually
   `dev`): read it, but don't edit, build or commit there.
+- **Commit your work in your idea by default**, without asking, once it's
+  done and checked. Don't push it: pushing and opening a pull request need
+  the user's say-so.
 - **Hand anything else off.** However small the change, if it isn't your
   own idea's task, give it to an agent in an idea of its own.
 
@@ -33,7 +36,8 @@ stand on its own:
 - the decisions already made, and which of them are the user's
 - what's done so far, and what's left
 - how to check it
-- what needs the user's approval first, such as committing or pushing
+- what needs the user's approval first, such as pushing (committing in the
+  idea doesn't)
 
 Without `$GROVE_BIN`, use `grove` if it's on the PATH. If there's neither,
 or grove isn't running (`acp` needs it), ask before changing anything.

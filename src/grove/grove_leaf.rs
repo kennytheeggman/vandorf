@@ -390,13 +390,75 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
     )
 }
 
+/// The refs TreeWith asks `git for-each-ref` about: HEAD's branch, each viewed
+/// pull request's local one, and the ideas'.
+pub fn tracked_refs(f: Forest) -> Result<List<Str>, String> {
+    let branches = std::iter::once(&f.main).chain(f.prs.iter().map(|p| &p.branch));
+    Ok(branches
+        .filter(|b| !b.is_empty())
+        .map(|b| s(&format!("refs/heads/{b}")))
+        .chain(std::iter::once(s("refs/heads/idea/")))
+        .collect())
+}
+
+/// How far each branch is ahead of its upstream and behind it, by branch, as
+/// CountsOf gives it ("1 2"), from lines of `git for-each-ref
+/// --format=%(refname) %(upstream) %(upstream:track,nobracket)`: none for one
+/// with no upstream, or whose upstream is gone.
+pub fn tracks(out: Str) -> Result<Map<Str, Str>, String> {
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let mut fs = l.splitn(3, ' ');
+            let branch = fs.next()?.strip_prefix("refs/heads/")?;
+            let upstream = fs.next()?;
+            let track = fs.next().unwrap_or("").trim();
+            if upstream.is_empty() || track == "gone" {
+                return None;
+            }
+            // "ahead 1, behind 2", either alone, or "" for neither.
+            let n = |what: &str| {
+                track
+                    .split(", ")
+                    .find_map(|x| x.strip_prefix(what))
+                    .map_or("0", str::trim)
+            };
+            Some((s(branch), s(&format!("{} {}", n("ahead"), n("behind")))))
+        })
+        .collect())
+}
+
+/// What m (Tracks) says of branch; "" for nothing.
+pub fn track_of(m: Map<Str, Str>, branch: Str) -> Result<Str, String> {
+    Ok(m.get(&branch).cloned().unwrap_or_else(|| s("")))
+}
+
+/// The ith number of counts (CountsOf, SyncCounts), 0 if there's none.
+fn count(c: &str, i: usize) -> i64 {
+    c.split(' ')
+        .nth(i)
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The worktrees of the tree's nodes, each once: the repository's own, the
+/// viewed pull requests' and the ideas', from Grove.Worktrees' output.
+pub fn node_dirs(top: Str, worktrees: Str, f: Forest) -> Result<List<Str>, String> {
+    let wts = self::worktrees(&worktrees);
+    let mut dirs = BTreeSet::from([top.to_string()]);
+    let prs = f.prs.iter().filter_map(|p| super::prs_leaf::pr_wt(&wts, p));
+    let ideas = f.ideas.iter().filter_map(|i| find_wt(&wts, &i.id));
+    dirs.extend(prs.chain(ideas).map(|w| w.path.clone()));
+    Ok(dirs.iter().map(|d| s(d)).collect())
+}
+
 /// Builds the tree's JSON: HEAD (id "", kind head: the branch checked out in
 /// the repository's own worktree, its name and sections), each viewed pull
 /// request (kind pr: its number, title, author, branches, base and parent,
 /// whether it hangs from HEAD loosely, its checks, review and mergeability,
-/// its worktree and sections, and how far its branch is ahead of its remote
-/// branch and what's to pull, or that it was rebased here, from counts:
-/// sync, in words), each idea that has a branch (kind idea:
+/// its worktree and sections, and whether its branch was rebased here since
+/// it was pushed (rebased) and how it stands to its remote branch in words
+/// (sync)), each idea that has a branch (kind idea:
 /// its parent, top (HEAD or the pull request its line hangs from), worktree,
 /// head and sections; one with no worktree is discarded), whether pull
 /// requests are on (mode), and the interiors that can be opened. An idea is
@@ -405,7 +467,14 @@ pub(super) fn sections_json(xs: &List<Section>) -> Json {
 /// they're all in its top (merged: by top, `git for-each-ref --merged
 /// <head>` lines). It's behind when it's active and its fork isn't its
 /// parent's head. own: whether it has commits its parent doesn't (commits of
-/// its own, and its head isn't its parent's). agents: what agents said of
+/// its own, and its head isn't its parent's). Every
+/// node says how far its branch is ahead of its upstream (ahead), how many of
+/// the upstream's commits it hasn't (missing) and how many of those are to
+/// pull (pull: a pull request's leaves out ones it had before it was rebased
+/// here), and whether it has one (tracked), from counts (PrCounts, by id) or
+/// else tracks (Tracks), and
+/// whether its worktree has changes that aren't committed (dirty: by
+/// worktree, Grove.Dirty). agents: what agents said of
 /// each node. follow: how a node follows its parent (follows, from the
 /// queue: follow.sys), null when it's up to date: state queued, waiting, conflict (also while a rebase is
 /// stopped in its worktree) or behind (not in the queue), why in words, and
@@ -418,6 +487,8 @@ pub fn tree_json(
     forest: Forest,
     merged: Map<Str, Str>,
     counts: Map<Str, Str>,
+    tracks: Map<Str, Str>,
+    dirty: Map<Str, bool>,
     interiors: List<Interior>,
     agents: Map<Str, AgentStatus>,
     follows: Map<Str, Standing>,
@@ -445,6 +516,26 @@ pub fn tree_json(
         _ => Json::Null,
     };
     let wts = self::worktrees(&worktrees);
+    // ahead, dirty, missing, pull and tracked: a node's branch (its counts,
+    // c) and its worktree. What's to pull is all it's missing, unless c says.
+    let git = |c: &str, wt: &str| {
+        let pull = if c.split(' ').count() > 2 { 2 } else { 1 };
+        vec![
+            ("ahead", Json::Num(count(c, 0))),
+            (
+                "dirty",
+                Json::Bool(dirty.get(&s(wt)).copied().unwrap_or(false)),
+            ),
+            ("missing", Json::Num(count(c, 1))),
+            ("pull", Json::Num(count(c, pull))),
+            ("tracked", Json::Bool(!c.is_empty())),
+        ]
+    };
+    let track = |branch: &str| tracks.get(&s(branch)).map_or("", |c| &**c);
+    let with = |mut fs: Vec<(&'static str, Json)>, more: Vec<(&'static str, Json)>| {
+        fs.extend(more);
+        obj(fs)
+    };
     let heads = idea_heads(&forest.branches);
     let node_head = |id: &str| forest.heads.get(&s(id)).map_or("", |h| &**h);
     let dir_name = repo.top.rsplit('/').next().unwrap_or("").to_string();
@@ -457,87 +548,86 @@ pub fn tree_json(
     } else {
         "HEAD".to_string()
     };
-    let mut out = vec![obj(vec![
-        ("agent", agent("")),
-        ("behind", Json::Bool(false)),
-        ("branch", jstr(main)),
-        (
-            "follow",
-            standing("").map_or(Json::Null, |f| follow(&f.state, &f.why, f.seen)),
-        ),
-        ("fork", jstr("")),
-        ("head", jstr(node_head(""))),
-        ("id", jstr("")),
-        ("kind", jstr("head")),
-        ("name", jstr(&head_name)),
-        ("parent", Json::Null),
-        ("sections", sections_json(&root.sections)),
-        ("status", jstr("active")),
-        ("top", jstr("")),
-        ("worktree", Json::Str(repo.top.clone())),
-    ])];
+    let mut out = vec![with(
+        vec![
+            ("agent", agent("")),
+            ("behind", Json::Bool(false)),
+            ("branch", jstr(main)),
+            (
+                "follow",
+                standing("").map_or(Json::Null, |f| follow(&f.state, &f.why, f.seen)),
+            ),
+            ("fork", jstr("")),
+            ("head", jstr(node_head(""))),
+            ("id", jstr("")),
+            ("kind", jstr("head")),
+            ("name", jstr(&head_name)),
+            ("parent", Json::Null),
+            ("sections", sections_json(&root.sections)),
+            ("status", jstr("active")),
+            ("top", jstr("")),
+            ("worktree", Json::Str(repo.top.clone())),
+        ],
+        git(track(main), &repo.top),
+    )];
     let parents = super::prs_leaf::parents_of(&forest.prs, main);
     for p in forest.prs.iter() {
         let wt = super::prs_leaf::pr_wt(&wts, p);
+        let wt = wt.map_or("", |w| &*w.path);
         let c = counts.get(&p.id).map_or("", |c| &**c);
         // Stepped on every run of the queue, so its standing is how it
         // follows its parent.
         let pf = standing(&p.id).filter(|f| !f.state.is_empty());
-        let n = |i: usize| {
-            c.split(' ')
-                .nth(i)
-                .and_then(|x| x.parse::<i64>().ok())
-                .unwrap_or(0)
-        };
+        let n = |i: usize| count(c, i);
         let head = node_head(&p.id);
-        out.push(obj(vec![
-            ("agent", agent(&p.id)),
-            ("ahead", Json::Num(n(0))),
-            ("author", Json::Str(p.author.clone())),
-            ("base", Json::Str(p.base.clone())),
-            ("basePr", Json::Num(p.base_pr)),
-            ("behind", Json::Bool(pf.is_some())),
-            ("branch", Json::Str(p.branch.clone())),
-            ("checks", Json::Str(p.checks.clone())),
-            ("draft", Json::Bool(p.draft)),
-            (
-                "follow",
-                pf.map_or(Json::Null, |f| match &*f.state {
-                    "queued" => follow("queued", "in the queue", f.seen),
-                    _ => follow(&f.state, &f.why, f.seen),
-                }),
-            ),
-            ("fork", Json::Str(p.fork.clone())),
-            ("head", jstr(head)),
-            ("headRef", Json::Str(p.head.clone())),
-            ("id", Json::Str(p.id.clone())),
-            ("kind", jstr("pr")),
-            (
-                "loose",
-                Json::Bool(super::prs_leaf::is_loose(&forest.prs, p, main)),
-            ),
-            ("mergeable", Json::Str(p.mergeable.clone())),
-            ("name", Json::Str(p.name.clone())),
-            ("number", Json::Num(p.number)),
-            ("parent", jstr(parents.get(&*p.id).map_or("", |x| x))),
-            ("pull", Json::Num(n(2))),
-            (
-                "rebased",
-                Json::Bool(super::prs_leaf::was_rebased(n(0), n(1), n(2))),
-            ),
-            ("review", Json::Str(p.review.clone())),
-            ("sections", sections_json(&p.sections)),
-            ("status", jstr("active")),
-            (
-                "sync",
-                jstr(&super::prs_leaf::sync_words(p, head, n(0), n(1), n(2))),
-            ),
-            ("title", Json::Str(p.title.clone())),
-            ("top", Json::Str(p.id.clone())),
-            ("tracked", Json::Bool(!c.is_empty())),
-            ("url", Json::Str(p.url.clone())),
-            ("worktree", jstr(wt.map_or("", |w| &w.path))),
-        ]));
+        out.push(with(
+            vec![
+                ("agent", agent(&p.id)),
+                ("author", Json::Str(p.author.clone())),
+                ("base", Json::Str(p.base.clone())),
+                ("basePr", Json::Num(p.base_pr)),
+                ("behind", Json::Bool(pf.is_some())),
+                ("branch", Json::Str(p.branch.clone())),
+                ("checks", Json::Str(p.checks.clone())),
+                ("draft", Json::Bool(p.draft)),
+                (
+                    "follow",
+                    pf.map_or(Json::Null, |f| match &*f.state {
+                        "queued" => follow("queued", "in the queue", f.seen),
+                        _ => follow(&f.state, &f.why, f.seen),
+                    }),
+                ),
+                ("fork", Json::Str(p.fork.clone())),
+                ("head", jstr(head)),
+                ("headRef", Json::Str(p.head.clone())),
+                ("id", Json::Str(p.id.clone())),
+                ("kind", jstr("pr")),
+                (
+                    "loose",
+                    Json::Bool(super::prs_leaf::is_loose(&forest.prs, p, main)),
+                ),
+                ("mergeable", Json::Str(p.mergeable.clone())),
+                ("name", Json::Str(p.name.clone())),
+                ("number", Json::Num(p.number)),
+                ("parent", jstr(parents.get(&*p.id).map_or("", |x| x))),
+                (
+                    "rebased",
+                    Json::Bool(super::prs_leaf::was_rebased(n(0), n(1), n(2))),
+                ),
+                ("review", Json::Str(p.review.clone())),
+                ("sections", sections_json(&p.sections)),
+                ("status", jstr("active")),
+                (
+                    "sync",
+                    jstr(&super::prs_leaf::sync_words(p, head, n(0), n(1), n(2))),
+                ),
+                ("title", Json::Str(p.title.clone())),
+                ("top", Json::Str(p.id.clone())),
+                ("url", Json::Str(p.url.clone())),
+                ("worktree", jstr(wt)),
+            ],
+            git(c, wt),
+        ));
     }
     let lines = lines_of(&forest.prs, &forest.ideas, &heads);
     for i in forest.ideas.iter().filter(|i| heads.contains_key(&*i.id)) {
@@ -593,24 +683,30 @@ pub fn tree_json(
                 ),
             }
         };
-        out.push(obj(vec![
-            ("id", Json::Str(i.id.clone())),
-            ("kind", jstr("idea")),
-            ("name", Json::Str(i.name.clone())),
-            ("parent", jstr(parent)),
-            ("top", jstr(top)),
-            ("fork", Json::Str(i.fork.clone())),
-            ("follow", following),
-            ("status", jstr(status)),
-            ("branch", jstr(&branch["refs/heads/".len()..])),
-            ("head", jstr(head)),
-            ("worktree", jstr(wt.map_or("", |w| &w.path))),
-            ("sections", sections_json(&i.sections)),
-            ("behind", Json::Bool(behind)),
-            ("own", Json::Bool(own && head != parent_head)),
-            ("rebasing", Json::Bool(rebasing)),
-            ("agent", agent(&i.id)),
-        ]));
+        out.push(with(
+            vec![
+                ("id", Json::Str(i.id.clone())),
+                ("kind", jstr("idea")),
+                ("name", Json::Str(i.name.clone())),
+                ("parent", jstr(parent)),
+                ("top", jstr(top)),
+                ("fork", Json::Str(i.fork.clone())),
+                ("follow", following),
+                ("status", jstr(status)),
+                ("branch", jstr(&branch["refs/heads/".len()..])),
+                ("head", jstr(head)),
+                ("worktree", jstr(wt.map_or("", |w| &w.path))),
+                ("sections", sections_json(&i.sections)),
+                ("behind", Json::Bool(behind)),
+                ("own", Json::Bool(own && head != parent_head)),
+                ("rebasing", Json::Bool(rebasing)),
+                ("agent", agent(&i.id)),
+            ],
+            git(
+                track(&branch["refs/heads/".len()..]),
+                wt.map_or("", |w| &w.path),
+            ),
+        ));
     }
     Ok(obj(vec![
         ("ok", Json::Bool(true)),

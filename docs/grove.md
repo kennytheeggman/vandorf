@@ -364,9 +364,9 @@ instead, and the rebase undone on a conflict.
 - **The map** (left): HEAD in the middle, the viewed pull requests and
   HEAD's ideas on the first ring, and each node on a ring by its depth.
   There are no labels: hover any node for its tooltip: its name, status,
-  branch and head; for a pull request `#42` and its title, author, head →
-  base, checks, review, mergeability and how many commits there are to push
-  or pull, or that it was rebased here; for HEAD and a pull request, which ideas were merged into it.
+  branch and head, and how its work stands with git; for a pull request
+  `#42` and its title, author, head → base, checks, review and
+  mergeability; for HEAD and a pull request, which ideas were merged into it.
   Click a node to show it: it and its line back to HEAD are highlighted,
   and the map pans only if the node is off screen. The map never turns.
   Double-clicking the map, or the target button, sees the whole map again.
@@ -402,20 +402,50 @@ instead, and the rebase undone on a conflict.
   move nothing. Showing a merged or discarded node doesn't draw it: it's on
   the map only while the history button is on.
 
-  An idle idea's node is a gray circle: hollow while its branch has no
-  commits its parent doesn't, filled once it has. Changes that aren't
-  committed don't count. The colours below replace the gray, whichever it
-  is; a working idea keeps it, inside its spinner.
+  Every node is a circle whose **form** says how its work stands with git,
+  so work that exists only on this machine stands out:
+
+  | Circle | Work |
+  |---|---|
+  | Empty, just the outline | none: the same as its parent |
+  | A solid centre, with a gap inside the outline | only here: changes that aren't committed (new files too), or commits that aren't pushed |
+  | Filled | all of it committed and pushed |
+  | A ring inside the outline | behind the remote, with nothing to commit or push |
+
+  Work that's only here wins: a node both ahead of its remote and behind it
+  (a pull request just rebased, say), or behind with uncommitted changes,
+  has the solid centre. The tooltip has the details in words: "uncommitted
+  changes", "3 commits to push, 2 to pull", "rebased here, not pushed". The remote is the branch's
+  upstream, as last fetched, and being behind it is separate from being
+  behind the parent, which shows on the edge (below).
+
+  - An idea has no remote until it's a pull request (unless you push its
+    branch by hand), so one with any work of its own has the solid centre.
+  - So has HEAD while its branch has no upstream.
+  - A pull request's branch with no upstream (a fork's, say), or a detached
+    HEAD, has nothing to compare with: it's filled unless it has
+    uncommitted changes, and the tooltip says so.
+  - A merged idea is empty, its commits being in what it merged into; a
+    discarded one, dashed and faded, keeps a solid centre if its branch has
+    commits, which deleting it would lose.
+
+  The map looks again every five seconds, and at once when grove itself
+  changes something.
+
+  A node's **colour** says the rest, and never changes the form. An idle
+  idea is gray, and so is a working one, inside its spinner. The shown node
+  has a blue halo.
 
   A node shows what its agent is doing, as grove sees it over ACP (see
   [Agents over ACP](#agents-over-acp)): a spinner while it's **working**,
   amber with a pulse when it needs **attention**, green when it's **done**.
-  Once someone views the idea, a done report's node looks idle again (gray,
-  hollow or filled), and an attention report's turns a quieter blue. That
+  The spinner shows on a red node too, while an agent works on its conflict.
+  Once someone views the idea, a done report's node looks idle again (gray),
+  and an attention report's turns a quieter blue. That
   acknowledgment applies across windows and reloads until the agent reports
   again. HEAD is the largest blue node, with a ring. A pull request is a
   blue node with an outer arc for its checks: green passing, red failing,
-  amber pending, none without checks; a draft's node is hollow and dashed.
+  amber pending, none without checks; a draft's node is a paler blue.
 
   How an idea or a pull request follows its parent (see
   [Following HEAD's upstream](#following-heads-upstream)) shows on the edge

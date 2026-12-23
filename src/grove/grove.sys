@@ -43,6 +43,11 @@ interface Grove {
 	// by a rebase that's going on (stopped on a conflict, say): "rebasing
 	// <ref>", the branch being rebased, which git leaves out.
 	func Worktrees(dir: string): Res<string> = "grove_io.rs:worktrees";
+	// Which of dirs, worktrees, have changes that aren't committed (`git status
+	// --porcelain` says anything, as Idleness asks; one it can't be asked of has
+	// none), several asked at once. It takes no locks (--no-optional-locks), so
+	// it's never in the way of the git an agent runs there.
+	func Dirty(dirs: []string): map[string]bool = "grove_io.rs:dirty";
 	// Runs gh (GitHub's command line) in dir with args, never prompting,
 	// giving its output without trailing whitespace, or its error output as
 	// the error: "gh not found" when there's no gh to run.
