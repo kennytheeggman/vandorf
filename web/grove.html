@@ -1171,7 +1171,7 @@ function show(id){
   views.splice(views.indexOf(v), 1); views.unshift(v);
   while (views.length > KEEP) drop(views[views.length - 1]);
   views.forEach(function(x){ x.el.classList.toggle('on', x === v); });
-  v.secs.forEach(function(s){ tell(s, { type: 'visible', visible: s.expanded }); });
+  views.forEach(function(x){ x.secs.forEach(tellVisible); });
   var first = v.secs.filter(function(s){ return s.expanded; })[0];
   if (first) tell(first, { type: 'focus' });
   drawTree(); drawFoot();
@@ -1251,7 +1251,7 @@ function load(s){
     s.frame = el('iframe');
     s.frame.src = abs.href;
     s.frame.setAttribute('allow', 'clipboard-read; clipboard-write');
-    s.frame.onload = function(){ sendContext(s); tell(s, { type: 'visible', visible: s.expanded }); };
+    s.frame.onload = function(){ sendContext(s); tellVisible(s); };
     s.bd.innerHTML = ''; s.bd.appendChild(s.frame);
   }).catch(function(e){
     s.bd.innerHTML = '';
@@ -1265,7 +1265,7 @@ function toggle(s){
   s.expanded = !s.expanded;
   if (s.expanded) clearAttention(s);
   layout(s.v); save(s.v);
-  tell(s, { type: 'visible', visible: s.expanded });
+  tellVisible(s);
   if (s.expanded) tell(s, { type: 'focus' });
 }
 function close(s){
@@ -1339,6 +1339,9 @@ function tell(s, m){
   m.grove = 1;
   try { s.frame.contentWindow.postMessage(m, s.origin); } catch (e) {}
 }
+/* Whether a section is on screen: expanded, in the view shown. The built-in
+   ones hold a connection only while they are. */
+function tellVisible(s){ tell(s, { type: 'visible', visible: s.expanded && s.v.id === cur }); }
 function sendContext(s){
   var i = byId[s.v.id];
   tell(s, { type: 'context', idea: s.v.id, worktree: i ? i.worktree : '', base: i ? i.fork : '', theme: theme() });
@@ -1420,7 +1423,7 @@ window.addEventListener('message', function(e){
   var s = sectionOf(e.source, e.origin);
   if (!s) return;
   switch (m.type){
-  case 'ready': sendContext(s); tell(s, { type: 'visible', visible: s.expanded }); break;
+  case 'ready': sendContext(s); tellVisible(s); break;
   case 'term':
     if (s.term !== m.id){ if (s.term) dropped[s.term] = true; s.term = m.id; save(s.v); }
     s.ready = true;

@@ -482,6 +482,15 @@ instead, and the rebase undone on a conflict.
 Each node keeps its own sections, their order and which are expanded. Switching keeps the last four ones' sections alive, hidden, so
 switching back is instant.
 
+A browser opens only about 6 connections to a host, for all its tabs, and a
+long poll holds one. So a terminal or an agent's chat holds one only while
+it's on screen: expanded, in the node shown, in the browser's shown tab.
+Otherwise it reads what there is every 2 s, without waiting, which keeps its
+header's title, and that it exited, up to date; shown again, it reads the
+rest at once. The page itself holds one more, for changes to the tree. (Five
+or more sections expanded together in the node shown, or that many over
+several windows, can still use them all up.)
+
 | Shortcut | |
 |---|---|
 | Alt+Shift+N | Branch a new idea from the shown node |
@@ -650,7 +659,8 @@ agent's name.
   agent until there's one again. Any other command, and every one on
   Windows, runs as it's written.
 - **The stream.** The page reads only the bridge's stream of its session,
-  by long polling from an offset as terminals are read: what the agent
+  by long polling from an offset as terminals are read (while it's on
+  screen; see [above](#the-window)): what the agent
   sends (its `session/update`s, permission requests and answers) and what
   was sent to it (prompts, answers). A reload reads it from the start, so
   the chat, and a permission request still waiting, are there again. A new
@@ -707,8 +717,8 @@ offered:
   title, for a session that isn't new, from
   `session/list` where the agent lists sessions: a loaded session's replay
   doesn't carry it.
-- `GET /api/acp/read?idea=&agent=&session=&from=&epoch=`: the stream from an
-  offset, waiting up to 20 s for something: `{events: [{dir, msg, at}], next,
+- `GET /api/acp/read?idea=&agent=&session=&from=&epoch=&wait=`: the stream from an
+  offset, waiting up to 20 s for something (`wait=0`: not at all): `{events: [{dir, msg, at}], next,
   epoch, closed}`, `at` when grove passed the message on (ms since the
   epoch), so a page can time a turn it didn't see start.
 - `POST /api/acp/prompt {idea, agent, session, prompt}`: a turn of ACP
@@ -733,7 +743,8 @@ Interiors and grove may talk by `postMessage`, all optional, each message
 carrying `grove: 1`:
 
 - **grove → interior:** `context` {idea, worktree, base, theme} when it
-  loads, `visible` {visible} as its section is expanded or collapsed, and
+  loads, `visible` {visible} as its section comes on screen (expanded, in the
+  node shown) or leaves it, and
   `focus`.
 - **interior → grove:** `ready`; `title` {title} for its header;
   `attention` {message}, a dot on its header and its idea's node until it's

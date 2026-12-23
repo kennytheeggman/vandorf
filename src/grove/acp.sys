@@ -29,7 +29,7 @@
 // Permission requests wait on the stream for the page's answer.
 //
 //   POST /api/acp/open {idea, agent, session}        the session (new if ""), its modes and options
-//   GET  /api/acp/read?idea=&agent=&session=&from=&epoch=   the stream from an offset
+//   GET  /api/acp/read?idea=&agent=&session=&from=&epoch=&wait=   the stream from an offset
 //   POST /api/acp/prompt {idea, agent, session, prompt | text}   prompt: ACP content blocks
 //   POST /api/acp/cancel {idea, agent, session}      cancels the turn and its permission requests
 //   POST /api/acp/permission {idea, agent, session, id, option}   answers one ("" cancels it)
@@ -111,10 +111,11 @@ interface Acp {
 	// from here on nothing they ask is served. Gives them, for the agents to
 	// be told.
 	func Release(root: string): []AcpAt = "acp_io.rs:release";
-	// A session's stream from offset from, waiting up to 20 s for some, as
-	// JSON text: {"ok", "events": [{"dir", "msg", "at"}], "next", "epoch",
-	// "closed"}. An epoch that isn't the process's, but 0 (any), reads from 0.
-	func Read(key: string, session: string, from: int, epoch: int): string = "acp_io.rs:read";
+	// A session's stream from offset from, as JSON text: {"ok", "events":
+	// [{"dir", "msg", "at"}], "next", "epoch", "closed"}. It waits for some:
+	// up to wait s (0: not at all), and at most 20, as for a negative one. An
+	// epoch that isn't the process's, but 0 (any), reads from 0.
+	func Read(key: string, session: string, from: int, epoch: int, wait: int): string = "acp_io.rs:read";
 	// The ids (as JSON text) of a session's permission requests still waiting
 	// for an answer.
 	func Asking(key: string, session: string): []string = "acp_io.rs:asking";
@@ -480,8 +481,9 @@ proc AcpOpenRoute(req: HttpRequest): HttpResponse {
 	};
 }
 
-// Serves GET /api/acp/read?idea=&agent=&session=&from=&epoch=: the session's
-// stream from an offset, waiting a while for some (Acp.Read).
+// Serves GET /api/acp/read?idea=&agent=&session=&from=&epoch=&wait=: the
+// session's stream from an offset, waiting a while for some, or with wait=0
+// giving what there is (Acp.Read).
 proc AcpReadRoute(req: HttpRequest): HttpResponse {
 	AcpReadRoute -> TermGate(req = this.req);
 	TermGate switch {
@@ -493,7 +495,7 @@ proc AcpReadRoute(req: HttpRequest): HttpResponse {
 		Err(e) -> id(ApiErr(msg = e.msg))
 	};
 	AcpKeyOf switch {
-		Ok(k) -> Acp.Read(key = k, session = QueryOr(q = AcpReadRoute.req.query, k = "session"), from = QueryInt(s = { q = AcpReadRoute.req.query, k = "from" }), epoch = QueryInt(s = { q = AcpReadRoute.req.query, k = "epoch" })),
+		Ok(k) -> Acp.Read(key = k, session = QueryOr(q = AcpReadRoute.req.query, k = "session"), from = QueryInt(s = { q = AcpReadRoute.req.query, k = "from" }), epoch = QueryInt(s = { q = AcpReadRoute.req.query, k = "epoch" }), wait = QueryInt(s = { q = AcpReadRoute.req.query, k = "wait" })),
 		Err(e) -> id(ApiErr(msg = e.msg))
 	};
 	Acp.Read -> id(RawApi(body = this));

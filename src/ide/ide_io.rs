@@ -513,10 +513,10 @@ fn idle(t: &Term) -> bool {
     }
 }
 
-/// Reads a terminal's output from stream offset `from`, waiting up to 20 s
-/// for some. Only whole UTF-8 characters: `next` is where the next read
-/// starts.
-pub fn term_read(id: i64, from: i64) -> Result<TermChunk, String> {
+/// Reads a terminal's output from stream offset `from`, waiting for some:
+/// up to `wait` s (0: not at all), and at most 20, as for a negative one.
+/// Only whole UTF-8 characters: `next` is where the next read starts.
+pub fn term_read(id: i64, from: i64, wait: i64) -> Result<TermChunk, String> {
     let Some(t) = get(id) else {
         return Ok(TermChunk {
             ok: false,
@@ -531,7 +531,11 @@ pub fn term_read(id: i64, from: i64) -> Result<TermChunk, String> {
     if end(&o) <= from && !o.closed {
         o = t
             .ready
-            .wait_timeout_while(o, Duration::from_secs(20), |o| end(o) <= from && !o.closed)
+            .wait_timeout_while(
+                o,
+                Duration::from_secs(u64::try_from(wait).unwrap_or(20).min(20)),
+                |o| end(o) <= from && !o.closed,
+            )
             .unwrap()
             .0;
     }

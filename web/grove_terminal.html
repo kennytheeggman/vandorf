@@ -72,7 +72,7 @@ function attach(id){
     }
     return true;
   });
-  refit(); pump(); xt.focus();
+  refit(); poll.start(); xt.focus();
 }
 /* Keystrokes go out in order, one request at a time; whatever piles up
    meanwhile is sent together. */
@@ -88,25 +88,71 @@ function send(d){
       .then(function(){ if (t.pending) flush(); else t.sending = false; });
   })();
 }
-/* Long polling: each read waits on the server until there's output. */
-function pump(){
-  if (!t.alive) return;
-  api('/api/term/read?id=' + t.id + '&from=' + t.from).then(function(r){
+/* ---- Reading the stream ----
+   poll begins. The same in grove_agent.html and grove_terminal.html.
+   On screen (grove says so with `visible`, and the browser's tab is the one
+   shown) a read waits on the server until there's something: a long poll,
+   which holds a connection, and a browser has only about 6 to a host, for
+   every section and window of grove. So a section that isn't on screen
+   holds none: it reads what there is every PEEK ms, without waiting, which
+   keeps its title and its end known to grove, and shows the rest at once
+   when it's looked at.
+
+   read(wait, signal) does one read, from where the last one ended, and
+   gives the ms until the next (null: no more). It takes what it read in one
+   go, and only if signal isn't aborted, so nothing's lost or read twice
+   when a read is given up. */
+var PEEK = 2000;
+function poller(read){
+  var told = window.parent === window, on = false, going = false, ctl = null, timer = 0;
+  function halt(){ clearTimeout(timer); timer = 0; if (ctl) ctl.abort(); ctl = null; }
+  function next(ms){ timer = setTimeout(go, ms); }
+  function go(){
+    var c = ctl = new AbortController();
+    timer = 0;
+    read(on, c.signal).then(function(ms){
+      if (ctl !== c) return;                          // given up, or started again
+      ctl = null;
+      if (ms === null) going = false; else if (on && !ms) go(); else next(on ? ms : Math.max(ms, PEEK));
+    });
+  }
+  function look(){
+    var now = told && !document.hidden;
+    if (now === on) return;
+    on = now;
+    if (!going) return;
+    halt();
+    if (on) go(); else next(PEEK);
+  }
+  document.addEventListener('visibilitychange', look);
+  look();
+  return {
+    start: function(){ halt(); going = true; go(); },
+    stop: function(){ halt(); going = false; },
+    visible: function(v){ told = v; look(); }
+  };
+}
+/* poll ends. */
+var poll = poller(function(wait, signal){
+  return api('/api/term/read?id=' + t.id + '&from=' + t.from + (wait ? '' : '&wait=0'), { signal: signal }).then(function(r){
     if (!r.ok) throw new Error('gone');
     var next = +r.headers.get('X-Next'), closed = r.headers.get('X-Closed') === '1';
     return r.arrayBuffer().then(function(b){
+      if (signal.aborted) return null;
       if (b.byteLength) xt.write(new Uint8Array(b));
       t.from = next;
-      if (closed && !b.byteLength){ dead('process exited'); return; }
-      pump();
+      if (closed && !b.byteLength){ dead('process exited'); return null; }
+      return 0;
     });
   }).catch(function(){
-    if (!t.alive) return;
-    api('/api/term/list').then(function(r){ return r.json(); }).then(function(l){
-      if (l.ids && l.ids.indexOf(t.id) >= 0) setTimeout(pump, 500); else dead('disconnected');
-    }).catch(function(){ setTimeout(pump, 2000); });
+    if (signal.aborted) return null;
+    return api('/api/term/list', { signal: signal }).then(function(r){ return r.json(); }).then(function(l){
+      if (signal.aborted) return null;
+      if (l.ids && l.ids.indexOf(t.id) >= 0) return 500;
+      dead('disconnected'); return null;
+    }).catch(function(){ return 2000; });
   });
-}
+});
 function dead(why){
   t.alive = false;
   if (xt) xt.write('\r\n\x1b[2m[' + why + ']\x1b[0m\r\n');
@@ -127,7 +173,7 @@ window.addEventListener('message', function(e){
   if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.grove !== 1) return;
   var m = e.data;
   if (m.type === 'context' && m.theme) setTheme(m.theme);
-  if (m.type === 'visible' && m.visible) setTimeout(refit, 0);
+  if (m.type === 'visible'){ poll.visible(!!m.visible); if (m.visible) setTimeout(refit, 0); }
   if (m.type === 'focus'){ refit(); if (xt) xt.focus(); }
   if (m.type === 'run' && m.cmd){ if (t && t.alive){ send(m.cmd + '\r'); if (xt) xt.focus(); } }
 });
