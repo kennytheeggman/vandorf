@@ -1224,7 +1224,8 @@ function makeView(id){
   return v;
 }
 function addSection(v, interior, expanded, term, quiet, session){
-  var s = { v: v, interior: interior, expanded: expanded, term: term || 0, session: session || '', title: '', queue: [], ready: false };
+  var s = { v: v, interior: interior, expanded: expanded, term: term || 0, session: session || '', title: '', queue: [], ready: false,
+    key: Date.now().toString(36) + Math.random().toString(36).slice(2) };   // names it to grove, as its session opens and it's closed
   s.el = el('section', 'sec');
   var hd = el('div', 'hd'); hd.draggable = true;
   var chev = el('span', 'chev'); chev.innerHTML = CHEV; hd.appendChild(chev);
@@ -1251,7 +1252,7 @@ function load(s){
   api('/api/interior/open', { idea: s.v.id, interior: s.interior }).then(function(j){
     var url = j.url;
     if (s.interior === 'terminal') url += '&term=' + s.term;
-    if (isAgent(s.interior)) url += '&session=' + encodeURIComponent(s.session);
+    if (isAgent(s.interior)) url += '&session=' + encodeURIComponent(s.session) + '&section=' + s.key;
     var abs = new URL(url, location.href);
     s.origin = abs.origin;
     s.frame = el('iframe');
@@ -1274,10 +1275,16 @@ function toggle(s){
   tellVisible(s);
   if (s.expanded) tell(s, { type: 'focus' });
 }
+/* Closes a section for good, with its terminal or its agent's session: only
+   its × does. Collapsed, hidden or reloaded, a section's session runs on. */
 function close(s){
   var v = s.v;
   if (s.interior === 'terminal' && s.term){ dropped[s.term] = true; api('/api/term/kill?id=' + s.term, {}).catch(function(){}); }
-  if (isAgent(s.interior) && s.session) droppedSession[s.session] = true;
+  if (isAgent(s.interior)){
+    // Its session ends, the one it has or the one still opening for it.
+    if (s.session) droppedSession[s.session] = true;
+    api('/api/acp/close', { idea: v.id, agent: s.interior, session: s.session, section: s.key }).catch(function(e){ toast(s.interior + '’s chat may still be running: ' + e.message); });
+  }
   s.el.remove(); v.secs.splice(v.secs.indexOf(s), 1);
   layout(v); save(v);
 }

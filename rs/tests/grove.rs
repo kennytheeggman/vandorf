@@ -2071,7 +2071,11 @@ fn terminals_are_their_own_worktrees() {
 /// other sessions going on), permit (the same, asking permission), stray
 /// <path> (reads path for a session that isn't one), job <id> (ends its turn
 /// with a background job running, and from then on says what's written to
-/// <dir>/say, a message a line, or exits at a line `exit`).
+/// <dir>/say, a message a line, or exits at a line `exit`),
+/// stuck (a turn that's never answered, even once its session is closed).
+///
+/// It writes <dir>/<session>.closed when a session is closed. In a worktree
+/// with a file `slow`, session/new and session/load take a second.
 ///
 /// session/close ends the session's turn and what it ran, unless there's a
 /// <dir>/no-close, when it doesn't offer it; with a <dir>/system-prompt it
@@ -2119,6 +2123,11 @@ fn fake_acp_agent() {
         }
         std::process::exit(0);
     };
+    let slow = |params: &Value| {
+        if Path::new(params["cwd"].as_str().unwrap()).join("slow").exists() {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    };
     while let Some(Ok(line)) = lines.next() {
         let m: Value = serde_json::from_str(&line).unwrap();
         let (id, params) = (m["id"].clone(), &m["params"]);
@@ -2141,6 +2150,7 @@ fn fake_acp_agent() {
             "session/new" => {
                 assert_eq!(params["_meta"]["claudeCode"]["options"]["promptSuggestions"], false);
                 std::fs::write(dir.join("new-params"), params.to_string()).unwrap();
+                slow(params);
                 sessions += 1;
                 let sid = format!("s{sessions}-{}", std::process::id());
                 std::fs::write(dir.join(format!("{sid}.jsonl")), "").unwrap();
@@ -2154,6 +2164,7 @@ fn fake_acp_agent() {
             }
             "session/load" => {
                 std::fs::write(dir.join("load-params"), params.to_string()).unwrap();
+                slow(params);
                 let sid = params["sessionId"].as_str().unwrap();
                 let Ok(chat) = std::fs::read_to_string(dir.join(format!("{sid}.jsonl"))) else {
                     send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": format!("no session {sid}")}}));
@@ -2198,12 +2209,14 @@ fn fake_acp_agent() {
                         c.kill().unwrap();
                         c.wait().unwrap();
                     }
+                    std::fs::write(dir.join(format!("{sid}.closed")), "").unwrap();
                     reply(json!({}));
                 } else if held.len() == was {
                     cancelled_early = true;
                 }
             }
             "" if id == 7 => std::fs::write(dir.join("early-answer"), format!("{line}\n")).unwrap(),
+            // An answer to a request of its own.
             "" => {}
             "session/prompt" => {
                 let sid = params["sessionId"].as_str().unwrap().to_string();
@@ -2250,6 +2263,7 @@ fn fake_acp_agent() {
                         }
                         continue;
                     }
+                    "stuck" => continue,
                     "run" => {
                         let c = Command::new("sleep").arg("1000").spawn().unwrap();
                         let pid = c.id();
@@ -2969,8 +2983,175 @@ fn agents_work_without_a_prompt() {
     prompt(&sid, "hello");
     is("done", "");
 
+    // Closing a chat ends its job and its own turn with it, though the agent
+    // says nothing of them, and frees the idea. Another chat's job counts on.
+    let other = acp_open(port, &token, &g, "fake");
+    prompt(&other, "hello");
+    prompt(&sid, "job j7");
+    is("waiting", "run j7");
+    say(&[task_spawned(&other, "j8", "shell"), task_spawned(&sid, "t7", "turn")]);
+    is("working", "");
+    let close = |s: &str| assert_eq!(post_json(port, &token, "/api/acp/close", json!({"idea": g, "agent": "fake", "session": s})), json!({"ok": true}));
+    let (p, _) = make("P");
+    merge(&p);
+    soon("G waits for the turn", &|| follow_in(port, "G").1 == "waiting for the agent to finish");
+    close(&sid);
+    is("waiting", "run j8");
+    assert!(!wg.join("P.txt").exists());
+    close(&other);
+    is("done", "closed");
+    soon("G is freed by its chats' closing", &up_to_date);
+    assert!(wg.join("P.txt").exists());
+
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Closing a section ends its agent's session, and only that: its turn, its
+/// permission request and what it ran, on a shared process and an idea's
+/// own; also one still opening. Another page reading it is told.
+#[test]
+fn closing_a_section_ends_its_session() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-acp-close-test");
+    let common = dir.join(".git");
+    let fake = fake_agents(&common, &["fake", "own"]);
+    let manifest = common.join("grove/interiors.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replace("[agent.fake]\n", "[agent.fake]\nshared = true\n")).unwrap();
+    let branch = |name: &str| {
+        let (ok, out) = grove(&dir, &[], &["branch", name, "--json"]);
+        assert!(ok, "{out}");
+        id_of(&out)
+    };
+    let (a, b) = (branch("a"), branch("b"));
+    let wa = common.join("grove/worktrees").join(&a);
+    let (_server, port, token) = serve(&dir, &[]);
+    let post = |path: &str, body: Value| post_json(port, &token, path, body);
+    let close = |idea: &str, agent: &str, session: &str, section: &str| post("/api/acp/close", json!({"idea": idea, "agent": agent, "session": session, "section": section}));
+    let open = |session: &str, section: &str| post("/api/acp/open", json!({"idea": a, "agent": "fake", "session": session, "section": section}));
+    let pids = || std::fs::read_dir(&fake).unwrap().flatten().filter(|e| e.file_name().to_str().unwrap_or("").starts_with("pid-")).count();
+    let told = |sid: &str| fake.join(format!("{sid}.closed")).exists();
+    let ok = json!({"ok": true});
+
+    // With nothing open there's nothing to close, and no agent is started.
+    assert_eq!(close(&a, "fake", "none", ""), ok);
+    assert_eq!(pids(), 0);
+    assert_eq!(call(port, "POST", "/api/acp/close", "wrong", &json!({"idea": a, "agent": "fake", "session": "none"}).to_string()).0, 403);
+
+    // Three chats on one process, two of them a's, a turn held in each.
+    let s1 = acp_open(port, &token, &a, "fake");
+    let s2 = acp_open(port, &token, &a, "fake");
+    let sb = acp_open(port, &token, &b, "fake");
+    acp_prompt(port, &token, &a, "fake", &s1, "run");
+    let ev = acp_until(port, &token, &a, &s1, &mut 0, turn_end);
+    let ran: i32 = said(&ev).parse().unwrap();
+    acp_prompt(port, &token, &a, "fake", &s1, "permit");
+    assert_eq!(status_soon(port, &a, "attention").0, "attention");
+    acp_prompt(port, &token, &b, "fake", &sb, "hold");
+    assert_eq!(status_soon(port, &b, "working").0, "working");
+
+    // Another idea can't close it.
+    assert_eq!(close(&b, "fake", &s1, ""), ok);
+    assert!(!told(&s1));
+    assert_eq!(acp_read(port, &token, &a, &s1, 0, 0)["ended"], Value::Null);
+
+    // Closed: the agent is told, the turn and its permission request are
+    // over, and a page waiting on the stream hears of it at once.
+    let next = acp_read(port, &token, &a, &s1, 0, 0)["next"].as_u64().unwrap();
+    let r = std::thread::scope(|s| {
+        let waiting = s.spawn(|| acp_read(port, &token, &a, &s1, next, 0));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(close(&a, "fake", &s1, ""), ok);
+        assert!(told(&s1));
+        waiting.join().unwrap()
+    });
+    assert!(r["ended"] == true || !r["events"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(acp_read(port, &token, &a, &s1, 0, 0)["ended"], true);
+    assert_eq!(status_soon(port, &a, "done"), ("done".into(), "cancelled".into()));
+    #[cfg(unix)]
+    assert!(gone_soon(ran), "what it ran is stopped");
+    let _ = ran;
+    let p = post("/api/acp/prompt", json!({"idea": a, "agent": "fake", "session": s1, "text": "hello"}));
+    assert_eq!(p["error"], "the agent isn't running: reopen its section");
+
+    // The others go on, on the same process, and closing it again is fine.
+    assert_eq!(close(&a, "fake", &s1, ""), ok);
+    assert_eq!(status_soon(port, &b, "working").0, "working");
+    assert!(!told(&s2) && !told(&sb));
+    acp_prompt(port, &token, &a, "fake", &s2, "hello");
+    assert_eq!(said(&acp_until(port, &token, &a, &s2, &mut 0, turn_end)), "hi: hello");
+    assert_eq!(pids(), 1);
+
+    // It can be opened again, if asked.
+    assert_eq!(open(&s1, "")["ok"], true);
+    assert_eq!(acp_read(port, &token, &a, &s1, 0, 0)["ended"], Value::Null);
+
+    // A turn the agent never answers doesn't keep the node working.
+    std::fs::remove_file(fake.join(format!("{s1}.closed"))).unwrap();
+    acp_prompt(port, &token, &a, "fake", &s1, "stuck");
+    assert_eq!(status_soon(port, &a, "working").0, "working");
+    assert_eq!(close(&a, "fake", &s1, ""), ok);
+    assert!(told(&s1));
+    assert_eq!(status_soon(port, &a, "done"), ("done".into(), "closed".into()));
+
+    // Closed by its section while it opens, a new chat and one loading: the
+    // page may know no session yet.
+    std::fs::write(wa.join("slow"), "").unwrap();
+    for (n, session) in ["", s1.as_str()].iter().enumerate() {
+        let _ = std::fs::remove_file(fake.join(format!("{s1}.closed")));
+        let section = format!("sec{n}");
+        let closed = || std::fs::read_dir(&fake).unwrap().flatten().filter(|e| e.file_name().to_str().unwrap_or("").ends_with(".closed")).count();
+        let before = closed();
+        let r = std::thread::scope(|s| {
+            let opening = s.spawn(|| open(session, &section));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!(close(&a, "fake", session, &section), ok);
+            opening.join().unwrap()
+        });
+        assert_eq!(r["error"], "the chat was closed, or its idea stopped, as it opened", "{r}");
+        soon("the agent is told", &|| closed() > before);
+    }
+    std::fs::remove_file(wa.join("slow")).unwrap();
+    // And just after, before the page heard its session.
+    let s3 = open("", "sec3")["session"].as_str().unwrap().to_string();
+    assert_eq!(close(&a, "fake", "", "sec3"), ok);
+    assert!(told(&s3));
+
+    // An idea's own agent that can't close a session has its turn cancelled.
+    std::fs::write(fake.join("no-close"), "").unwrap();
+    let so = acp_open(port, &token, &a, "own");
+    acp_prompt(port, &token, &a, "own", &so, "hold");
+    assert_eq!(status_soon(port, &a, "working").0, "working");
+    assert_eq!(close(&a, "own", &so, ""), ok);
+    assert!(!told(&so));
+    assert_eq!(status_soon(port, &a, "done"), ("done".into(), "cancelled".into()));
+
+    // Nor is it an error once the process is gone.
+    acp_prompt(port, &token, &b, "fake", &sb, "hold");
+    acp_prompt(port, &token, &a, "fake", &s2, "die");
+    acp_until(port, &token, &b, &sb, &mut 0, |e| e["msg"]["method"] == "_grove/exited");
+    let n = pids();
+    assert_eq!(close(&b, "fake", &sb, ""), ok);
+    assert_eq!(pids(), n);
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the page asks of grove when a section is closed, and when it's only
+/// hidden. grove_close.js checks it with node; without node the test says so
+/// and passes.
+#[test]
+fn sections_close() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = match Command::new("node").arg(here.join("tests/grove_close.js")).arg(here.join("../web/grove.html")).output() {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("sections_close: skipped, no node ({e})");
+            return;
+        }
+    };
+    assert!(out.status.success(), "grove_close.js:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
 /// Agents run with npx start from grove's own copy of the package once it

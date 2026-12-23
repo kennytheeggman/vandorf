@@ -187,7 +187,7 @@ proc SessionAt(s: { repo: Repo, idea: string, session: string }): Res<OpenAt> {
 	};
 	At switch {
 		(Has(xs = Acp.Recent, x = this.session)) -> id(Ok(this.session)) as Open,
-		else -> AcpOpen(s = { repo = SessionAt.s.repo, idea = SessionAt.s.idea, agent = this.agent, session = this.session })
+		else -> AcpOpen(s = { repo = SessionAt.s.repo, idea = SessionAt.s.idea, agent = this.agent, session = this.session, section = "" })
 	};
 	AcpOpen -> id(this) as Open;
 	Open switch {

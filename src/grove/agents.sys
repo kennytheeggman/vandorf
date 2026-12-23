@@ -330,7 +330,7 @@ proc AcpIn(s: { repo: Repo, id: string, agent: string, prompt: string }): Res<st
 	AcpIn -> Session.Loopback(n = 0);
 	Session.Loopback switch {
 		(!this) -> id(Err(GroveErr(msg = "agents are off: grove isn't listening on a loopback address"))),
-		else -> AcpOpen(s = { repo = AcpIn.s.repo, idea = AcpIn.s.id, agent = AcpIn.s.agent, session = "" })
+		else -> AcpOpen(s = { repo = AcpIn.s.repo, idea = AcpIn.s.id, agent = AcpIn.s.agent, session = "", section = "" })
 	};
 	AcpOpen switch {
 		Ok(body) -> ParseJson(text = body),

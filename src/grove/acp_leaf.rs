@@ -190,7 +190,7 @@ fn asking(m: &Value) -> String {
 /// one the agent started by itself, attention on a permission request, an
 /// error, a refusal or the agent exiting with something running, waiting
 /// when the last turn has ended but a background job runs, and done when
-/// nothing does. It also emits {"grove": "ended"} when no turn or job runs
+/// nothing does, or what did was closed with its session. It also emits {"grove": "ended"} when no turn or job runs
 /// any more, however the last one ended. The agent's own turns and jobs are the
 /// async_task_* updates of those that send them (InitializeParams); the ones
 /// a session replays as it loads are over, and count for nothing.
@@ -267,6 +267,35 @@ pub fn on_message(direction: Str, msg: Str, state: Str) -> Result<Behaved, Strin
                 out.push(ended());
             }
             st = Status::default();
+        }
+        // Its session was closed: what the agent left unanswered or running
+        // there is over. grove's own, so it isn't passed on.
+        ("in", Some("_grove/closed"), _) => {
+            out.clear();
+            let p = &m["params"];
+            let left =
+                |k: &str, id: &str| p[k].as_array().is_some_and(|xs| xs.iter().any(|x| x == id));
+            let count = |st: &Status| (st.turns.len() + st.own.len(), st.asks.len(), st.jobs.len());
+            let was = count(&st);
+            st.turns.retain(|_, s| *s != p["sessionId"]);
+            st.loading.retain(|_, s| *s != p["sessionId"]);
+            st.own.retain(|id, _| !left("tasks", id));
+            st.jobs.retain(|id, _| !left("tasks", id));
+            st.asks.retain(|id| !left("asks", id));
+            let now = count(&st);
+            let (turn, ask, job) = (now.0 < was.0, now.1 < was.1, now.2 < was.2);
+            if st.asks.is_empty() {
+                if st.active() {
+                    if ask {
+                        st.say(&mut out, "working", "");
+                    }
+                } else if turn || ask || (job && st.said == "waiting") {
+                    st.rest(&mut out, "closed");
+                }
+            }
+            if (turn || job) && st.free() {
+                out.push(ended());
+            }
         }
         _ => {}
     }
