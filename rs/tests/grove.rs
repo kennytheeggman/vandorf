@@ -240,7 +240,7 @@ fn call(port: u16, method: &str, path: &str, token: &str, body: &str) -> (u16, S
     c.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
     write!(c, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Vandorf-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut raw = String::new();
-    c.read_to_string(&mut raw).unwrap();
+    c.read_to_string(&mut raw).unwrap_or_else(|e| panic!("{method} {path} on {port}: {e}"));
     let status = raw.split(' ').nth(1).unwrap().parse().unwrap();
     (status, raw.split_once("\r\n\r\n").map_or("", |x| x.1).to_string())
 }
