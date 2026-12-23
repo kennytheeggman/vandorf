@@ -593,12 +593,12 @@ function coreR(work, r){ return work === 'synced' ? r : work === 'local' ? r - 2
 function nodeEl(i){
   var head = isHead(i), pr = isPr(i);
   var g = svg('g', { class: 'n' });
-  g.appendChild(svg('circle', { class: 'halo', r: head ? 18 : pr ? 15 : 12 }));
-  g.appendChild(svg('circle', { class: 'sel', r: head ? 18 : pr ? 15 : 12 }));
+  g.appendChild(svg('circle', { class: 'halo', r: head ? 18 : pr ? 15 : 11 }));
+  g.appendChild(svg('circle', { class: 'sel', r: head ? 18 : pr ? 15 : 11 }));
   if (head) g.appendChild(svg('circle', { class: 'crown', r: 13 }));
   if (pr) g.appendChild(svg('circle', { class: 'arc', r: 10.5 }));
   g.appendChild(svg('circle', { class: 'spin', r: head ? 11 : 9 }));
-  g.size = head ? 9 : pr ? 7 : 6;
+  g.size = head ? 9 : pr ? 7 : 5;
   g.appendChild(svg('circle', { class: 'dot', r: g.size }));
   g.appendChild(svg('circle', { class: 'core', r: 0 }));
   g.appendChild(svg('circle', { class: 'hit', r: head ? 16 : 14 }));
