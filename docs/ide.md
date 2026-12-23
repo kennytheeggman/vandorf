@@ -97,9 +97,15 @@ ide --addr 127.0.0.1:9000
   **Collapse all** puts each entry point on one line, without its doc and
   backends; with the diff on it does so only to the unchanged ones, and
   dims them. **Expand all** shows them in full again.
+  The explorer also marks every file that changed against the base, `.sys`
+  or not: + added, ~ changed, − deleted (struck through; click it for its
+  old text), and ~ on the directories they're in. It dims the rest. That's
+  the files as saved, committed or not, but not ignored ones; it looks again
+  on a save, a refresh, or when you change tabs.
   A **file tab** has the toggle too. With the diff on, it shows the file's
   changes since the base in place, removed lines in red above the added ones
-  in green, and counts them in its toolbar. **Expand** shows the whole file,
+  in green, and counts them in its toolbar. The left line number is the
+  base's, the right one the file's now. **Expand** shows the whole file,
   **Collapse** only the changes, with three lines around each (click a fold
   to see more; a file without changes stays whole); the choice is kept for
   the next file. It opens on the first
@@ -142,7 +148,8 @@ Other pages:
 `POST /api/diff {path, source, base}` gives the marks for path's project
 with source in place of its file.
 `GET /api/base/file?path=` (and `&rev=`) reads one file at the base, for a
-file tab's diff: `exists` is false for one that wasn't there, `here` for one
+file tab's diff, and `GET /api/base/changes` lists the files that changed,
+`{path, status}`. In the first, `exists` is false for one that wasn't there, `here` for one
 the working tree no longer has.
 
 To show a place in a file tab, a panel posts the IDE `ide-open` with the

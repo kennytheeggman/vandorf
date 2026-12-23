@@ -834,6 +834,7 @@ window.addEventListener('message', function(e){
   case 'explorer-ready':
     post(e.source, { type: 'vandorf-theme', theme: theme });
     post(e.source, { type: 'ide-active', path: active && active.path, proc: active && active.proc, project: active && active.project });
+    explorerDiff();
     break;
   case 'project-ready':
     post(e.source, { type: 'vandorf-theme', theme: theme });
@@ -851,6 +852,7 @@ window.addEventListener('message', function(e){
     diffOn = !!m.on; store('vandorf.ide.diff', diffOn ? '1' : '0');
     tabs.forEach(function(x){ if (x.frame.contentWindow !== e.source) post(x.frame.contentWindow, { type: 'ide-diff-on', on: diffOn }); });
     if (!diffOn) post($('explorer').contentWindow, { type: 'ide-diff-marks', marks: null });
+    explorerDiff();
     break;
   case 'ide-diff':
     // The active tab's procs that changed: the explorer marks them.
@@ -872,6 +874,8 @@ window.addEventListener('message', function(e){
    merge-base), else this worktree's refs/worktree/base. The toggle shows
    only when there is one. */
 var diffBase = { base: '', describe: '' }, diffOn = store('vandorf.ide.diff') === '1';
+// The explorer marks the files that changed against the base.
+function explorerDiff(){ post($('explorer').contentWindow, { type: 'ide-diff-base', base: diffOn ? diffBase.base : '' }); }
 function loadBase(rev){
   fetch('/api/base' + (rev ? '?rev=' + encodeURIComponent(rev) : '')).then(function(r){ return r.json(); }).then(function(b){
     // grove's base wins over the ref, whichever answers first.
@@ -879,6 +883,7 @@ function loadBase(rev){
     var same = b.base === diffBase.base && b.describe === diffBase.describe;
     diffBase = { base: b.base, describe: b.describe, grove: !!rev };
     if (same) return;
+    explorerDiff();
     tabs.forEach(function(x){ post(x.frame.contentWindow, { type: 'ide-base', base: b.base, describe: b.describe }); });
   }).catch(function(){});
 }

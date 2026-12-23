@@ -810,6 +810,72 @@ pub fn git_files(dir: Str, rev: Str) -> Result<List<Str>, String> {
     Ok(names.iter().map(|p| s(p)).collect())
 }
 
+/// Lists the files under dir that differ between commit rev and the
+/// working tree, untracked ones too (not ignored ones), relative to dir,
+/// sorted. A rename is a deletion and an addition.
+pub fn git_changed(dir: Str, rev: Str) -> Result<List<FileChange>, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Ok(List::default());
+    }
+    // Without the lock git takes to refresh its index: someone else may be
+    // committing here.
+    let run = |args: &[&str]| -> Vec<String> {
+        git(&dir, &[&["--no-optional-locks"], args].concat())
+            .unwrap_or_default()
+            .split(|&b| b == 0)
+            .filter(|x| !x.is_empty())
+            .map(|x| String::from_utf8_lossy(x).into_owned())
+            .collect()
+    };
+    let diff = run(&[
+        "diff",
+        "--name-status",
+        "--no-renames",
+        "--relative",
+        "-z",
+        &rev,
+        "--",
+        ".",
+    ]);
+    let mut all: std::collections::BTreeMap<String, &str> = diff
+        .chunks_exact(2)
+        .map(|c| {
+            let status = match c[0].as_str() {
+                "A" => "added",
+                "D" => "deleted",
+                _ => "changed",
+            };
+            (c[1].clone(), status)
+        })
+        .collect();
+    for p in run(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        ".",
+    ]) {
+        // A repository of its own inside this one is listed as "dir/".
+        if !p.ends_with('/') {
+            // At the base, but no longer tracked: it's still here.
+            let status = if all.contains_key(&p) {
+                "changed"
+            } else {
+                "added"
+            };
+            all.insert(p, status);
+        }
+    }
+    Ok(all
+        .iter()
+        .map(|(p, st)| FileChange {
+            path: s(p),
+            status: s(st),
+        })
+        .collect())
+}
+
 /// Reads each of the files at paths, relative to dir, at commit rev; ""
 /// for one that isn't there.
 pub fn git_show_all(dir: Str, rev: Str, paths: List<Str>) -> Result<List<Str>, String> {

@@ -30,7 +30,9 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
 :root[data-theme="dark"]{ --dx-add:#4ade80; --dx-del:#f87171; --dx-mod:#fbbf24 }
 .row.dx-dim > .nm, .row.dx-dim > .badge{ opacity:.4 }
 .row .dx{ margin-left:auto; padding-left:6px; font:700 12px/1 var(--mono) }
-.row .dx.added{ color:var(--dx-add) } .row .dx.changed, .row .dx.touched, .row .dx.unchecked{ color:var(--dx-mod) }
+.row .dx.added{ color:var(--dx-add) } .row .dx.deleted{ color:var(--dx-del) }
+.row .pj + .dx{ margin-left:0 } .row.gone .nm{ text-decoration:line-through }
+ .row .dx.changed, .row .dx.touched, .row .dx.unchecked{ color:var(--dx-mod) }
 /* The stepper: the active tab's changes, one at a time. */
 #dxbar{ display:none; gap:2px; padding:0 6px 0 4px }
 body.dx-on #dxbar{ display:flex }
@@ -80,6 +82,35 @@ function dxCovers(f){ return !!dx && (dx.project != null ? !!f.project && f.proj
 // of its procs changed.
 function dxItem(it){ return dx && dx.marks[it.qual] || ((it.children || []).some(function(c){ return dxItem(c); }) ? 'changed' : null); }
 function dxFile(f){ return f.items.some(function(it){ return dxItem(it); }) ? 'changed' : null; }
+/* The files that changed against the base, .sys or not, as saved: status by
+   path, and the directories with one inside; null with the diff off. */
+var fx = null, fxBase = '', fxSeq = 0;
+var FX_SIGN = { added: '+', changed: '~', deleted: '\u2212' };
+function loadChanges(){
+  var my = ++fxSeq;
+  if (!fxBase){ if (fx){ fx = null; render(); } return; }
+  fetch('/api/base/changes?rev=' + encodeURIComponent(fxBase)).then(function(r){ return r.json(); }).then(function(res){
+    if (my !== fxSeq || !res.ok) return;
+    var next = { files: {}, dirs: {}, key: JSON.stringify(res.files) };
+    if (fx && fx.key === next.key) return;
+    res.files.forEach(function(c){
+      next.files[c.path] = c.status;
+      var parts = c.path.split('/');
+      // Only what the tree lists: not hidden directories, nor builds.
+      if (parts.slice(0, -1).some(function(d){ return d[0] === '.' || d === 'target' || d === 'node_modules'; })) return;
+      for (var i = 0; i < parts.length; i++) next.dirs[parts.slice(0, i).join('/')] = true;
+    });
+    fx = next; render();
+  }).catch(function(){});
+}
+// Deleted files, listed where they were. Not .sys ones: they have no tab
+// that could show them.
+function goneFiles(){
+  return Object.keys(fx ? fx.files : {}).filter(function(p){
+    return fx.files[p] === 'deleted' && !/\.sys$/i.test(p) && !p.split('/').slice(0, -1).some(function(d){ return d[0] === '.' || d === 'target' || d === 'node_modules'; });
+  });
+}
+function fxMark(status, title){ return status ? '<span class="dx ' + status + '" title="' + esc(title || status) + '">' + FX_SIGN[status] + '</span>' : ''; }
 /* Directories holding a vandorf.toml, by path: their project info. */
 function projects(){
   var out = {};
@@ -105,7 +136,7 @@ function load(){
 /* Files nest under their directories; a file is a directory of its procs. */
 function build(){
   var root = { dirs: {}, files: [] };
-  data.files.concat(showFiles ? (data.others || []).map(function(p){ return { path: p, other: true, items: [] }; }) : []).forEach(function(f){
+  data.files.concat(showFiles ? (data.others || []).concat(goneFiles()).map(function(p){ return { path: p, other: true, items: [] }; }) : []).forEach(function(f){
     var parts = f.path.split('/'), d = root;
     for (var i = 0; i < parts.length - 1; i++){
       d = d.dirs[parts[i]] = d.dirs[parts[i]] || { dirs: {}, files: [], name: parts[i], path: parts.slice(0, i + 1).join('/') };
@@ -177,22 +208,24 @@ function render(){
       var inner = [];
       var save = h; h = inner; dir(c, d + 1); h = save;
       if (q && !inner.length) return;
+      var cdx = fx && fx.dirs[c.path] ? 'changed' : null, cdim = fx && !cdx ? ' dx-dim' : '', cmark = fxMark(cdx, 'files in it changed');
       var proj = pj[c.path];
       if (proj){
-        h.push('<div class="row project' + (op ? ' open' : '') + (active.project === c.path ? ' sel' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1" data-project="' + esc(c.path) + '"' +
+        h.push('<div class="row project' + cdim + (op ? ' open' : '') + (active.project === c.path ? ' sel' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1" data-project="' + esc(c.path) + '"' +
           ' title="' + esc('project ' + proj.name + ' — click for its overview') + '">' +
-          '<span class="tw">▶</span><span class="badge project"></span><span class="nm">' + esc(c.name) + '</span><span class="pj">' + esc(proj.name) + '</span></div>');
+          '<span class="tw">▶</span><span class="badge project"></span><span class="nm">' + esc(c.name) + '</span><span class="pj">' + esc(proj.name) + '</span>' + cmark + '</div>');
       } else {
-        h.push('<div class="row' + (op ? ' open' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1">' +
-          '<span class="tw">▶</span><span class="badge dir">▣</span><span class="nm">' + esc(c.name) + '</span></div>');
+        h.push('<div class="row' + cdim + (op ? ' open' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1">' +
+          '<span class="tw">▶</span><span class="badge dir">▣</span><span class="nm">' + esc(c.name) + '</span>' + cmark + '</div>');
       }
       if (op) h.push.apply(h, inner);
     });
     dd.files.sort(function(a, b){ return a.path < b.path ? -1 : 1; }).forEach(function(f){
       if (f.other){
         if (q && f.path.toLowerCase().indexOf(q) < 0) return;
-        h.push('<div class="row minor' + (active.path === f.path ? ' sel' : '') + '"' + pad(d) + ' data-other="' + esc(f.path) + '" title="' + esc(f.path) + '">' +
-          '<span class="tw"></span><span class="badge file">≡</span><span class="nm">' + hl(f.path.split('/').pop(), q) + '</span></div>');
+        var fst = fx && fx.files[f.path];
+        h.push('<div class="row minor' + (active.path === f.path ? ' sel' : '') + (fx && !fst ? ' dx-dim' : '') + (fst === 'deleted' ? ' gone' : '') + '"' + pad(d) + ' data-other="' + esc(f.path) + '" title="' + esc(f.path) + '">' +
+          '<span class="tw"></span><span class="badge file">≡</span><span class="nm">' + hl(f.path.split('/').pop(), q) + '</span>' + fxMark(fst) + '</div>');
         return;
       }
       var key = 'f:' + f.path, kids = f.items.filter(visible);
@@ -200,12 +233,13 @@ function render(){
       var nameHit = q && f.path.toLowerCase().indexOf(q) >= 0;
       if (q && !matching.length && !nameHit) return;
       var op = q ? true : isOpen(key, active.path === f.path);
-      var sel = active.path === f.path && !active.proc, fdx = dxCovers(f) ? dxFile(f) : null;
-      h.push('<div class="row' + (op ? ' open' : '') + (sel ? ' sel' : '') + (dxCovers(f) && !fdx ? ' dx-dim' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1" data-file="' + esc(f.path) + '"' +
+      var sel = active.path === f.path && !active.proc, fdx = dxCovers(f) ? dxFile(f) : null, fgit = fx && fx.files[f.path];
+      var fdim = !fdx && !fgit && (dxCovers(f) || fx);
+      h.push('<div class="row' + (op ? ' open' : '') + (sel ? ' sel' : '') + (fdim ? ' dx-dim' : '') + '"' + pad(d) + ' data-k="' + esc(key) + '" data-tw="1" data-file="' + esc(f.path) + '"' +
         ' title="' + esc(f.path + (f.project ? ' — project ' + f.project.name : '') + (f.error ? '\n' + f.error : '')) + '">' +
         '<span class="tw">▶</span><span class="badge file">S</span><span class="nm">' + hl(f.path.split('/').pop(), q) + '</span>' +
         (f.error ? '<span class="er" title="' + esc(f.error) + '">!</span>' : '') +
-        (fdx ? '<span class="dx changed" title="procs in it changed">~</span>' : '') + '</div>');
+        (fgit ? fxMark(fgit) : fxMark(fdx, 'procs in it changed')) + '</div>');
       if (op) items(nameHit && !matching.length ? kids : kids, f, d + 1);
     });
   }
@@ -251,7 +285,9 @@ $('q').addEventListener('keydown', function(e){
     else if (f) post({ type: 'ide-open', path: f.dataset.other, newTab: e.ctrlKey || e.metaKey });
   }
 });
-$('bRefresh').onclick = load;
+$('bRefresh').onclick = function(){ load(); loadChanges(); };
+// Files change outside the IDE too: an agent at work, a commit.
+window.addEventListener('focus', loadChanges);
 
 /* ---------- the diff's stepper ---------- */
 var dxErr = null;
@@ -319,7 +355,8 @@ window.addEventListener('message', function(e){
   if (e.origin !== location.origin || !e.data) return;
   var m = e.data;
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
-  if (m.type === 'ide-refresh') load();
+  if (m.type === 'ide-refresh'){ load(); loadChanges(); }
+  if (m.type === 'ide-diff-base'){ fxBase = m.base || ''; loadChanges(); }
   if (m.type === 'ide-diff-marks') setDiff(m);
   if (m.type === 'ide-diff-step') step(m.dir);
   if (m.type === 'ide-active'){
@@ -327,7 +364,7 @@ window.addEventListener('message', function(e){
     active = { path: m.path || null, proc: m.proc || null, project: m.project != null ? m.project : null };
     if (active.path !== was.path || active.proc !== was.proc || active.project !== was.project) reveal = true;
     if (m.path) openTo(m.path, m.proc);
-    render();
+    render(); loadChanges();
   }
 });
 post({ type: 'explorer-ready' });

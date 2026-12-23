@@ -2,7 +2,8 @@
 // marks on the diagram. GET /api/base names the base, POST /api/diff diffs
 // the base against the working tree (with the editor's text in place of its
 // file), GET /api/base/file reads one file at the base, for a file tab's
-// diff, and GET /api/diff/gallery diffs pairs of programs, for the gallery
+// diff, GET /api/base/changes lists the files that changed, for the
+// explorer, and GET /api/diff/gallery diffs pairs of programs, for the gallery
 // page. The marks are src/doc/diff.sys's.
 
 // The value of a query parameter; "" if it isn't there.
@@ -37,6 +38,18 @@ proc BaseRoute(req: HttpRequest): HttpResponse {
 	Session.Base -> DiffBase(s = { dir = this, rev = Param(q = BaseRoute.req.query, key = "rev") });
 	DiffBase -> Git.Describe(dir = Session.Base, rev = this);
 	Git.Describe -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "base", value = Str(DiffBase) }, { key = "describe", value = Str(this) }])));
+}
+
+// Serves GET /api/base/changes[?rev=..]: the files under the source
+// directory that the working tree, as saved, changed against the base (rev,
+// or this worktree's), for the explorer's marks; none without a base.
+proc BaseChangesRoute(req: HttpRequest): HttpResponse {
+	// Each changed file as JSON: { path, status }.
+	func ChangesJson(xs: []FileChange): []Json = "ide_leaf.rs:changes_json";
+	BaseChangesRoute -> Session.Base(n = 0);
+	Session.Base -> DiffBase(s = { dir = this, rev = Param(q = BaseChangesRoute.req.query, key = "rev") });
+	DiffBase -> Git.Changed(dir = Session.Base, rev = this);
+	Git.Changed -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "base", value = Str(DiffBase) }, { key = "files", value = Arr(ChangesJson(xs = this)) }])));
 }
 
 // Serves GET /api/base/file?path=..[&rev=..]: the text of the file at path at

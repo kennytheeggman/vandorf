@@ -75,7 +75,7 @@ $('main').addEventListener('pointerdown', function(){ up({ type: 'ide-pin' }); }
 var S = { path: null, saved: '', loaded: false, failed: false, pendingBuffer: null, pendingLine: null };
 
 /* ---------- editor ---------- */
-var mo = null, ed = null, dxEd = null, quiet = false, changed = function(){};
+var mo = null, ed = null, dxEd = null, dxMarks = null, quiet = false, changed = function(){};
 // The editor on screen: the diff's, on the same model, while it's shown.
 function view(){ return document.body.classList.contains('dx-shown') ? dxEd.getModifiedEditor() : ed; }
 var editor = {
@@ -129,6 +129,7 @@ function addToml(){
     mlLiteral: [[/'''/, 'string', '@pop'], [/[^']+|'/, 'string']],
   } });
 }
+function css(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 /* The IDE's colors, from ui.css, as a Monaco theme. */
 function paint(){
   if (!mo) return;
@@ -221,7 +222,10 @@ function showDiff(){
   if (!ed) makeEditor();
   if (!dxEd){
     dxEd = mo.editor.createDiffEditor($('dxEd'), Object.assign({ renderSideBySide: false, originalEditable: false, ignoreTrimWhitespace: false,
-      renderMarginRevertIcon: false, renderGutterMenu: false }, LOOK));
+      renderMarginRevertIcon: false, renderGutterMenu: false, renderOverviewRuler: false }, LOOK));
+    // The scrollbar is the editor's own, not Monaco's wider one for a diff;
+    // diffUpdated marks the changes in it.
+    dxMarks = dxEd.getModifiedEditor().createDecorationsCollection();
     dxEd.onDidUpdateDiff(diffUpdated);
   }
   dxEd.updateOptions({ readOnly: !S.loaded, hideUnchangedRegions: regions(DX.collapsed) });
@@ -275,6 +279,11 @@ function diffUpdated(){
     add += lines(m.modified, c.modifiedStartLineNumber, c.modifiedEndLineNumber);
     del += lines(m.original, c.originalStartLineNumber, c.originalEndLineNumber);
   });
+  dxMarks.set(list.map(function(c){
+    var gone = !c.modifiedEndLineNumber, from = Math.max(1, c.modifiedStartLineNumber);
+    return { range: new mo.Range(from, 1, gone ? from : c.modifiedEndLineNumber, 1),
+      options: { overviewRuler: { color: css(gone ? '--dx-del' : '--dx-add'), position: mo.editor.OverviewRulerLane.Full } } };
+  }));
   var what = !DX.old.exists ? 'new file' : S.failed ? 'deleted' : '';
   if (add || del) stat(what, false, add, del);
   else stat(what || (m.original.getValue(0, true) === m.modified.getValue(0, true) ? 'no changes' : 'only its line ends changed'));
@@ -376,7 +385,10 @@ window.addEventListener('message', function(e){
   case 'ide-activate': up({ type: 'ide-status', text: last.text, cls: last.cls }); break;
   }
 });
-function theme(t){ document.documentElement.setAttribute('data-theme', t); paint(); }
+function theme(t){
+  document.documentElement.setAttribute('data-theme', t); paint();
+  if (document.body.classList.contains('dx-shown')) diffUpdated();
+}
 
 function init(path, line, buffer){
   if (S.path != null) return;

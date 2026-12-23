@@ -50,6 +50,10 @@ interface Files {
 	func ReadAll(paths: []string): []string = "ide_io.rs:read_all";
 }
 
+// A file that differs from the base. status: "added", "changed" or
+// "deleted".
+type FileChange = { path: string, status: string };
+
 // The git repository the IDE's files are in, for diffs (#55): a worktree's
 // base, and files at a commit. Each runs git in dir.
 interface Git {
@@ -63,6 +67,10 @@ interface Git {
 	func Describe(dir: string, rev: string): string = "ide_io.rs:git_describe";
 	// Lists the files under dir at commit rev, relative to dir, sorted.
 	func Files(dir: string, rev: string): []string = "ide_io.rs:git_files";
+	// Lists the files under dir that differ between commit rev and the
+	// working tree, untracked ones too (not ignored ones), relative to dir,
+	// sorted. A rename is a deletion and an addition.
+	func Changed(dir: string, rev: string): []FileChange = "ide_io.rs:git_changed";
 	// Reads each of the files at paths, relative to dir, at commit rev; ""
 	// for one that isn't there.
 	func ShowAll(dir: string, rev: string, paths: []string): []string = "ide_io.rs:git_show_all";

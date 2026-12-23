@@ -1081,6 +1081,18 @@ pub fn base_name(p: Str) -> Result<Str, String> {
     Ok(p.rsplit('/').next().unwrap_or("").into())
 }
 
+/// Each changed file as JSON: { path, status }.
+pub fn changes_json(xs: List<FileChange>) -> Result<List<Json>, String> {
+    let field = |key: &str, x: &Str| JsonField {
+        key: key.into(),
+        value: Json::Str(x.clone()),
+    };
+    Ok(xs
+        .iter()
+        .map(|c| Json::Obj(vec![field("path", &c.path), field("status", &c.status)].into()))
+        .collect())
+}
+
 /// Whether p, a path that needn't exist, is relative and has no `..`, so
 /// it can't lead out of the directory it's under.
 pub fn inside(p: Str) -> Result<bool, String> {
