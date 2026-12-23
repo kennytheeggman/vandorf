@@ -584,6 +584,9 @@ function workWords(i){
   if (!w.length && i.status !== 'merged') w.push('no changes of its own');
   return w.join(', ');
 }
+/* Whether an agent's turn is running there: it has the spinner whatever its
+   colour says, since an agent may be at work on a conflict, say. */
+function busy(i){ return i.status === 'active' && !!i.agent && i.agent.state === 'working'; }
 /* node work: end */
 /* The core's radius for each form, in an outline of radius r. */
 function coreR(work, r){ return work === 'synced' ? r : work === 'local' ? r - 2.7 : work === 'behind' ? Math.min(r - 2.9, r * .6) : 0; }
@@ -635,7 +638,7 @@ function drawTree(){
     }
     x.g.idea = id;
     var st = stateOf(i), work = workOf(i);
-    x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : '') + ' w-' + work + (id === cur ? ' on' : '') + (st ? ' ' + st : ''));
+    x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : '') + ' w-' + work + (id === cur ? ' on' : '') + (st ? ' ' + st : '') + (busy(i) && st !== 'working' ? ' working' : ''));
     x.g.querySelector('.core').setAttribute('r', coreR(work, x.g.size));
     var arc = x.g.querySelector('.arc'); if (arc) arc.setAttribute('class', 'arc' + (i.checks ? ' ' + i.checks : ''));
     var fs = i.follow ? i.follow.state : '';
@@ -773,6 +776,7 @@ function tip(e, i){
     i.behind ? 'Behind ' + onto + ': rebase it' : 'Idle');
   if (isHead(i) && f && f.state === 'waiting') what = 'Not fast-forwarded to its upstream yet';
   var line = el('div', 't-state ' + (st || (f && f.state === 'waiting' ? 'waiting' : ''))); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
+  if (busy(i) && st !== 'working'){ var at = el('div', 't-state working'); at.appendChild(el('i')); at.appendChild(el('span', '', 'Working')); t.appendChild(at); }
   // Why it's behind, in words: waiting for the agent to finish, waiting for
   // uncommitted changes, conflicts in: a.rs, b.rs, HEAD has diverged from ...
   if (f && (isPr(i) || f.state !== 'queued' && f.state !== 'behind')) t.appendChild(el('div', 't-msg', f.why));

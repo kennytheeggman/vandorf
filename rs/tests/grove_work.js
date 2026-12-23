@@ -7,7 +7,7 @@ const fs = require('fs');
 const html = fs.readFileSync(process.argv[2], 'utf8');
 const a = html.indexOf('/* node work: begin.'), b = html.indexOf('/* node work: end */');
 if (a < 0 || b < 0) throw new Error('no node work in grove.html');
-const { workOf, workWords } = new Function(html.slice(a, b) + '\nreturn { workOf: workOf, workWords: workWords };')();
+const { workOf, workWords, busy } = new Function(html.slice(a, b) + '\nreturn { workOf: workOf, workWords: workWords, busy: busy };')();
 
 let failed = 0;
 function check(what, node, form, words){
@@ -46,4 +46,12 @@ check('one reset to before a commit it pushed', and(pr, { missing: 1 }), 'behind
 check('a pull request with no upstream', and(pr, { tracked: false }), 'synced', 'no upstream to compare with');
 check('HEAD with no upstream', and(head, { tracked: false }), 'local', 'commits not pushed: no upstream');
 check('a detached HEAD', and(head, { tracked: false, branch: '' }), 'synced', 'detached: no upstream to compare with');
+// The spinner: while an agent works, in conflict or not.
+for (const [what, n, want] of [
+  ['working', { status: 'active', agent: { state: 'working' } }, true],
+  ['working on a conflict', { status: 'active', agent: { state: 'working' }, follow: { state: 'conflict' } }, true],
+  ['done', { status: 'active', agent: { state: 'done' } }, false],
+  ['no agent', { status: 'active', agent: null }, false],
+  ['discarded', { status: 'discarded', agent: { state: 'working' } }, false],
+]) if (busy(n) !== want){ failed++; console.error('FAIL: busy, ' + what); }
 process.exit(failed ? 1 : 0);

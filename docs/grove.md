@@ -439,6 +439,7 @@ instead, and the rebase undone on a conflict.
   A node shows what its agent is doing, as grove sees it over ACP (see
   [Agents over ACP](#agents-over-acp)): a spinner while it's **working**,
   amber with a pulse when it needs **attention**, green when it's **done**.
+  The spinner shows on a red node too, while an agent works on its conflict.
   Once someone views the idea, a done report's node looks idle again (gray),
   and an attention report's turns a quieter blue. That
   acknowledgment applies across windows and reloads until the agent reports
