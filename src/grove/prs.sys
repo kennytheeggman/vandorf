@@ -24,8 +24,14 @@
 // passing, failing, pending or "" for none; review: APPROVED,
 // CHANGES_REQUESTED, REVIEW_REQUIRED or ""; mergeable: MERGEABLE,
 // CONFLICTING or UNKNOWN; updated: when it last changed (ISO 8601); cross:
-// whether its branch is in another repository (a fork's).
-type Pr = { id: string, number: int, name: string, title: string, author: string, head: string, base: string, base_pr: int, branch: string, url: string, draft: bool, state: string, checks: string, review: string, mergeable: string, updated: string, cross: bool, sections: []Section };
+// whether its branch is in another repository (a fork's). What grove records
+// of its local branch, which it rebases without pushing (follow.sys): fork,
+// its parent's commit it's built on ("" when that isn't known), and fork_of,
+// the parent that was ("" for HEAD, or merged once that pull request has
+// been merged); remote, the last head of its remote branch whose commits it
+// has, as they were or rebased (PrRemote); rebased, its head when all it has
+// is a rebase of what its remote branch had.
+type Pr = { id: string, number: int, name: string, title: string, author: string, head: string, base: string, base_pr: int, branch: string, url: string, draft: bool, state: string, checks: string, review: string, mergeable: string, updated: string, cross: bool, fork: string, fork_of: string, remote: string, rebased: string, sections: []Section };
 
 // A pin, from before pull requests (#35): its id (kind@ref), its metadata's
 // file name in grove/pins, its kind (branch, tag or commit), ref, name and
@@ -75,6 +81,16 @@ func PrAt(porcelain: string, prs: []Pr, top: string): string = "prs_leaf.rs:pr_a
 // A pull request as an idea, for what they share: its id, name and
 // sections, with no parent or fork, active.
 func PrAsIdea(p: Pr): Idea = "prs_leaf.rs:pr_as_idea";
+// The viewed pull requests as nodes for the queue: each as an idea with its
+// parent and its fork, a loose one's parent being "@", which is no node.
+func PrNodes(prs: []Pr, main: string): []Idea = "prs_leaf.rs:pr_nodes";
+// The pull requests of prs whose fork is a commit of the pull request id,
+// marked as merged there, so the fork still holds on their next parent.
+func ForksMerged(prs: []Pr, id: string): []Pr = "prs_leaf.rs:forks_merged";
+// A pull request rebased from its head from ("" if that isn't known) to
+// now, on its parent's commit fork. When all it had was on its remote, or
+// was only a rebase of that already, so is what it has now (rebased).
+func RebasedPr(p: Pr, parent: string, fork: string, from: string, now: string): Pr = "prs_leaf.rs:rebased_pr";
 // The node at the top of an idea's line in xs, its parents resolved: HEAD
 // ("") or the viewed pull request its line hangs from (id itself, if it's
 // one); "" for HEAD or when the line ends elsewhere.
@@ -187,6 +203,111 @@ proc SavePr(s: { repo: Repo, pr: Pr }): Res<string> {
 		Ok(_) -> id(Ok(SavePr.s.pr.id)),
 		Err(e) -> id(Err(GroveErr(msg = "cannot save #" + Itoa(i = SavePr.s.pr.number) + ": " + e.msg)))
 	};
+}
+
+// Stores each viewed pull request of prs in turn (SavePr), going on past one
+// that can't be. Gives how many there were.
+proc SavePrs(s: { repo: Repo, prs: []Pr, i: int }): int {
+	SavePrs switch {
+		(this.s.i == this.s.prs.len) -> id(this.s.i),
+		else -> SavePr(s = { repo = this.s.repo, pr = this.s.prs[this.s.i] })
+	};
+	SavePr -> SavePrs(s = { ..SavePrs.s, i = SavePrs.s.i + 1 });
+}
+
+// A pull request's remote branch: up, its head as last fetched ("" when
+// there's none), and had, the last of its heads whose commits the local
+// branch has, as they were or rebased here. When they differ, the remote
+// has commits the local branch never had (someone else's, say), which
+// neither a rebase nor a push may pass over.
+type RemoteHead = { up: string, had: string };
+
+// Works out a pull request's RemoteHead, and records had (remote). It's up
+// when the local branch has all of up, when it's the one recorded, or when
+// the local branch was once at it (its reflog); else the one recorded, or
+// with none, the last it was at that up is built on.
+proc PrRemote(s: { repo: Repo, pr: Pr }): RemoteHead {
+	PrRemote -> Grove.Git(dir = this.s.repo.top, args = ["rev-parse", "--verify", "--quiet", this.s.pr.branch + "@{upstream}^{commit}"]) as Up;
+	Up switch {
+		Ok(u) -> Grove.Git(dir = PrRemote.s.repo.top, args = ["merge-base", "--is-ancestor", u, "refs/heads/" + PrRemote.s.pr.branch]) as Within,
+		Err(_) -> id({ up = "", had = PrRemote.s.pr.remote })
+	};
+	Within switch {
+		Ok(_) -> id(UnwrapR2(r = Up)) as Had,
+		Err(_) -> switch {
+			(UnwrapR2(r = Up) == PrRemote.s.pr.remote) -> id(PrRemote.s.pr.remote) as Had,
+			else -> Grove.Git(dir = PrRemote.s.repo.top, args = ["merge-base", "--fork-point", "refs/heads/" + PrRemote.s.pr.branch, UnwrapR2(r = Up)]) as Point
+		}
+	};
+	Point switch {
+		(OkOr(r = this, d = "") == UnwrapR2(r = Up) || PrRemote.s.pr.remote == "") -> id(OkOr(r = this, d = "")) as Had,
+		else -> id(PrRemote.s.pr.remote) as Had
+	};
+	Had switch {
+		(this == PrRemote.s.pr.remote) -> id({ up = UnwrapR2(r = Up), had = this }),
+		else -> LoadPr(s = { repo = PrRemote.s.repo, id = PrRemote.s.pr.id })
+	};
+	LoadPr switch {
+		Ok(p) -> SavePr(s = { repo = PrRemote.s.repo, pr = { ..p, remote = Had } }),
+		Err(_) -> id({ up = UnwrapR2(r = Up), had = Had })
+	};
+	SavePr -> id({ up = UnwrapR2(r = Up), had = Had });
+}
+
+// Works out the commit of its parent's that the pull request id of f is
+// built on, and records it (fork, fork_of), giving the pull request. That's
+// the parent's head, if it has that; else where the two meet, unless the one
+// recorded is later: its parent was rebased since, so where they meet is
+// before the parent's old commits, which aren't its own. The one recorded
+// counts only while it's in the branch, and for the parent it was recorded
+// for, or that one's own parent once it's merged: moved onto another base any
+// other way, a pull request keeps every commit. With none that counts, it's
+// where it meets its parent, or its parent's remote branch, if that's later.
+// One whose commits are all in its parent keeps what's recorded.
+proc SettleFork(s: { repo: Repo, f: Forest, id: string }): Pr {
+	SettleFork -> id(UnwrapOnePr(r = FindPr(prs = this.s.f.prs, id = this.s.id))) as P;
+	P -> id(PrParentOf(prs = SettleFork.s.f.prs, main = SettleFork.s.f.main, id = this.id)) as Parent;
+	Parent -> NodeHead(s = { repo = SettleFork.s.repo, id = this }) as Phead;
+	Phead switch {
+		Ok(_) -> NodeHead(s = { repo = SettleFork.s.repo, id = P.id }) as Own,
+		Err(_) -> id(P)
+	};
+	Own switch {
+		Ok(h) -> Grove.Git(dir = SettleFork.s.repo.top, args = ["merge-base", h, UnwrapR2(r = Phead)]) as Meet,
+		Err(_) -> id(P)
+	};
+	Meet switch {
+		Ok(b) -> switch {
+			(b == UnwrapR2(r = Own)) -> id(P.fork) as Fork,
+			(b == UnwrapR2(r = Phead)) -> id(b) as Fork,
+			(P.fork == "" || (P.fork_of != Parent && P.fork_of != "merged")) -> id(0) as Unknown,
+			else -> Grove.Git(dir = SettleFork.s.repo.top, args = ["merge-base", "--is-ancestor", P.fork, UnwrapR2(r = Own)]) as Held
+		},
+		Err(_) -> id(P)
+	};
+	Held switch {
+		Ok(_) -> Grove.Git(dir = SettleFork.s.repo.top, args = ["merge-base", "--is-ancestor", P.fork, UnwrapR2(r = Meet)]) as Past,
+		Err(_) -> id(0) as Unknown
+	};
+	Past switch {
+		Ok(_) -> id(UnwrapR2(r = Meet)) as Fork,
+		Err(_) -> id(P.fork) as Fork
+	};
+	Unknown switch {
+		(IsPrId(id = Parent)) -> PrRemote(s = { repo = SettleFork.s.repo, pr = UnwrapOnePr(r = FindPr(prs = SettleFork.s.f.prs, id = Parent)) }),
+		else -> id(UnwrapR2(r = Meet)) as Fork
+	};
+	PrRemote -> Grove.Git(dir = SettleFork.s.repo.top, args = ["merge-base", UnwrapR2(r = Own), UnwrapR2(r = Phead), OrStr(a = this.up, d = UnwrapR2(r = Phead)), OrStr(a = this.had, d = UnwrapR2(r = Phead))]) as Wider;
+	Wider -> id(OkOr(r = this, d = UnwrapR2(r = Meet))) as Fork;
+	Fork switch {
+		(this == P.fork && Parent == P.fork_of) -> id(P),
+		else -> LoadPr(s = { repo = SettleFork.s.repo, id = P.id })
+	};
+	LoadPr switch {
+		Ok(p) -> SavePr(s = { repo = SettleFork.s.repo, pr = { ..p, fork = Fork, fork_of = Parent } }),
+		Err(_) -> id(P)
+	};
+	SavePr -> id({ ..P, fork = Fork, fork_of = Parent });
 }
 
 // Gives a node's head: HEAD's commit for "", a pull request's local

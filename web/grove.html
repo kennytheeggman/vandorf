@@ -29,9 +29,9 @@ body{ background:var(--app) }
 #map{ position:absolute; inset:0; width:100%; height:100%; display:block }
 .e{ fill:none; stroke:var(--mut); stroke-opacity:.42; stroke-width:1.4; stroke-linecap:round }
 .e.path{ stroke:var(--accent); stroke-opacity:.9; stroke-width:2 }
-/* How an idea follows its parent: behind and in the queue, dotted; behind
+/* How an idea or a pull request follows its parent: behind and in the queue, dotted; behind
    and waiting for it to be idle, yellow and broken; behind with a conflict,
-   red and broken. */
+   or a pull request only a person can move on, red and broken. */
 .e.behind{ stroke-dasharray:2 4 }
 .e.waiting{ stroke:var(--dirty); stroke-opacity:.85; stroke-dasharray:7 5 }
 .e.conflict{ stroke:var(--err); stroke-opacity:.85; stroke-dasharray:7 5 }
@@ -70,8 +70,8 @@ body{ background:var(--app) }
 .n.seen .dot{ fill:var(--seen); stroke:var(--seen) }
 .n.att .dot{ fill:var(--dirty); stroke:var(--dirty) }
 .n.att .halo{ fill:var(--dirty); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
-/* A conflict with its parent (or HEAD diverged from its upstream): red, a
-   quieter red once someone has shown it. HEAD waiting to fast-forward: a
+/* A conflict with its parent (or HEAD diverged from its upstream), or a
+   pull request to pull or to rebase by hand: red, a quieter red once someone has shown it. HEAD waiting to fast-forward: a
    yellow ring. */
 .n.conflict .dot, .n.head.conflict .dot{ fill:var(--err); stroke:var(--err) }
 .n.conflict .halo{ fill:var(--err); animation:pulse 1.8s cubic-bezier(.2,.6,.3,1) infinite }
@@ -526,9 +526,9 @@ function onPath(id){ for (var p = byId[cur]; p && p.id !== ''; p = byId[parentOf
 function stateOf(i){
   if (i.status === 'merged') return 'merged';
   if (i.status === 'discarded') return 'gone';
-  // A conflict counts as attention, but is red: amber is only an agent (or
+  // A conflict (stuck) counts as attention, but is red: amber is only an agent (or
   // an interior) asking for it.
-  if (i.follow && i.follow.state === 'conflict') return i.follow.seen ? 'conflict quiet' : 'conflict';
+  if (stuck(i)) return i.follow.seen ? 'conflict quiet' : 'conflict';
   if (attention[i.id]) return 'att';
   if (i.agent && i.agent.state === 'working') return 'working';
   // A done report once seen looks idle: 'cleared' has no style of its own.
@@ -536,6 +536,9 @@ function stateOf(i){
   if (i.agent && i.agent.state === 'attention') return i.agent.seen ? 'seen' : 'att';
   return '';
 }
+/* Whether only a person can get i following its parent again: a conflict, or a pull request to pull or
+   to rebase by hand. */
+function stuck(i){ return !!i.follow && /^(conflict|pull|by hand)$/.test(i.follow.state); }
 function nodeEl(i){
   var head = isHead(i), pr = isPr(i);
   var g = svg('g', { class: 'n' });
@@ -584,7 +587,7 @@ function drawTree(){
     x.g.setAttribute('class', 'n' + (isHead(i) ? ' head' : isPr(i) ? ' pr' + (i.draft ? ' draft' : '') : i.own ? ' own' : '') + (id === cur ? ' on' : '') + (st ? ' ' + st : ''));
     var arc = x.g.querySelector('.arc'); if (arc) arc.setAttribute('class', 'arc' + (i.checks ? ' ' + i.checks : ''));
     var fs = i.follow ? i.follow.state : '';
-    if (x.e) x.e.setAttribute('class', 'e' + (onPath(id) ? ' path' : '') + (fs === 'conflict' || fs === 'waiting' ? ' ' + fs : i.behind ? ' behind' : '') + (i.loose ? ' loose' : '') + (st === 'gone' || st === 'merged' ? ' gone' : ''));
+    if (x.e) x.e.setAttribute('class', 'e' + (onPath(id) ? ' path' : '') + (stuck(i) ? ' conflict' : fs === 'waiting' ? ' waiting' : i.behind ? ' behind' : '') + (i.loose ? ' loose' : '') + (st === 'gone' || st === 'merged' ? ' gone' : ''));
     if (isHead(i)) x.g.classList.toggle('waiting', fs === 'waiting');
     x.parent = parentOf(i);
   });
@@ -704,8 +707,8 @@ function tip(e, i){
   var what = {
     merged: 'Merged into ' + (top ? labelOf(top) : 'HEAD'),
     gone: 'Discarded',
-    conflict: isHead(i) ? 'Not following its upstream' : i.rebasing ? 'Rebase stopped on a conflict' : 'Conflicts with ' + onto,
-    'conflict quiet': isHead(i) ? 'Not following its upstream (seen)' : i.rebasing ? 'Rebase stopped on a conflict (seen)' : 'Conflicts with ' + onto + ' (seen)',
+    conflict: f && f.state === 'pull' ? 'Needs a pull' : f && f.state === 'by hand' ? 'Needs a rebase by hand' : isHead(i) ? 'Not following its upstream' : i.rebasing ? 'Rebase stopped on a conflict' : 'Conflicts with ' + onto,
+    'conflict quiet': f && f.state === 'pull' ? 'Needs a pull (seen)' : f && f.state === 'by hand' ? 'Needs a rebase by hand (seen)' : isHead(i) ? 'Not following its upstream (seen)' : i.rebasing ? 'Rebase stopped on a conflict (seen)' : 'Conflicts with ' + onto + ' (seen)',
     att: 'Needs attention',
     working: 'Working',
     done: 'Done',
@@ -720,7 +723,7 @@ function tip(e, i){
   var line = el('div', 't-state ' + (st || (f && f.state === 'waiting' ? 'waiting' : ''))); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
   // Why it's behind, in words: waiting for the agent to finish, waiting for
   // uncommitted changes, conflicts in: a.rs, b.rs, HEAD has diverged from ...
-  if (f && f.state !== 'queued' && (f.state !== 'behind' || isPr(i))) t.appendChild(el('div', 't-msg', f.why));
+  if (f && (isPr(i) || f.state !== 'queued' && f.state !== 'behind')) t.appendChild(el('div', 't-msg', f.why));
   var msg = attention[i.id] || (i.agent && i.agent.message) || '';
   if (msg) t.appendChild(el('div', 't-msg', msg));
   if (isPr(i)){
@@ -730,7 +733,7 @@ function tip(e, i){
     row('checks', i.checks || 'none', i.checks || '');
     row('review', ({ APPROVED: 'approved', CHANGES_REQUESTED: 'changes requested', REVIEW_REQUIRED: 'review required' })[i.review] || 'none');
     row('mergeable', ({ MERGEABLE: 'yes', CONFLICTING: 'no: it conflicts with ' + i.base })[i.mergeable] || 'unknown');
-    if (i.tracked && (i.ahead || i.pull)) row('', (i.ahead ? i.ahead + ' to push' : '') + (i.ahead && i.pull ? ', ' : '') + (i.pull ? i.pull + ' to pull' : ''));
+    if (i.sync) row('', i.sync);
     if (i.loose) t.appendChild(el('div', 't-msg', 'Its base, ' + i.base + ', is neither HEAD’s branch nor a viewed pull request’s' + (i.basePr ? ': #' + i.basePr + ' is open' : '') + '.'));
   }
   if (isHead(i) || isPr(i)){
@@ -1062,7 +1065,7 @@ function menu(x, y, i){
     if (i.loose && i.basePr) add('View #' + i.basePr, function(){ viewPr(i.basePr); });
     if (i.loose) add('Rebase (its base isn’t viewed)', null, 'off');
     else add('Rebase onto ' + labelOf(byId[parentOf(i)] || byId['']), function(){ rebase(i); });
-    add(i.tracked && i.ahead ? 'Push ' + i.ahead + ' commit' + (i.ahead === 1 ? '' : 's') : 'Push', function(){ pushPull(i, 'push'); }, i.tracked && i.ahead ? '' : 'off');
+    add(i.rebased ? 'Push (it was rebased here)' : i.tracked && i.ahead ? 'Push ' + i.ahead + ' commit' + (i.ahead === 1 ? '' : 's') : 'Push', function(){ pushPull(i, 'push'); }, i.tracked && i.ahead ? '' : 'off');
     add(i.tracked && i.pull ? 'Pull ' + i.pull + ' commit' + (i.pull === 1 ? '' : 's') : 'Pull', function(){ pushPull(i, 'pull'); }, i.tracked && i.pull ? '' : 'off');
     if (i.url) add('Open on GitHub', function(){ window.open(i.url, '_blank', 'noopener'); });
     m.appendChild(el('hr'));
@@ -1122,8 +1125,8 @@ function see(id){
   var i = byId[id];
   if (!i) return;
   var report = !!i.agent && (i.agent.state === 'done' || i.agent.state === 'attention') && !i.agent.seen;
-  // A conflict, too, turns quieter once shown.
-  var conflict = !!i.follow && i.follow.state === 'conflict' && !i.follow.seen;
+  // A conflict (stuck), too, turns quieter once shown.
+  var conflict = stuck(i) && !i.follow.seen;
   if (!report && !conflict) return;
   if (report) i.agent.seen = true;
   if (conflict) i.follow.seen = true;

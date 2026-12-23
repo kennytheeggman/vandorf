@@ -37,7 +37,8 @@ func BranchTaken(branch: string, valid: bool, local: bool, remote: bool): string
 func MergeJson(p: Pr, allowed: []string, method: string, unpushed: int): Json = "prs_leaf.rs:merge_json";
 // A pull request just opened, as grove views it: what gh says of it if it
 // could (fresh), else what grove knows (number, base, head, title, draft),
-// named and laid out as the idea was, its local branch branch.
+// named and laid out as the idea was, on the fork it had, its local branch
+// branch.
 func OpenedPr(fresh: Res<Pr>, number: int, base: string, branch: string, title: string, draft: bool, idea: Idea): Pr = "prs_leaf.rs:opened_pr";
 // A branch name from an idea's name: lower case, each run of anything but
 // letters, digits, '.' and '_' a '-', at most 60 characters ("idea" if
@@ -195,7 +196,8 @@ proc OpenPr(s: { repo: Repo, id: string, branch: string, title: string, body: st
 // Merges a viewed pull request on GitHub (`gh pr merge`) with method (the
 // one last used if "", if the repository allows it: PickMethod), unless
 // it can't be now (MergeBlock: a draft, conflicting, or failing checks
-// unless ignore) or its branch has commits that aren't pushed. The open
+// unless ignore) or its branch has commits that aren't pushed (Unpushed:
+// having only been rebased here doesn't count). The open
 // pull requests stacked on it, into its head branch, are moved onto its
 // base (Retarget), and the viewed ones hang from it at once (Rehang): before
 // the merged one goes, so its going finds them where they now are. Then it
@@ -220,12 +222,12 @@ proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bo
 	Fresh switch {
 		Ok(p) -> switch {
 			(MergeBlock(p = p, ignore = MergePr.s.ignore) != "") -> id(Err(GroveErr(msg = MergeBlock(p = p, ignore = MergePr.s.ignore)))),
-			else -> Grove.Git(dir = MergePr.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + UnwrapOnePr(r = LoadPr).branch + "..." + UnwrapOnePr(r = LoadPr).branch + "@{upstream}"]) as Counts
+			else -> Unpushed(s = { repo = MergePr.s.repo, pr = UnwrapOnePr(r = LoadPr) })
 		},
 		Err(e) -> id(Err(e))
 	};
-	Counts switch {
-		(AheadOf(c = CountsOf(r = this)) > 0) -> id(Err(GroveErr(msg = "#" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + " has commits here that aren't pushed: push them (or drop them) first"))),
+	Unpushed switch {
+		(this > 0) -> id(Err(GroveErr(msg = "#" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + " has commits here that aren't pushed: push them (or drop them) first"))),
 		else -> Grove.Gh(dir = MergePr.s.repo.top, args = ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]) as Allowed
 	};
 	Allowed -> LoadPrefs(repo = MergePr.s.repo);
@@ -248,7 +250,7 @@ proc MergePr(s: { repo: Repo, id: string, method: string, keep: bool, ignore: bo
 		Err(e) -> id({ moved = [], failed = ["gh pr list: " + e.msg] }) as Retargeted
 	};
 	Retarget -> id(this) as Retargeted;
-	Retargeted -> Rehang(s = { repo = MergePr.s.repo, moved = this.moved, base = UnwrapOnePr(r = Fresh).base });
+	Retargeted -> Rehang(s = { repo = MergePr.s.repo, gone = MergePr.s.id, moved = this.moved, base = UnwrapOnePr(r = Fresh).base });
 	Rehang -> RetirePr(s = { repo = MergePr.s.repo, id = MergePr.s.id, merged = true });
 	RetirePr switch {
 		Ok(text) -> switch {
@@ -278,37 +280,29 @@ proc Retarget(s: { repo: Repo, xs: []Pr, base: string, i: int, moved: []int, fai
 }
 
 // Stores base as the new base of those of the pull requests moved (their
-// numbers) that are viewed, so the map hangs them from it without waiting
+// numbers, stacked on gone, which was merged) that are viewed, so the map hangs them from it without waiting
 // for a refresh. gh is asked which open pull request's branch base is; if it
 // can't say, or one can't be saved, the next refresh puts that right. Gives
 // how many were viewed.
-proc Rehang(s: { repo: Repo, moved: []int, base: string }): int {
+proc Rehang(s: { repo: Repo, gone: string, moved: []int, base: string }): int {
 	Rehang switch {
 		(this.s.moved.len == 0) -> id(0),
 		else -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "list", "--head", this.s.base, "--state", "open", "--limit", "500", "--json", PrFields(n = 0)]) as Under
 	};
 	Under -> LoadPrs(repo = Rehang.s.repo);
 	LoadPrs switch {
-		Ok(ps) -> SaveEach(s = { repo = Rehang.s.repo, prs = OntoBase(prs = ps, moved = Rehang.s.moved, base = Rehang.s.base, open = ParsePrList(text = OkOr(r = Under, d = "[]"))), i = 0 }),
+		Ok(ps) -> SavePrs(s = { repo = Rehang.s.repo, prs = OntoBase(prs = ps, gone = Rehang.s.gone, moved = Rehang.s.moved, base = Rehang.s.base, open = ParsePrList(text = OkOr(r = Under, d = "[]"))), i = 0 }),
 		Err(_) -> id(0)
 	};
-	SaveEach -> id(this);
-}
-
-// Stores each viewed pull request of prs in turn (SavePr), going on past one
-// that can't be. Gives how many there were.
-proc SaveEach(s: { repo: Repo, prs: []Pr, i: int }): int {
-	SaveEach switch {
-		(this.s.i == this.s.prs.len) -> id(this.s.i),
-		else -> SavePr(s = { repo = this.s.repo, pr = this.s.prs[this.s.i] })
-	};
-	SavePr -> SaveEach(s = { ..SaveEach.s, i = SaveEach.s.i + 1 });
+	SavePrs -> id(this);
 }
 
 // Those of the viewed pull requests prs whose numbers are in moved, with
 // base as their base, and base_pr the number of the open pull request (in
-// open) whose branch that is, 0 if none's is or open is an error.
-func OntoBase(prs: []Pr, moved: []int, base: string, open: Res<[]Pr>): []Pr = "prs_leaf.rs:onto_base";
+// open) whose branch that is, 0 if none's is or open is an error. A fork
+// that's a commit of the pull request gone is marked as merged (ForksMerged)
+// in the same write, so the queue never sees the new base without it.
+func OntoBase(prs: []Pr, gone: string, moved: []int, base: string, open: Res<[]Pr>): []Pr = "prs_leaf.rs:onto_base";
 
 // The pull requests of prs whose base is branch.
 func StackedOn(prs: []Pr, branch: string): []Pr = "prs_leaf.rs:stacked_on";
@@ -321,6 +315,18 @@ func RetargetedText(head: string, base: string, moved: []int, failed: []string):
 // What deleting a merged pull request's branch did: "" if it went, here
 // and on the remote, else what's left.
 func DeletedText(branch: string, local: Res<string>, remote: Res<string>): string = "prs_leaf.rs:deleted_text";
+
+// How many commits a pull request's local branch has to push before it can
+// be merged on GitHub: those its remote branch hasn't, but none when all it
+// has is a rebase of what's there already (rebased).
+proc Unpushed(s: { repo: Repo, pr: Pr }): int {
+	Unpushed -> NodeHead(s = { repo = this.s.repo, id = this.s.pr.id });
+	NodeHead switch {
+		(OkOr(r = this, d = "") != "" && OkOr(r = this, d = "") == Unpushed.s.pr.rebased) -> id(0),
+		else -> Grove.Git(dir = Unpushed.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + Unpushed.s.pr.branch + "..." + Unpushed.s.pr.branch + "@{upstream}"])
+	};
+	Grove.Git -> id(AheadOf(c = CountsOf(r = this)));
+}
 
 // What the Merge PR dialog shows (MergeJson), fresh from gh.
 proc MergeInfo(s: { repo: Repo, id: string }): Res<Json> {
@@ -338,41 +344,57 @@ proc MergeInfo(s: { repo: Repo, id: string }): Res<Json> {
 		Err(e) -> id(Err(GroveErr(msg = "gh pr view: " + e.msg)))
 	};
 	Fresh switch {
-		Ok(p) -> SavePr(s = { repo = MergeInfo.s.repo, pr = Refreshed(p = UnwrapOnePr(r = LoadPr), fresh = p, open = [p]) }),
+		Ok(p) -> LoadPr(s = { repo = MergeInfo.s.repo, id = MergeInfo.s.id }) as Again,
+		Err(e) -> id(Err(e))
+	};
+	// Read again: it may have been rebased while gh was asked.
+	Again switch {
+		Ok(p) -> SavePr(s = { repo = MergeInfo.s.repo, pr = Refreshed(p = p, fresh = UnwrapOnePr(r = Fresh), open = [UnwrapOnePr(r = Fresh)]) }),
 		Err(e) -> id(Err(e))
 	};
 	SavePr -> Grove.Gh(dir = MergeInfo.s.repo.top, args = ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"]) as Allowed;
-	Allowed -> Grove.Git(dir = MergeInfo.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + UnwrapOnePr(r = LoadPr).branch + "..." + UnwrapOnePr(r = LoadPr).branch + "@{upstream}"]) as Counts;
-	Counts -> LoadPrefs(repo = MergeInfo.s.repo);
-	LoadPrefs -> id(Ok(MergeJson(p = UnwrapOnePr(r = Fresh), allowed = AllowedMethods(view = Allowed), method = OkOr(r = PickMethod(want = "", last = PrefOr(m = this, key = "merge_method", d = ""), allowed = AllowedMethods(view = Allowed)), d = "squash"), unpushed = AheadOf(c = CountsOf(r = Counts)))));
+	Allowed -> Unpushed(s = { repo = MergeInfo.s.repo, pr = UnwrapOnePr(r = Again) });
+	Unpushed -> LoadPrefs(repo = MergeInfo.s.repo);
+	LoadPrefs -> id(Ok(MergeJson(p = UnwrapOnePr(r = Fresh), allowed = AllowedMethods(view = Allowed), method = OkOr(r = PickMethod(want = "", last = PrefOr(m = this, key = "merge_method", d = ""), allowed = AllowedMethods(view = Allowed)), d = "squash"), unpushed = Unpushed)));
 }
 
 // Pushes a viewed pull request's branch to its remote branch, in its
-// worktree; with force-with-lease if it was rebased (it's behind too).
-// Gives what it did.
+// worktree, fetching first. One that was rebased (it's behind too) replaces
+// what's there, with force-with-lease against the very commit this branch
+// last had of it (PrRemote): grove fetches every minute, so a lease on what
+// was last fetched would protect nothing. Refused when the remote branch has
+// commits this one never had. Gives what it did.
 proc PushPr(s: { repo: Repo, id: string }): Res<string> {
 	PushPr -> NeedPrs(repo = this.s.repo);
 	NeedPrs switch {
-		Ok(_) -> LoadPr(s = { repo = PushPr.s.repo, id = PushPr.s.id }),
+		Ok(_) -> IdeaWorktree(s = { repo = PushPr.s.repo, id = PushPr.s.id }),
 		Err(e) -> id(Err(e))
-	};
-	LoadPr switch {
-		Ok(p) -> Grove.Git(dir = PushPr.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + p.branch + "..." + p.branch + "@{upstream}"]) as Counts,
-		Err(e) -> id(Err(e))
-	};
-	Counts switch {
-		Err(_) -> id(Err(GroveErr(msg = "#" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + "'s branch " + UnwrapOnePr(r = LoadPr).branch + " has no remote branch to push to"))),
-		Ok(c) -> switch {
-			(AheadOf(c = CountsOf(r = Counts)) == 0) -> id(Ok("nothing to push")),
-			else -> IdeaWorktree(s = { repo = PushPr.s.repo, id = PushPr.s.id })
-		}
 	};
 	IdeaWorktree switch {
-		Ok(dir) -> switch {
-			(BehindOf(c = CountsOf(r = Counts)) > 0) -> Grove.Git(dir = dir, args = ["push", "--quiet", "--force-with-lease"]) as Force,
-			else -> Grove.Git(dir = dir, args = ["push", "--quiet"]) as Plain
-		},
+		Ok(dir) -> Grove.Git(dir = dir, args = ["fetch", "--quiet"]) as Fetch,
 		Err(e) -> id(Err(e))
+	};
+	Fetch switch {
+		Ok(_) -> LoadPr(s = { repo = PushPr.s.repo, id = PushPr.s.id }),
+		Err(e) -> id(Err(GroveErr(msg = "cannot fetch: " + e.msg)))
+	};
+	LoadPr switch {
+		Ok(p) -> PrRemote(s = { repo = PushPr.s.repo, pr = p }),
+		Err(e) -> id(Err(e))
+	};
+	PrRemote switch {
+		(this.up == "") -> id(Err(GroveErr(msg = "#" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + "'s branch " + UnwrapOnePr(r = LoadPr).branch + " has no remote branch to push to"))),
+		else -> Grove.Git(dir = PushPr.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + UnwrapOnePr(r = LoadPr).branch + "..." + this.up]) as Counts
+	};
+	Counts switch {
+		(AheadOf(c = CountsOf(r = this)) == 0) -> id(Ok("nothing to push")),
+		(PrRemote.up != PrRemote.had) -> id(Err(GroveErr(msg = "cannot push: #" + Itoa(i = UnwrapOnePr(r = LoadPr).number) + "'s remote branch has commits this one never had, which pushing would drop: pull them first (grove pull)"))),
+		(BehindOf(c = CountsOf(r = this)) == 0) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["push", "--quiet"]) as Plain,
+		else -> Grove.Git(dir = PushPr.s.repo.top, args = ["config", "--get", "branch." + UnwrapOnePr(r = LoadPr).branch + ".merge"]) as Ref
+	};
+	Ref switch {
+		Ok(r) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["push", "--quiet", "--force-with-lease=" + r + ":" + PrRemote.had]) as Force,
+		Err(e) -> id(Err(GroveErr(msg = "cannot push: its branch has no remote branch set")))
 	};
 	Force switch {
 		Ok(_) -> id(Ok("pushed " + Itoa(i = AheadOf(c = CountsOf(r = Counts))) + " commits, replacing " + Itoa(i = BehindOf(c = CountsOf(r = Counts))) + " (it was rebased)")),
@@ -384,9 +406,8 @@ proc PushPr(s: { repo: Repo, id: string }): Res<string> {
 	};
 }
 
-// Pulls a viewed pull request's remote branch into its local one, in its
-// worktree, only fast-forwarding: one with commits of its own as well is
-// refused. Gives what it did.
+// Pulls a viewed pull request's remote branch into its local one (TakeRemote),
+// fetching first. Gives what it did.
 proc PullPr(s: { repo: Repo, id: string }): Res<string> {
 	PullPr -> NeedPrs(repo = this.s.repo);
 	NeedPrs switch {
@@ -398,20 +419,77 @@ proc PullPr(s: { repo: Repo, id: string }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	Fetch switch {
-		Ok(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) as Counts,
+		Ok(_) -> TakeRemote(s = PullPr.s),
 		Err(e) -> id(Err(GroveErr(msg = "cannot fetch: " + e.msg)))
 	};
-	Counts switch {
-		Err(_) -> id(Err(GroveErr(msg = "its branch has no remote branch to pull from"))),
-		Ok(_) -> switch {
-			(BehindOf(c = CountsOf(r = Counts)) == 0) -> id(Ok("up to date")),
-			(AheadOf(c = CountsOf(r = Counts)) > 0) -> id(Err(GroveErr(msg = "it has commits of its own that the remote branch hasn't: it can't be fast-forwarded (push, or rebase it)"))),
-			else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["merge", "--ff-only", "--quiet", "@{upstream}"]) as Merge
-		}
+	TakeRemote -> id(this);
+}
+
+// Brings the commits a pull request's remote branch has gained, as last
+// fetched, into its local branch, in its worktree, which must be idle
+// (Idleness). With nothing here that the remote branch hasn't had, it moves
+// to the remote branch's head: a fast-forward, or, when all it had was
+// rebased here (rebased), in place of that, for the queue to rebase again.
+// Otherwise only the commits past the last remote head it had (PrRemote) are
+// replayed onto it, undone on a conflict, and that head recorded. Refused
+// when the remote branch was itself rewritten, so that head isn't in it.
+// Gives what it did.
+proc TakeRemote(s: { repo: Repo, id: string }): Res<string> {
+	TakeRemote -> LoadPr(s = this.s);
+	LoadPr switch {
+		Ok(p) -> PrRemote(s = { repo = TakeRemote.s.repo, pr = p }),
+		Err(e) -> id(Err(e))
 	};
-	Merge switch {
+	PrRemote switch {
+		(this.up == "") -> id(Err(GroveErr(msg = "its branch has no remote branch to pull from"))),
+		else -> NodeHead(s = TakeRemote.s) as Own
+	};
+	Own switch {
+		Ok(h) -> Grove.Git(dir = TakeRemote.s.repo.top, args = ["rev-list", "--left-right", "--count", h + "..." + PrRemote.up]) as Counts,
+		Err(e) -> id(Err(e))
+	};
+	Counts switch {
+		(BehindOf(c = CountsOf(r = this)) == 0) -> id(Ok("up to date")),
+		(PrRemote.up == PrRemote.had) -> id(Ok("nothing to pull: this branch has the remote branch's commits, rebased here (grove push replaces them)")),
+		else -> IdeaWorktree(s = TakeRemote.s)
+	};
+	IdeaWorktree switch {
+		Ok(dir) -> Idleness(s = { repo = TakeRemote.s.repo, id = TakeRemote.s.id, dir = dir }),
+		Err(e) -> id(Err(e))
+	};
+	Idleness switch {
+		(this != "") -> id(Err(GroveErr(msg = "cannot pull now: " + this))),
+		(AheadOf(c = CountsOf(r = Counts)) == 0) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["merge", "--ff-only", "--quiet", PrRemote.up]) as Forward,
+		else -> Grove.Git(dir = TakeRemote.s.repo.top, args = ["merge-base", "--is-ancestor", PrRemote.had, PrRemote.up]) as Grown
+	};
+	Forward switch {
 		Ok(_) -> id(Ok("pulled " + Itoa(i = BehindOf(c = CountsOf(r = Counts))) + " commits")),
 		Err(e) -> id(Err(GroveErr(msg = "cannot fast-forward: " + e.msg)))
+	};
+	Grown switch {
+		Ok(_) -> Grove.Git(dir = TakeRemote.s.repo.top, args = ["rev-list", "--count", PrRemote.had + ".." + PrRemote.up]) as New,
+		Err(_) -> id(Err(GroveErr(msg = "its remote branch was rewritten (force-pushed), so what's new there can't be told from what was here: to take it as it is, dropping what's only here, run git reset --keep @{upstream} in " + UnwrapR2(r = IdeaWorktree))))
+	};
+	New switch {
+		(UnwrapR2(r = Own) == UnwrapOnePr(r = LoadPr).rebased) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["reset", "--quiet", "--keep", PrRemote.up]) as Move,
+		else -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["cherry-pick", PrRemote.had + ".." + PrRemote.up]) as Replay
+	};
+	Move switch {
+		Ok(_) -> id(Ok("pulled " + OkOr(r = New, d = "its") + " new commits, in place of the rebase done here")),
+		Err(e) -> id(Err(GroveErr(msg = "cannot pull: " + e.msg)))
+	};
+	Replay switch {
+		Ok(_) -> LoadPr(s = TakeRemote.s) as Again,
+		Err(_) -> Grove.Git(dir = UnwrapR2(r = IdeaWorktree), args = ["cherry-pick", "--abort"]) as Abort
+	};
+	Abort -> id(Err(GroveErr(msg = "the remote branch's new commits don't replay onto this branch (a conflict, or a merge commit): bring them in by hand in " + UnwrapR2(r = IdeaWorktree) + " with git merge @{upstream}")));
+	Again switch {
+		Ok(p) -> SavePr(s = { repo = TakeRemote.s.repo, pr = { ..p, remote = PrRemote.up } }),
+		Err(e) -> id(Err(e))
+	};
+	SavePr switch {
+		Ok(_) -> id(Ok("pulled " + OkOr(r = New, d = "its") + " new commits, replayed onto the ones here")),
+		Err(e) -> id(Err(e))
 	};
 }
 
@@ -472,13 +550,20 @@ proc PushRoute(req: HttpRequest): HttpResponse {
 	Grove.Changed -> id(Answer(r = PushPr, key = "message"));
 }
 
-// Serves POST /api/prs/pull {id}: pulls the pull request's branch (PullPr).
+// Serves POST /api/prs/pull {id}: pulls the pull request's branch (PullPr),
+// then queues the ideas on it and runs the queue (AfterRebase).
 proc PullRoute(req: HttpRequest): HttpResponse {
 	PullRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> PullPr(s = { repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")) })
+		Go(w) -> id({ repo = w.repo, id = PrNamed(name = StrOr(j = w.j, key = "id", d = "")) }) as W
 	};
-	PullPr -> Grove.Changed(n = 0);
+	W -> PullPr(s = this);
+	PullPr switch {
+		Ok(_) -> AfterRebase(s = W),
+		Err(_) -> id(0) as Ran
+	};
+	AfterRebase -> id(this) as Ran;
+	Ran -> Grove.Changed(n = 0);
 	Grove.Changed -> id(Answer(r = PullPr, key = "message"));
 }

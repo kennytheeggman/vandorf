@@ -12,8 +12,8 @@
 //
 // A viewed pull request merged on GitHub, by grove or anyone else, goes when
 // grove next sees it (RetirePr): its node and worktree go, grove fetches,
-// its parent's branch (HEAD's, or the pull request it was stacked on)
-// fast-forwards to its remote branch, and its ideas move onto its parent,
+// its parent's branch follows its remote branch (HEAD's fast-forwards, the
+// pull request's it was stacked on takes the new commits there), and its ideas move onto its parent,
 // rebased past its commits. One closed without merging goes the same way,
 // but its ideas are discarded; restored, each moves to HEAD and is rebased
 // there.
@@ -36,8 +36,8 @@ func PrefOr(m: map[string]string, key: string, d: string): string = "prs_leaf.rs
 // The pull request in what `gh pr view --json` printed.
 func ParsePrView(text: string): Res<Pr> = "prs_leaf.rs:parse_pr_view";
 // A viewed pull request with fresh details from gh (its title, base, checks
-// and the rest), keeping its name (unless that was its old title), sections
-// and local branch; base_pr is the number of the open pull request (in open)
+// and the rest), keeping its name (unless that was its old title), sections,
+// local branch and what grove records of that; base_pr is the number of the open pull request (in open)
 // whose branch its base is, 0 if none's is.
 func Refreshed(p: Pr, fresh: Pr, open: []Pr): Pr = "prs_leaf.rs:refreshed";
 // The pull request of prs with this number, as a one-item list, or none.
@@ -157,14 +157,19 @@ proc RefreshPrs(repo: Repo): Res<Json> {
 }
 
 // Updates each viewed pull request of prs in turn: one still open (in open)
-// gets its fresh details (Refreshed); any other is asked about (`gh pr
+// gets its fresh details (Refreshed), read again first, as it may have been
+// rebased while gh was asked; any other is asked about (`gh pr
 // view`), and retired (RetirePr) if it was merged or closed. Gives what
 // happened to those retired, or why they couldn't be.
 proc UpdatePrs(s: { repo: Repo, prs: []Pr, open: []Pr, i: int, said: []string }): []string {
 	UpdatePrs switch {
 		(this.s.i == this.s.prs.len) -> id(this.s.said),
-		(OpenOne(prs = this.s.open, id = this.s.prs[this.s.i].id).len > 0) -> SavePr(s = { repo = this.s.repo, pr = Refreshed(p = this.s.prs[this.s.i], fresh = OpenOne(prs = this.s.open, id = this.s.prs[this.s.i].id)[0], open = this.s.open) }),
+		(OpenOne(prs = this.s.open, id = this.s.prs[this.s.i].id).len > 0) -> LoadPr(s = { repo = this.s.repo, id = this.s.prs[this.s.i].id }),
 		else -> Grove.Gh(dir = this.s.repo.top, args = ["pr", "view", Itoa(i = this.s.prs[this.s.i].number), "--json", PrFields(n = 0)]) as Asked
+	};
+	LoadPr switch {
+		Ok(p) -> SavePr(s = { repo = UpdatePrs.s.repo, pr = Refreshed(p = p, fresh = OpenOne(prs = UpdatePrs.s.open, id = p.id)[0], open = UpdatePrs.s.open) }),
+		Err(_) -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Left
 	};
 	SavePr -> UpdatePrs(s = { ..UpdatePrs.s, i = UpdatePrs.s.i + 1 }) as Saved;
 	Asked switch {
@@ -188,12 +193,15 @@ proc UpdatePrs(s: { repo: Repo, prs: []Pr, open: []Pr, i: int, said: []string })
 // worktree closes if grove made it (unless it has changes that aren't
 // committed, or a rebase in progress: then it stays viewed, flagged for
 // attention, until they're gone), what grove started there stops, and its node goes. Merged, grove
-// fetches and its parent's branch (HEAD's, or the viewed pull request's it
-// was stacked on) fast-forwards to its remote branch in the parent's
-// worktree; then its ideas move onto its parent and are rebased there
-// (Restack), past its commits even after a squash. If the parent couldn't
+// fetches and its parent's branch follows its remote branch in the parent's
+// worktree: HEAD's fast-forwards; that of the viewed pull request it was
+// stacked on takes the commits the merge put there (TakeRemote), as pulling
+// it would. Then its ideas move onto its parent and are rebased there
+// (Restack), past its commits even after a squash. If HEAD couldn't
 // fast-forward (changes in the way), it's flagged, and the ideas only move,
-// flagged too. Closed, its ideas (and those under them) are discarded, as
+// flagged too; if the pull request couldn't take them, it waits for a pull,
+// and the ideas on it with it. The pull requests stacked on it keep what
+// they're built on (ForksMerged), so its commits aren't taken for theirs. Closed, its ideas (and those under them) are discarded, as
 // stopping viewing it would, so they can be restored; until none has
 // changes that aren't committed, it stays, flagged. Gives what it did.
 proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
@@ -209,9 +217,10 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 	// Closed, its ideas are discarded, so none may have changes that aren't
 	// committed: until they're gone, it stays, flagged.
 	P switch {
-		(RetirePr.s.merged) -> id(0) as Clean,
+		(RetirePr.s.merged) -> SavePrs(s = { repo = RetirePr.s.repo, prs = ForksMerged(prs = UnwrapForest(r = Before).prs, id = RetirePr.s.id), i = 0 }),
 		else -> DirtyOnes(s = { repo = RetirePr.s.repo, xs = Beneath(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), i = 0, acc = [] })
 	};
+	SavePrs -> id(0) as Clean;
 	DirtyOnes switch {
 		(this.len > 0) -> Grove.SetStatus(id = RetirePr.s.id, state = "attention", message = "#" + Itoa(i = P.number) + " was closed, but these ideas on it have changes that aren't committed: " + JoinWith(xs = this, sep = ", ") + ": commit or remove them, and grove discards them and closes it") as Held,
 		else -> id(0) as Clean
@@ -248,7 +257,7 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 		Ok(_) -> switch {
 			(RetirePr.s.merged && !PrLoose(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id)) -> Grove.Git(dir = RetirePr.s.repo.top, args = ["fetch", "--all", "--prune", "--quiet"]) as Fetch,
 			(!RetirePr.s.merged) -> DiscardEach(s = { repo = RetirePr.s.repo, xs = Beneath(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), i = 0 }),
-			else -> id(false) as Moved
+			else -> id({ yes = false, kept = "" }) as Moved
 		},
 		Err(e) -> id(Err(GroveErr(msg = "cannot forget #" + Itoa(i = P.number) + ": " + e.msg)))
 	};
@@ -256,21 +265,29 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 		Ok(_) -> id(Ok(RetiredText(p = P, merged = false, to = "", moved = LiveCount(xs = Beneath(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = [], kept = ""))),
 		Err(e) -> id(Err(GroveErr(msg = "#" + Itoa(i = P.number) + " was closed, but its ideas couldn't all be discarded: " + e.msg)))
 	};
-	Fetch -> IdeaWorktree(s = { repo = RetirePr.s.repo, id = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id) }) as ParentDir;
+	Fetch -> id(PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id)) as Under;
+	Under switch {
+		(IsPrId(id = this)) -> TakeRemote(s = { repo = RetirePr.s.repo, id = this }),
+		else -> IdeaWorktree(s = { repo = RetirePr.s.repo, id = this }) as ParentDir
+	};
+	TakeRemote switch {
+		Ok(_) -> id({ yes = true, kept = "" }) as Moved,
+		Err(e) -> id({ yes = true, kept = NodeLabel(f = UnwrapForest(r = Before), id = Under) + " waits, and the ideas on it, until it's pulled: " + e.msg }) as Moved
+	};
 	ParentDir switch {
 		Ok(dir) -> Grove.Git(dir = dir, args = ["merge", "--ff-only", "--quiet", "@{upstream}"]) as Forward,
-		Err(e) -> id(false) as Moved
+		Err(e) -> id({ yes = false, kept = "" }) as Moved
 	};
 	Forward switch {
-		Ok(_) -> id(true) as Moved,
+		Ok(_) -> id({ yes = true, kept = "" }) as Moved,
 		Err(e) -> Grove.SetStatus(id = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id), state = "attention", message = "Not fast-forwarded after #" + Itoa(i = P.number) + " was merged: " + e.msg) as Stuck
 	};
-	Stuck -> id(false) as Moved;
+	Stuck -> id({ yes = false, kept = "" }) as Moved;
 	Moved -> id(OrStr(a = PrParentOf(prs = UnwrapForest(r = Before).prs, main = UnwrapForest(r = Before).main, id = RetirePr.s.id), d = "")) as To;
-	To -> Reparent(s = { repo = RetirePr.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), to = Pick(yes = Moved, a = this, b = ""), i = 0 });
+	To -> Reparent(s = { repo = RetirePr.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), to = Pick(yes = Moved.yes, a = this, b = ""), i = 0 });
 	Reparent switch {
 		Ok(_) -> switch {
-			(Moved) -> LoadForest(repo = RetirePr.s.repo) as After,
+			(Moved.yes) -> LoadForest(repo = RetirePr.s.repo) as After,
 			else -> FlagEach(s = { repo = RetirePr.s.repo, xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id), message = "#" + Itoa(i = P.number) + " was " + MergedOrClosed(merged = RetirePr.s.merged) + ": this idea moved to " + NodeLabel(f = UnwrapForest(r = Before), id = "") + " without a rebase; check it's still wanted", i = 0 })
 		},
 		Err(e) -> id(Err(e))
@@ -280,7 +297,7 @@ proc RetirePr(s: { repo: Repo, id: string, merged: bool }): Res<string> {
 		Ok(f) -> Restack(s = { repo = RetirePr.s.repo, xs = TreeOrder(xs = Beneath(xs = f.ideas, id = To)) }),
 		Err(e) -> id(Err(e))
 	};
-	Restack -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = To), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = this, kept = "")));
+	Restack -> id(Ok(RetiredText(p = P, merged = RetirePr.s.merged, to = NodeLabel(f = UnwrapForest(r = Before), id = To), moved = LiveCount(xs = ChildrenOf(xs = UnwrapForest(r = Before).ideas, id = RetirePr.s.id)), skipped = this, kept = Moved.kept)));
 }
 
 // How many of xs are active, not discarded or merged.
@@ -303,8 +320,9 @@ proc FlagEach(s: { repo: Repo, xs: []Idea, message: string, i: int }): int {
 // its branch is checked out in already, or grove's, grove/worktrees/pr@<n>),
 // and stores it with no sections. A branch of the repository's own with
 // no local branch yet is fetched from HEAD's remote and checked out there
-// with git alone, tracking it; a fork's, or one with a local branch, by
-// `gh pr checkout`. Refuses one viewed already, and one that isn't open.
+// with git alone, tracking it; one whose local branch has parted from its
+// remote one (rebased here, and not pushed) is checked out as it is; a
+// fork's, or one with any other local branch, by `gh pr checkout`. Refuses one viewed already, and one that isn't open.
 // Gives its id.
 proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 	ViewPr switch {
@@ -339,8 +357,12 @@ proc ViewPr(s: { repo: Repo, number: int }): Res<string> {
 		Err(e) -> id(Err(e))
 	};
 	Local switch {
-		Ok(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add,
+		Ok(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["rev-list", "--left-right", "--count", "refs/heads/" + UnwrapOnePr(r = Got).head + "..." + UnwrapOnePr(r = Got).head + "@{upstream}"]) as Counts,
 		Err(_) -> Grove.Git(dir = ViewPr.s.repo.top, args = ["rev-parse", "--abbrev-ref", "@{upstream}"]) as Up
+	};
+	Counts switch {
+		(HeadMove(counts = CountsOf(r = this)) == "diverged") -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--quiet", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number)), UnwrapOnePr(r = Got).head]) as Made,
+		else -> Grove.Git(dir = ViewPr.s.repo.top, args = ["worktree", "add", "--detach", PrWorktreePath(common = ViewPr.s.repo.common, id = PrId(number = ViewPr.s.number))]) as Add
 	};
 	Up -> id(RemoteOf(upstream = this)) as Remote;
 	Remote -> Grove.Git(dir = ViewPr.s.repo.top, args = ["fetch", "--quiet", this, "+refs/heads/" + UnwrapOnePr(r = Got).head + ":refs/remotes/" + this + "/" + UnwrapOnePr(r = Got).head]) as Fetched;

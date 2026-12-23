@@ -28,16 +28,14 @@ pub fn queued(_n: i64) -> Result<Standing, String> {
     Ok(standing("queued"))
 }
 
-/// The state of id in m: queued, waiting, conflict, behind, or "" if it has
-/// none.
+/// The state of id in m (see Standing), or "" if it has none.
 pub fn state_of(m: Map<Str, Standing>, id: Str) -> Result<Str, String> {
     Ok(m.get(&id).map_or(s(""), |x| x.state.clone()))
 }
 
-/// What holds an idea back, from its ancestors in xs (its line up to HEAD,
-/// "", and HEAD's own standing, or up to the pull request it hangs from,
-/// whose own standing holds nothing back): "drop" if one is in conflict,
-/// "wait" if one is queued or waiting, else "".
+/// What holds a node back, from its ancestors in xs (its line up to HEAD, "",
+/// and HEAD's own standing, or up to a loose pull request): "drop" if one is
+/// in conflict, "wait" if one is queued, waiting or to be pulled, else "".
 pub fn holding(xs: List<Idea>, m: Map<Str, Standing>, id: Str) -> Result<Str, String> {
     let parent_of = |id: &str| {
         xs.iter()
@@ -47,14 +45,13 @@ pub fn holding(xs: List<Idea>, m: Map<Str, Standing>, id: Str) -> Result<Str, St
     let mut at = parent_of(&id);
     let mut seen = std::collections::BTreeSet::new();
     while let Some(p) = at {
-        // A pull request's line ends there: it isn't moved, so its ideas
-        // follow its branch whatever it stands to its own parent.
-        if !seen.insert(p.clone()) || p.contains('@') {
+        // A loose pull request's line ends there: its parent is "@".
+        if !seen.insert(p.clone()) || p == "@" {
             break;
         }
         match m.get(&s(&p)).map(|x| &*x.state) {
             Some("conflict") => return Ok(s("drop")),
-            Some("queued") | Some("waiting") => return Ok(s("wait")),
+            Some("queued") | Some("waiting") | Some("pull") => return Ok(s("wait")),
             _ => {}
         }
         if p.is_empty() {
@@ -125,23 +122,14 @@ pub fn head_move(counts: Str) -> Result<Str, String> {
     }))
 }
 
-/// Why a pull request is behind its parent (label) though it doesn't
-/// conflict: it isn't rebased automatically.
-pub fn pr_behind(label: Str) -> Result<Str, String> {
-    Ok(format!(
-        "behind {label}: a pull request isn't rebased automatically; rebase it onto {label} and push it"
-    )
-    .into())
-}
-
-/// The names of the ideas of xs that are waiting or in conflict, each with
-/// why.
+/// The names of the ideas of xs that are waiting, to be pulled or in
+/// conflict, each with why.
 pub fn held(xs: List<Idea>, m: Map<Str, Standing>) -> Result<List<Str>, String> {
     Ok(xs
         .iter()
         .filter_map(|i| {
             let st = m.get(&i.id)?;
-            if !matches!(&*st.state, "waiting" | "conflict") {
+            if !matches!(&*st.state, "waiting" | "pull" | "conflict") {
                 return None;
             }
             let name = if i.name.is_empty() { &i.id } else { &i.name };
