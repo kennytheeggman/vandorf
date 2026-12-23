@@ -44,6 +44,13 @@ rs/target/debug/vcc build
 diff -r /tmp/vcc-gen rs/src/vcc && echo "fixed point holds"
 ```
 
+### Evals
+
+[`evals/`](../evals/README.md) has tasks for agents, to see whether the guide
+and the skills (`skills/`) teach them vandorf. `python3 evals/run.py` checks
+the tasks themselves, in a few seconds and with no model: run it when you
+change the language, the tasks or how projects are built. It needs Go.
+
 ### Golden files
 
 Most tests compare vcc's output with a file in `rs/tests/golden/<group>/`,

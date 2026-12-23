@@ -1,0 +1,13 @@
+{
+  "checks": [
+    {
+      "graph": "Checkout",
+      "has": [
+        "Coupons\\.Find",
+        "BadCoupon",
+        "Empty"
+      ],
+      "why": "it uses the coupons there are, and each outcome is an edge"
+    }
+  ]
+}

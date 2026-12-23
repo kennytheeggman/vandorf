@@ -1,0 +1,16 @@
+type Item = { name: string, price: int, count: int };
+type MaybePercent = enum { None, Some(int) };
+
+interface Coupons {
+	// The percentage a coupon takes off, if there's one with this code.
+	func Find(code: string): MaybePercent = "../rs/src/coupons.rs:find";
+}
+
+// What an item is called on a receipt: its name, and how many if several.
+proc Label(item: Item): string {
+	func Times(name: string, count: int): string = "../rs/src/impls.rs:times";
+	Label switch {
+		(this.item.count == 1) -> id(this.item.name),
+		else -> Times(name = this.item.name, count = this.item.count)
+	};
+}

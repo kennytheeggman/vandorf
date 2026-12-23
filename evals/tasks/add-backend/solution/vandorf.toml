@@ -1,0 +1,13 @@
+[project]
+name = "slug"
+sources = ["sys"]
+
+[rust]
+out = "rs/src/app"
+post = ["cargo build --manifest-path rs/Cargo.toml"]
+test = ["cargo test --manifest-path rs/Cargo.toml"]
+
+[go]
+out = "go/app"
+post = ["go build -C ./go ./..."]
+test = ["go test -C ./go ./..."]

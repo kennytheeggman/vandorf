@@ -1,0 +1,82 @@
+{
+  "checks": [
+    {
+      "serve": "rs/target/debug/api",
+      "requests": [
+        {
+          "post": "/api/notes",
+          "body": {
+            "text": "Buy Tea"
+          },
+          "want": {
+            "Added": {
+              "id": 1,
+              "text": "Buy Tea"
+            }
+          }
+        },
+        {
+          "post": "/api/notes",
+          "body": {
+            "text": "call home"
+          },
+          "want": {
+            "Added": {
+              "id": 2,
+              "text": "call home"
+            }
+          }
+        },
+        {
+          "post": "/api/notes",
+          "body": {
+            "text": "more tea"
+          },
+          "want": {
+            "Added": {
+              "id": 3,
+              "text": "more tea"
+            }
+          }
+        },
+        {
+          "get": "/api/find?word=TEA",
+          "want": {
+            "found": [
+              {
+                "id": 1,
+                "text": "Buy Tea"
+              },
+              {
+                "id": 3,
+                "text": "more tea"
+              }
+            ],
+            "count": 2
+          }
+        },
+        {
+          "get": "/api/find?word=coffee",
+          "want": {
+            "found": [],
+            "count": 0
+          }
+        },
+        {
+          "get": "/api/find?word=",
+          "want": {
+            "found": [],
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "graph": "",
+      "has": [
+        "Notes\\.All"
+      ],
+      "why": "it reads the notes through the interface there is"
+    }
+  ]
+}

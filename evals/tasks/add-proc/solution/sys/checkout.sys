@@ -1,0 +1,24 @@
+type Receipt = enum { Empty, BadCoupon(string), Priced(int) };
+
+// What's to pay for items with a coupon ("" for none), shipping included.
+proc Checkout(items: []Item, coupon: string): Receipt {
+	func Sum(xs: []int): int = "../rs/src/impls.rs:sum";
+	Checkout switch {
+		(this.items.len == 0) -> id(Empty()),
+		else -> id(this.items) as Items
+	};
+	Items for each (this) -> id(this.price * this.count) as Cost;
+	Cost collect each (Cost) -> Sum(xs = this);
+	Sum switch {
+		(Checkout.coupon == "") -> id(this) as Due,
+		else -> Coupons.Find(code = Checkout.coupon)
+	};
+	Coupons.Find switch {
+		None() -> id(BadCoupon(Checkout.coupon)),
+		Some(percent) -> id(Sum - Sum * percent / 100) as Due
+	};
+	Due switch {
+		(this >= 5000) -> id(Priced(this)),
+		else -> id(Priced(this + 499))
+	};
+}

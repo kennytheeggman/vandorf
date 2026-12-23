@@ -1,0 +1,58 @@
+type Mark = enum { Absent, Points(int), Excused(string) };
+
+func Itoa(n: int): string = "../rs/src/impls.rs:itoa";
+
+// What a mark is shown as: "absent", "excused: <why>", or the points, with a
+// star from 90 up.
+proc Show(mark: Mark): string {
+	Show -> id(this.mark) as M;
+	M switch {
+		Absent() -> id("absent"),
+		Excused(why) -> id("excused: " + why),
+		Points(n) -> switch {
+			(n >= 90) -> id(Itoa(n = n) + "*"),
+			else -> id(Itoa(n = n))
+		}
+	};
+}
+
+// The total of the marks that have points, 0 for the others. A late one
+// loses 10, but never goes below 0.
+proc Total(marks: []Mark, late: bool): int {
+	func Sum(xs: []int): int = "../rs/src/impls.rs:sum";
+	Total for each (this.marks) -> id(this) as One;
+	One switch {
+		Points(n) -> switch {
+			(Total.late && n < 10) -> id(0) as Got,
+			(Total.late) -> id(n - 10) as Got,
+			else -> id(n) as Got
+		},
+		Absent() | Excused(_) -> id(0) as Got
+	};
+	Got collect each (Got) -> Sum(xs = this);
+}
+
+// The best points of the marks, or -1 if none has any.
+proc Best(s: { marks: []Mark, i: int, best: int }): int {
+	Best switch {
+		(this.s.i == this.s.marks.len) -> id(this.s.best),
+		else -> id(this.s.marks[this.s.i]) as Now
+	};
+	Now switch {
+		Points(n) -> switch {
+			(n > Best.s.best) -> Best(s = { ..Best.s, i = Best.s.i + 1, best = n }),
+			else -> Best(s = { ..Best.s, i = Best.s.i + 1 })
+		},
+		else -> Best(s = { ..Best.s, i = Best.s.i + 1 })
+	};
+}
+
+// "<name>: <total>", with the best mark in brackets if there's one.
+proc Line(name: string, marks: []Mark): string {
+	Line -> Total(marks = this.marks, late = false);
+	Total -> Best(s = { marks = Line.marks, i = 0, best = 0 - 1 });
+	Best switch {
+		(this < 0) -> id(Line.name + ": " + Itoa(n = Total)),
+		else -> id(Line.name + ": " + Itoa(n = Total) + " (" + Itoa(n = this) + ")")
+	};
+}

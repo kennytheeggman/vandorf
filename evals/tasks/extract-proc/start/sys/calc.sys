@@ -1,0 +1,7 @@
+type Answer = enum { Value(int), Wrong(string) };
+
+// The value of a sum in postfix notation, or what's wrong with it.
+proc Calc(text: string): Answer {
+	func Evaluate(text: string): Answer = "../rs/src/impls.rs:evaluate";
+	Calc -> Evaluate(text = this.text);
+}

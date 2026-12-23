@@ -1,0 +1,11 @@
+[project]
+name = "tally"
+sources = ["sys"]
+
+[rust]
+out = "rs/src/app"
+post = ["cargo build --manifest-path rs/Cargo.toml"]
+test = ["cargo test --manifest-path rs/Cargo.toml"]
+
+[bin.tally]
+entry = "Main"

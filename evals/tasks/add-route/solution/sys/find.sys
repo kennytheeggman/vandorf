@@ -1,0 +1,13 @@
+type Found = { found: []Note, count: int };
+
+// Serves GET /api/find?word=: the notes that have the word.
+proc FindNotes(word: string): Found {
+	// The notes whose text contains word, in any case.
+	func Having(notes: []Note, word: string): []Note = "../rs/src/impls.rs:having";
+	FindNotes switch {
+		(this.word == "") -> id({ found = [], count = 0 }),
+		else -> Notes.All()
+	};
+	Notes.All -> Having(notes = this, word = FindNotes.word);
+	Having -> id({ found = this, count = this.len });
+}

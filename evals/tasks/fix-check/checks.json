@@ -1,0 +1,19 @@
+{
+  "checks": [
+    {
+      "graph": "Total",
+      "has": [
+        "for each",
+        "collect each"
+      ],
+      "why": "the region is still there"
+    },
+    {
+      "graph": "Best",
+      "has": [
+        "// loop"
+      ],
+      "why": "the loop is still there"
+    }
+  ]
+}
