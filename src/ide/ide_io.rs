@@ -813,19 +813,95 @@ pub fn git_files(dir: Str, rev: Str) -> Result<List<Str>, String> {
 /// Reads each of the files at paths, relative to dir, at commit rev; ""
 /// for one that isn't there.
 pub fn git_show_all(dir: Str, rev: Str, paths: List<Str>) -> Result<List<Str>, String> {
-    if rev.is_empty() || rev.starts_with('-') {
-        return Ok(paths.iter().map(|_| s("")).collect());
+    // One `git cat-file --batch` for them all, not a git for each: a
+    // project has many.
+    let none = || paths.iter().map(|_| s("")).collect();
+    if rev.is_empty() || rev.starts_with('-') || paths.is_empty() {
+        return Ok(none());
     }
-    Ok(paths
+    // cat-file takes paths from the top of the repository, not from dir.
+    let Some(prefix) = git(&dir, &["rev-parse", "--show-prefix"]) else {
+        return Ok(none());
+    };
+    let prefix = String::from_utf8_lossy(&prefix).trim().to_string();
+    let specs: Vec<Option<String>> = paths
         .iter()
-        .map(|p| {
-            let spec = format!("{rev}:./{p}");
-            git(&dir, &["show", &spec])
-                .map(|o| String::from_utf8_lossy(&o).into_owned())
-                .unwrap_or_default()
-                .into()
-        })
-        .collect())
+        .map(|p| top_path(&format!("{prefix}{p}")).map(|t| format!("{rev}:{t}")))
+        .collect();
+    // A line each; one that can't be read asks for "-", which is missing.
+    if specs.iter().flatten().any(|x| x.contains('\n')) {
+        return Ok(none());
+    }
+    let input: String = specs
+        .iter()
+        .flat_map(|x| [x.as_deref().unwrap_or("-"), "\n"])
+        .collect();
+    let Ok(mut child) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&*dir)
+        .args(["cat-file", "--batch"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return Ok(none());
+    };
+    // Written from a thread, so a full stdout can't stall it.
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let out = child
+        .wait_with_output()
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    let _ = writer.join();
+    // Each answer: "<oid> <type> <size>\n<content>\n", or "<spec> missing\n".
+    let mut at = 0;
+    let mut texts = Vec::with_capacity(specs.len());
+    for _ in &specs {
+        let Some(nl) = out[at.min(out.len())..].iter().position(|&b| b == b'\n') else {
+            texts.push(s(""));
+            continue;
+        };
+        let head = String::from_utf8_lossy(&out[at..at + nl]).into_owned();
+        at += nl + 1;
+        let f: Vec<&str> = head.split(' ').collect();
+        match (
+            f.len(),
+            f.get(1),
+            f.get(2).and_then(|n| n.parse::<usize>().ok()),
+        ) {
+            (3, Some(&"blob"), Some(n)) if at + n <= out.len() => {
+                texts.push(s(&String::from_utf8_lossy(&out[at..at + n])));
+                at += n + 1;
+            }
+            (3, _, Some(n)) => {
+                texts.push(s(""));
+                at += n + 1;
+            }
+            _ => texts.push(s("")),
+        }
+    }
+    Ok(texts.into_iter().collect())
+}
+
+// A path from the top of the repository with its "." and ".." segments
+// resolved; None if it leaves the repository.
+fn top_path(p: &str) -> Option<String> {
+    let mut parts: Vec<&str> = vec![];
+    for seg in p.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            x => parts.push(x),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 // ---- Sides of diffs ----

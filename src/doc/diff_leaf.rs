@@ -559,26 +559,33 @@ pub fn leaf_paths(side: DiffSide) -> Result<List<Str>, String> {
     Ok(set.iter().map(|p| Str::from(p.as_str())).collect())
 }
 
-/// A function's text in an implementation file, with the comments and
-/// attributes directly above it, found by brace matching (as the viewer
-/// finds it); None if it isn't there.
-fn function_text(src: &str, name: &str, go: bool) -> Option<String> {
-    let b = src.as_bytes();
+/// Where each function in an implementation file starts: the byte offset
+/// of its line, by name (the first, if there are several), found as the
+/// viewer finds them. One pass over the file, so a side's many funcs don't
+/// each scan it again.
+fn function_starts(src: &str, go: bool) -> HashMap<String, usize> {
+    // The identifier r starts with, and what's after it.
+    fn ident(r: &str) -> (&str, &str) {
+        let n = r
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(r.len());
+        (&r[..n], &r[n..])
+    }
+    let mut out = HashMap::new();
     let mut line = 0;
-    let mut found = None;
-    while line < b.len() {
+    while line < src.len() {
         let l = src[line..].split('\n').next().unwrap_or("");
         let t = l.trim_start();
-        let hit = if go {
-            t.strip_prefix("func ").is_some_and(|r| {
+        let name = if go {
+            t.strip_prefix("func ").and_then(|r| {
                 let r = r.trim_start();
                 let r = if r.starts_with('(') {
                     r.find(')').map_or("", |i| r[i + 1..].trim_start())
                 } else {
                     r
                 };
-                r.strip_prefix(name)
-                    .is_some_and(|r| r.trim_start().starts_with(['(', '[']))
+                let (name, rest) = ident(r);
+                (!name.is_empty() && rest.trim_start().starts_with(['(', '['])).then_some(name)
             })
         } else {
             let mut r = t;
@@ -595,19 +602,23 @@ fn function_text(src: &str, name: &str, go: bool) -> Option<String> {
                     r = x.trim_start();
                 }
             }
-            r.strip_prefix("fn ").is_some_and(|r| {
-                let r = r.trim_start();
-                r.strip_prefix(name)
-                    .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-            })
+            r.strip_prefix("fn ")
+                .map(|r| ident(r.trim_start()).0)
+                .filter(|name| !name.is_empty())
         };
-        if hit {
-            found = Some(line);
-            break;
+        if let Some(name) = name {
+            out.entry(name.to_string()).or_insert(line);
         }
-        line = src[line..].find('\n').map_or(b.len(), |i| line + i + 1);
+        line = src[line..].find('\n').map_or(src.len(), |i| line + i + 1);
     }
-    let at = found?;
+    out
+}
+
+/// A function's text in an implementation file, with the comments and
+/// attributes directly above it, found by brace matching (as the viewer
+/// finds it) from at, the start of its line (from function_starts).
+fn function_text(src: &str, at: usize, go: bool) -> Option<String> {
+    let b = src.as_bytes();
     // The comments and attributes right above it.
     let mut start = at;
     while start > 0 {
@@ -1414,8 +1425,17 @@ pub fn assemble(old: DiffSide, new: DiffSide, procs: List<JsonField>) -> Result<
         let mut by_impl: BTreeMap<(String, String), (String, Option<String>, Option<String>)> =
             BTreeMap::new();
         for (which, s) in [(0, &old), (1, &new)] {
+            // Each file's functions, found once.
+            let mut starts: HashMap<String, HashMap<String, usize>> = HashMap::new();
             for (q, path, function) in impls(s) {
-                let text = function_text(&leaf(s, &path), &function, path.ends_with(".go"));
+                let src = s.leaves.get(&Str::from(path.as_str())).map_or("", |t| &**t);
+                let go = path.ends_with(".go");
+                let at = starts
+                    .entry(path.clone())
+                    .or_insert_with(|| function_starts(src, go))
+                    .get(&function)
+                    .copied();
+                let text = at.and_then(|at| function_text(src, at, go));
                 let e = by_impl
                     .entry((path.clone(), function.clone()))
                     .or_insert((q, None, None));
