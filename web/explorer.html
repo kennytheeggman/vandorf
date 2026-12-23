@@ -29,7 +29,7 @@ mark{ background:rgba(250,204,21,.45); color:inherit; border-radius:0}
 <body>
 <div class="bar"><span class="ttl">Explorer</span><span class="sp"></span>
   <button class="icon letter" id="bAll" title="Also list funcs, types and interfaces">ƒ</button>
-  <button class="icon" id="bFiles" title="Also list the files that aren't .sys"><svg viewBox="0 0 16 16"><path d="M9 2H4v12h8V5zM9 2v3h3M6 8h4M6 11h4"/></svg></button>
+  <button class="icon" id="bFiles" title="List the files that aren't .sys too"><svg viewBox="0 0 16 16"><path d="M9 2H4v12h8V5zM9 2v3h3M6 8h4M6 11h4"/></svg></button>
   <button class="icon" id="bCollapse" title="Collapse all"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11"/><path d="M5.5 8h5"/></svg></button>
   <button class="icon" id="bRefresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.3v3.4H9.8"/></svg></button>
 </div>
@@ -53,8 +53,8 @@ function projects(){
 var open = (function(){ try { return JSON.parse(store('vandorf.ex.open')) || null; } catch (e) { return null; } })();
 var showAll = store('vandorf.ex.all') === '1';
 $('bAll').classList.toggle('on', showAll);
-/* The other files, which open as text: off at first, to keep to the procs. */
-var showFiles = store('vandorf.ex.files') === '1';
+/* The other files, which open as text: listed unless turned off. */
+var showFiles = store('vandorf.ex.files') !== '0';
 function filesOn(){ $('bFiles').classList.toggle('on', showFiles); $('q').placeholder = showFiles ? 'Filter procs and files…' : 'Filter procs…'; }
 filesOn();
 

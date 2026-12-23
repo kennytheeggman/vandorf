@@ -17,9 +17,9 @@ ide --addr 127.0.0.1:9000
   entry shows the command that starts it (`api [--addr host:port]`, the
   executable named after its Rust bin or Go package), and with a `cli` the
   proc a command runs instead (`grove <command> [args…]` → `GroveCli`).
-  The page button lists the other files too (Rust, Go, Markdown, TOML, …);
-  click one to open it in a file tab, and the filter finds them by path.
-  It's off at first. Hidden directories, `target` and `node_modules` are
+  The other files are listed too (Rust, Go, Markdown, TOML, …): click one
+  to open it in a file tab. The filter finds them by path, and the page
+  button hides them. Hidden directories, `target` and `node_modules` are
   left out, but `.gitignore` isn't followed, so generated code is listed.
 - **Tabs** (centre): a proc each, as a **diagram** or as **text**, compiled
   as you type. A file is compiled together with the rest of its project.
@@ -43,21 +43,19 @@ ide --addr 127.0.0.1:9000
 - **Diagrams** are drawn from the graph: funcs, procs (orange), interface
   funcs (purple), switches with their arm labels, loops, for each regions
   and spawns. A proc's diagram starts with its signature node at the top,
-  a pill with the proc's name and parameters; click it for the proc's
-  signature and source. Click a proc in a diagram to expand it in place:
+  a pill with the proc's name; click it for the proc's signature and
+  source. Click a proc in a diagram to expand it in place:
   its panel's header stands for its signature, so loops back to the
   signature end under the header. Click any node for its details,
   including its implementations' source, read out of their files. An
   implementation's link (`go/app/impl.go:63`) opens its file at the
   function, and saving there updates the details; one outside the source
   directory has no link. Edit in the text tab; the diagram follows.
-- **Signatures and doc comments**: under a func's, proc's or instance's
-  name its node shows its signature, cut to the node's width with a ▸ when
-  there's more; click it to open it (▾ closes it). Hover over a node for
-  its full signature and doc comment. The doc reads as paragraphs: a line
-  break inside a paragraph is a space, a blank line starts a new paragraph,
-  and a line starting with `-` or `*` starts a list item. The details panel
-  shows a func's, proc's or type's doc in full, under its signature (the
+- **Signatures and doc comments**: a node shows only its name. Hover over
+  it for its full signature and doc comment. The doc reads as paragraphs: a
+  line break inside a paragraph is a space, a blank line starts a new
+  paragraph, and a line starting with `-` or `*` starts a list item. The
+  details panel shows a func's, proc's or type's doc in full, under its signature (the
   signature node's is its proc's), and the explorer's tooltips and the
   project overview's entry points show them too.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
