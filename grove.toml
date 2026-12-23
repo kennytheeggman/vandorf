@@ -1,0 +1,9 @@
+# grove's Build, Run and Test buttons (docs/grove.md, "Build, Run and Test").
+# Run starts the grove built here on a clone of this worktree, since a second
+# grove on the same repository would rebase ideas the first one's agents are
+# working in. Its port comes from the shell's process id, so several ideas'
+# can run at once; it prints its address.
+[actions]
+build = "if [ -x rs/target/debug/vcc ]; then rs/target/debug/vcc build; else ./bootstrap.sh; fi"
+run   = 'd=$(mktemp -d) && git clone -q . "$d" && GROVE_REPO="$d" rs/target/debug/grove --addr 127.0.0.1:$((8100 + $$ % 900))'
+test  = "cargo test --manifest-path rs/Cargo.toml"

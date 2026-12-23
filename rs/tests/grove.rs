@@ -196,6 +196,12 @@ fn ideas_are_branches_with_worktrees() {
     let acp = req("POST", "/api/acp/open", "", &token, r#"{"idea": "", "agent": "claude", "session": ""}"#);
     assert_eq!(acp.body, r#"{"error":"terminals are off: the IDE isn't listening on a loopback address","ok":false}"#);
 
+    // Nor are there actions to run in one.
+    std::fs::write(dir.join("grove.toml"), "[actions]\nrun = \"x\"\n").unwrap();
+    let tree = req("GET", "/api/ideas", "", "", "").body;
+    assert!(tree.contains(r#""ok":true"#) && !tree.contains(r#""actions"#), "{tree}");
+    std::fs::remove_file(dir.join("grove.toml")).unwrap();
+
     // The agent routes take the agents' token, not the session's; the wait
     // answers at once without a count.
     assert_eq!(req("POST", "/api/agent/notify", "", &token, r#"{"idea": ""}"#).status, 403);
@@ -1965,6 +1971,91 @@ fn adopt_sections() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// The page's Build, Run and Test buttons, and that a `run` posted by an
+/// interior does nothing. grove_actions.js checks it with node; without node
+/// the test says so and passes.
+#[test]
+fn actions_buttons() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let page = here.join("../web/grove.html");
+    let out = match Command::new("node").arg(here.join("tests/grove_actions.js")).arg(&page).output() {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("actions_buttons: skipped, no node ({e})");
+            return;
+        }
+    };
+    assert!(out.status.success(), "grove_actions.js:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+/// Each node's actions come from the grove.toml in its own worktree, HEAD's
+/// and an idea's, as it is now. A wrong one is that node's error, and the
+/// rest of the listing goes on.
+#[test]
+fn actions_come_from_each_worktree() {
+    let dir = repo_named("grove-actions-test");
+    let (ok, a) = grove(&dir, &[], &["branch", "a", "--json"]);
+    assert!(ok, "{a}");
+    let a = id_of(&a);
+    let wt = dir.join(".git/grove/worktrees").join(&a);
+    let (server, port, _) = serve(&dir, &[]);
+    let node = |id: &str| -> serde_json::Value {
+        let (status, body) = call(port, "GET", "/api/ideas", "", "");
+        assert_eq!(status, 200, "{body}");
+        let tree: serde_json::Value = serde_json::from_str(&body).unwrap();
+        tree["ideas"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap_or_else(|| panic!("no {id}: {body}")).clone()
+    };
+    let absent = |id: &str| {
+        let n = node(id);
+        n.get("actions").is_none() && n.get("actionsError").is_none()
+    };
+    assert!(absent("") && absent(&a), "no file");
+
+    // In the buttons' order, whatever the file's.
+    std::fs::write(wt.join("grove.toml"), "[actions]\ntest = \"make test\"\nrun = \"make serve\"\nbuild = \" make \"\n").unwrap();
+    assert_eq!(node(&a)["actions"], serde_json::json!([{"name": "build", "cmd": "make"}, {"name": "run", "cmd": "make serve"}, {"name": "test", "cmd": "make test"}]));
+    assert!(absent(""), "another worktree's");
+    std::fs::write(dir.join("grove.toml"), "[actions]\nrun = 'echo \"hi\"'\n").unwrap();
+    assert_eq!(node("")["actions"], serde_json::json!([{"name": "run", "cmd": "echo \"hi\""}]));
+    for none in ["", "[actions]\n"] {
+        std::fs::write(wt.join("grove.toml"), none).unwrap();
+        assert_eq!(node(&a)["actions"], serde_json::json!([]), "{none:?}");
+    }
+
+    for (text, why) in [
+        ("[actions\n", "TOML parse error"),
+        ("actions = 3\n", "`actions` must be a table, [actions]"),
+        ("[action]\nrun = \"x\"\n", "unknown key `action`, expected `[actions]`"),
+        ("[actions]\nlint = \"x\"\n", "actions: unknown action `lint`, expected `build`, `run` or `test`"),
+        ("[actions]\nrun = [\"x\"]\n", "actions.run must be a string, a command"),
+        ("[actions]\nrun = \" \"\n", "actions.run is empty: give it a command, or leave it out"),
+        ("[actions]\nrun = \"x\\ny\"\n", "actions.run must be one line, with no tabs or other control characters"),
+        ("[actions]\nrun = \"x\\u001b\"\n", "actions.run must be one line, with no tabs or other control characters"),
+    ] {
+        std::fs::write(wt.join("grove.toml"), text).unwrap();
+        let n = node(&a);
+        let err = n["actionsError"].as_str().unwrap_or_else(|| panic!("{text}: {n}"));
+        assert!(err.starts_with(&format!("grove.toml: {why}")), "{text}: {err}");
+        assert!(n.get("actions").is_none(), "{text}: {n}");
+        assert_eq!(node("")["actions"][0]["name"], "run", "the others are listed as before");
+    }
+    std::fs::write(wt.join("grove.toml"), "#".repeat(65 * 1024)).unwrap();
+    assert_eq!(node(&a)["actionsError"], "grove.toml: it's over 64 kB");
+    std::fs::remove_file(wt.join("grove.toml")).unwrap();
+    std::fs::create_dir(wt.join("grove.toml")).unwrap();
+    assert_eq!(node(&a)["actionsError"], "grove.toml: it isn't a regular file");
+    // A link to a device that never ends is turned down, not read.
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir(wt.join("grove.toml")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", wt.join("grove.toml")).unwrap();
+        assert_eq!(node(&a)["actionsError"], "grove.toml: it isn't a regular file");
+    }
+
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// How a section's page reads its stream: with a long poll only while it's on

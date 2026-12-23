@@ -175,6 +175,44 @@ pub fn dirty(dirs: List<Str>) -> Result<Map<Str, bool>, String> {
     Ok(found.into_inner().unwrap().into_iter().collect())
 }
 
+/// Reads each worktree's grove.toml (dirs, by worktree), leaving out one that
+/// has none: an error for one that can't be read, isn't a regular file, or is
+/// over 64 kB, as a branch may hold anything.
+pub fn action_files(dirs: List<Str>) -> Result<Map<Str, ResString>, String> {
+    const MAX: u64 = 64 * 1024;
+    // Checked before it's opened: a link to a device would never end.
+    let read = |path: &Path| -> Result<String, String> {
+        let cannot = |e: std::io::Error| format!("cannot read it: {e}");
+        if !std::fs::metadata(path).map_err(cannot)?.is_file() {
+            return Err("it isn't a regular file".into());
+        }
+        let file = std::fs::File::open(path).map_err(cannot)?;
+        let mut text = String::new();
+        file.take(MAX + 1)
+            .read_to_string(&mut text)
+            .map_err(cannot)?;
+        if text.len() as u64 > MAX {
+            return Err("it's over 64 kB".into());
+        }
+        Ok(text)
+    };
+    Ok(dirs
+        .iter()
+        .filter_map(|d| {
+            let path = Path::new(&**d).join("grove.toml");
+            // A link to nothing is there, and can't be read.
+            std::fs::symlink_metadata(&path).ok()?;
+            Some((
+                d.clone(),
+                match read(&path) {
+                    Ok(text) => ResString::Ok(text.into()),
+                    Err(e) => err_str(e),
+                },
+            ))
+        })
+        .collect())
+}
+
 /// Runs gh (GitHub's command line) in dir with args, never prompting,
 /// giving its output without trailing whitespace, or its error output as
 /// the error: "gh not found" when there's no gh to run.

@@ -1,0 +1,37 @@
+// grove's actions: the Build, Run and Test buttons in the page's header, for
+// the node it shows. Each worktree has its own, in a grove.toml at its root:
+//
+//   [actions]
+//   build = "make"
+//   run   = "make serve"
+//   test  = "make test"
+//
+// Each is a command line, typed into one of the node's terminals when its
+// button is clicked, and only then: the file comes from the branch, which
+// may be someone else's pull request. One that isn't there has no button.
+// GET /api/ideas gives them, only where terminals are offered.
+
+interface Actions {
+	// Reads each worktree's grove.toml (dirs, by worktree), leaving out one that
+	// has none: an error for one that can't be read, isn't a regular file, or is
+	// over 64 kB, as a branch may hold anything.
+	func Files(dirs: []string): map[string]Res<string> = "grove_io.rs:action_files";
+}
+
+// The worktrees in the tree's JSON (TreeJson).
+func TreeWorktrees(tree: Json): []string = "actions_leaf.rs:tree_worktrees";
+// The tree's JSON with each node's actions, from its worktree's grove.toml
+// (Actions.Files): actions ([{name, cmd}]) for one that has a file, and
+// actionsError, saying why, for one whose file is wrong.
+func WithActions(tree: Json, files: map[string]Res<string>): Json = "actions_leaf.rs:with_actions";
+
+// Adds each node's actions to the tree's JSON, where terminals are offered
+// (on a loopback address); elsewhere, gives it as it is.
+proc AddActions(tree: Json): Json {
+	AddActions -> Session.Loopback(n = 0);
+	Session.Loopback switch {
+		(this) -> Actions.Files(dirs = TreeWorktrees(tree = AddActions.tree)),
+		else -> id(AddActions.tree)
+	};
+	Actions.Files -> id(WithActions(tree = AddActions.tree, files = this));
+}

@@ -476,7 +476,8 @@ instead, and the rebase undone on a conflict.
   them", "HEAD has diverged from
   origin/dev". A gray dashed edge is a pull request whose base isn't
   viewed.
-- **Sections** (right): under a slim bar with the shown node's name, its
+- **Sections** (right): under a slim bar with the shown node's name and its
+  [Build, Run and Test](#build-run-and-test) buttons, its
   interiors, stacked, each with a
   header like VS Code's sidebar views. Click a header to collapse or expand
   it (several can be open at once, sharing the height), drag headers to
@@ -519,6 +520,33 @@ What each node's menu has:
 | Open pull request | | | on HEAD or a pull request |
 | Stop viewing (discarding its ideas) | | yes | |
 | Discard, Restore, Delete permanently | | | yes |
+
+## Build, Run and Test
+
+The bar over the sections has a button for each action the shown node's
+worktree configures, in a `grove.toml` at its root:
+
+```toml
+[actions]
+build = "make"
+run   = "make serve"
+test  = "make test"
+```
+
+- Each is optional: one that isn't there has no button, and with no file, or
+  no `[actions]`, there are none.
+- Each is one line for the shell. Clicking its button types it into one of
+  the node's terminals, picked as `grove run` does: the first one at its
+  prompt, else a new one.
+- The file is the worktree's own, so each idea can change it, and HEAD's and
+  a viewed pull request's count too. Edits, committed or not, show within
+  5 seconds.
+- **Look before you click** on someone else's branch: the button's tooltip
+  shows its command. Nothing in the file runs without a click.
+- A file that can't be read, or has anything else in it, gives no buttons:
+  the bar says it has an error, and why in the tooltip, or on a click.
+- There are no buttons where terminals aren't offered (when grove isn't on a
+  loopback address).
 
 ## Interiors
 
@@ -794,9 +822,14 @@ carrying `grove: 1`:
   `focus`.
 - **interior → grove:** `ready`; `title` {title} for its header;
   `attention` {message}, a dot on its header and its idea's node until it's
-  looked at; `session` {session}, from the agent page, kept in its section; `run` {cmd}, typed into one of the idea's terminals as
-  `grove run` does (see below); `keys` {code, alt, shift, ctrl, meta} for the
+  looked at; `session` {session}, from the agent page, kept in its section; `keys` {code, alt, shift, ctrl, meta} for the
   shortcuts it didn't use.
+
+Interiors can't reach each other, or a terminal, through grove: there's no
+message for it. An interior may show what a repository holds, and a script
+that got into its page that way could otherwise run commands in your shell.
+`run` {cmd} goes only from grove to its own terminal page, for the
+[Build, Run and Test](#build-run-and-test) buttons.
 
 ## Commands, for agents
 
@@ -880,8 +913,8 @@ live in the running grove, so `list` and `current` ask it through
   - **Only the node's own terminals**: one counts only if grove opened it,
     since it started, in the node's worktree, so a section's stale id (from
     before grove restarted) never reaches another node's terminal.
-  - The page's `run` messages, from interiors, pick a terminal the same
-    way.
+  - The page's [Build, Run and Test](#build-run-and-test) buttons pick a
+    terminal the same way.
 - **acp** starts a new session of an agent (`--agent`, an `[agent.<name>]`
   of the interiors; `claude` by default) in the node's worktree, starting
   the agent's process there if none runs, and keeps it as one of its
