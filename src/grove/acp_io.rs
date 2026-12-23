@@ -8,7 +8,7 @@
 use super::acp_leaf::{own_turn, task_over};
 use crate::vcc::types::*;
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -35,6 +35,8 @@ fn err_str(msg: String) -> ResString {
 const CALL_WAIT: Duration = Duration::from_secs(120);
 /// How long a read of a stream waits for something new.
 const READ_WAIT: Duration = Duration::from_secs(20);
+/// How long a closed session's turns have to end, once the agent was told.
+const TURNS_WAIT: Duration = Duration::from_secs(10);
 /// Lines of an agent's stderr kept, for when it exits.
 const STDERR_KEPT: usize = 20;
 
@@ -62,13 +64,21 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// A message for the pump: its direction ("in" | "out"), and whose it is,
+/// if its session won't say by the time it's taken.
+struct Queued {
+    dir: &'static str,
+    msg: String,
+    whose: Option<Whose>,
+}
+
 /// An agent's process and everything kept about it.
 struct State {
     epoch: i64,
     child: Child,
     stdin: Option<ChildStdin>,
-    /// Messages for the pump, in order: ("in" | "out", message).
-    queue: VecDeque<(&'static str, String)>,
+    /// Messages for the pump, in order.
+    queue: VecDeque<Queued>,
     /// The agent's stdout has closed (its exit message is queued).
     exited: bool,
     /// The pump has taken everything: the stream is closed.
@@ -95,18 +105,48 @@ struct State {
     asks: HashMap<String, Vec<String>>,
 }
 
-/// A session on a process, and whose it is.
-struct Held {
+/// Whose a session is.
+#[derive(Clone, Default)]
+struct Whose {
     /// Its idea's worktree: its cwd, and all it may have grove read or write.
     root: String,
     idea: String,
     /// What the behaviours' state is kept by (AcpMsg's owner).
     owner: String,
+}
+
+/// A session on a process.
+struct Held {
+    whose: Whose,
     /// {"modes", "configOptions"} once it's open, None while it loads.
     state: Option<Value>,
+    /// Its section was closed, and the agent is being told.
+    closing: bool,
 }
 
 impl State {
+    /// Queues a message for the pump, whose it is told by its session.
+    fn push(&mut self, dir: &'static str, msg: String) {
+        self.queue.push_back(Queued {
+            dir,
+            msg,
+            whose: None,
+        });
+    }
+
+    /// Lets go of a session, its turns, its tasks and its stream. Offsets into the log
+    /// must stay, so its entries are emptied.
+    fn forget(&mut self, session: &str) -> Option<Held> {
+        let held = self.sessions.remove(session)?;
+        self.turns.retain(|_, s| s != session);
+        self.tasks.retain(|_, (s, _)| s != session);
+        for e in self.log.iter_mut().filter(|e| e.session == session) {
+            e.msg = Value::Null;
+            e.session = "-".into();
+        }
+        Some(held)
+    }
+
     /// Keeps session as an idea's. Sessions of one root share an owner, a
     /// new one once they've all been released.
     fn hold(&mut self, session: &str, root: &str, idea: &str) {
@@ -117,16 +157,19 @@ impl State {
         let owner = self
             .sessions
             .values()
-            .find(|h| h.root == root)
-            .map(|h| h.owner.clone())
+            .find(|h| h.whose.root == root)
+            .map(|h| h.whose.owner.clone())
             .unwrap_or_else(|| OWNERS.fetch_add(1, Ordering::Relaxed).to_string());
         self.sessions.insert(
             session.to_string(),
             Held {
-                root: root.to_string(),
-                idea: idea.to_string(),
-                owner,
+                whose: Whose {
+                    root: root.to_string(),
+                    idea: idea.to_string(),
+                    owner,
+                },
                 state: None,
+                closing: false,
             },
         );
     }
@@ -254,6 +297,26 @@ fn bridges() -> &'static Mutex<HashMap<String, Arc<Bridge>>> {
 
 fn bridge(key: &str) -> Option<Arc<Bridge>> {
     bridges().lock().unwrap().get(key).cloned()
+}
+
+/// The sections agents' pages opened sessions for, by the names they made up.
+enum Section {
+    /// The session opened for it last.
+    Has(String),
+    Closed,
+}
+
+fn sections() -> &'static Mutex<HashMap<String, Section>> {
+    static S: OnceLock<Mutex<HashMap<String, Section>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// The sessions closed with their sections and not opened since, so another
+/// page showing one is told, rather than opening it again. Locked after a
+/// bridge, as sections() is.
+fn ended() -> &'static Mutex<HashSet<String>> {
+    static E: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    E.get_or_init(Default::default)
 }
 
 fn not_running() -> String {
@@ -389,7 +452,7 @@ fn read_agent(
         if serde_json::from_str::<Value>(line).is_err() {
             continue;
         }
-        b.lock().queue.push_back(("in", line.to_string()));
+        b.lock().push("in", line.to_string());
         b.cv.notify_all();
     }
     // Give stderr's reader a moment to take the last of it.
@@ -410,7 +473,7 @@ fn read_agent(
             "method": "_grove/exited",
             "params": { "sessionId": session, "code": code, "stderr": tail.join("\n") }
         });
-        st.queue.push_back(("in", exit.to_string()));
+        st.push("in", exit.to_string());
     }
     st.exited = true;
     st.stdin = None;
@@ -453,15 +516,17 @@ pub fn next(key: Str, epoch: i64) -> Result<AcpMsg, String> {
         if st.epoch != epoch {
             return Ok(gone);
         }
-        if let Some((dir, msg)) = st.queue.pop_front() {
-            let session = st.session_of(dir, &parse(&msg));
-            let held = st.sessions.get(&session);
-            let of = |f: fn(&Held) -> &String| Str::from(held.map_or("", |h| f(h).as_str()));
+        if let Some(Queued { dir, msg, whose }) = st.queue.pop_front() {
+            let whose = whose.unwrap_or_else(|| {
+                let session = st.session_of(dir, &parse(&msg));
+                let held = st.sessions.get(&session);
+                held.map(|h| h.whose.clone()).unwrap_or_default()
+            });
             return Ok(AcpMsg {
                 direction: dir.into(),
-                root: of(|h| &h.root),
-                idea: of(|h| &h.idea),
-                owner: of(|h| &h.owner),
+                root: whose.root.into(),
+                idea: whose.idea.into(),
+                owner: whose.owner.into(),
                 msg: msg.into(),
             });
         }
@@ -487,7 +552,7 @@ fn request(st: &mut State, method: &str, params: &str) -> i64 {
     if method == "session/prompt" {
         st.turns.insert(id, session_in(&msg));
     }
-    st.queue.push_back(("out", msg.to_string()));
+    st.push("out", msg.to_string());
     id
 }
 
@@ -573,14 +638,14 @@ pub fn queue(key: Str, direction: Str, msg: Str) -> Result<ResString, String> {
         Ok(v) => v.to_string(),
         Err(e) => return Ok(err_str(format!("not a JSON message: {e}"))),
     };
-    b.lock().queue.push_back((dir, msg));
+    b.lock().push(dir, msg);
     b.cv.notify_all();
     Ok(ResString::Ok("queued".into()))
 }
 
 /// Notes a turn the agent started by itself or a background job, or its end,
 /// from a session's update; not one replayed while the session loads, which
-/// is over.
+/// is over, nor one of a session let go of.
 fn note_task(st: &mut State, session: &str, u: &Value) {
     let Some(task) = u["asyncTaskId"].as_str() else {
         return;
@@ -588,7 +653,7 @@ fn note_task(st: &mut State, session: &str, u: &Value) {
     match u["sessionUpdate"].as_str() {
         Some("async_task_spawned") => {
             let loading = |a: &Asked| a.method == "session/load" && a.session == session;
-            if !st.asked.values().any(loading) {
+            if st.sessions.contains_key(session) && !st.asked.values().any(loading) {
                 st.tasks.insert(task.into(), (session.into(), own_turn(u)));
             }
         }
@@ -771,17 +836,20 @@ pub fn await_init(key: Str) -> Result<ResString, String> {
 
 /// Keeps a session about to be loaded in key's process as an idea's, rooted
 /// at root, so what the agent says while it loads is the idea's; an error
-/// if another idea has it there.
+/// if another idea has it there, or it's being closed.
 pub fn claim(key: Str, session: Str, root: Str, idea: Str) -> Result<ResString, String> {
     let Some(b) = bridge(&key) else {
         return Ok(err_str(not_running()));
     };
     let mut st = b.lock();
     st.hold(&session, &root, &idea);
-    Ok(if st.sessions[&*session].root == *root {
-        ResString::Ok(session)
-    } else {
+    let held = &st.sessions[&*session];
+    Ok(if held.whose.root != *root {
         err_str("it's open in another idea".into())
+    } else if held.closing {
+        err_str("it's being closed: try again in a moment".into())
+    } else {
+        ResString::Ok(session)
     })
 }
 
@@ -802,22 +870,128 @@ pub fn unclaim(key: Str, session: Str) -> Result<bool, String> {
 }
 
 /// Keeps a session as open in key's process, with its state (JSON text,
-/// StateOf). False if it's no one's there any more, or its root is gone:
-/// its idea was stopped while it opened.
-pub fn opened(key: Str, session: Str, state: Str) -> Result<bool, String> {
+/// StateOf), and as section's (AcpOpen's; "" for none). False if it's no
+/// one's there any more, its root is gone (its idea was stopped while it
+/// opened), or its section was closed while it opened.
+pub fn opened(key: Str, session: Str, state: Str, section: Str) -> Result<bool, String> {
     let Some(b) = bridge(&key) else {
         return Ok(false);
     };
     let mut st = b.lock();
+    let mut sections = sections().lock().unwrap();
+    if matches!(sections.get(&*section), Some(Section::Closed)) {
+        // One that's open already is another section's too: it's closed by
+        // whoever closed this one, not let go of here.
+        if st
+            .sessions
+            .get(&*session)
+            .is_some_and(|h| h.state.is_none() && !h.closing)
+        {
+            st.forget(&session);
+        }
+        return Ok(false);
+    }
     // Release comes after the worktree is removed: one that's still here
     // now has its Release to come, which finds the session.
     match st.sessions.get_mut(&*session) {
-        Some(h) if Path::new(&h.root).is_dir() => {
+        Some(h) if !h.closing && Path::new(&h.whose.root).is_dir() => {
             h.state = Some(parse(&state));
+            ended().lock().unwrap().remove(&*session);
+            if !section.is_empty() {
+                sections.insert(section.to_string(), Section::Has(session.to_string()));
+            }
             Ok(true)
         }
         _ => Ok(false),
     }
+}
+
+/// Marks a section closed, so a session still opening for it isn't kept
+/// (Opened gives false). Gives the session to close: the one opened for it
+/// last, or else session, the one its page knows of ("" for none yet).
+pub fn shut(section: Str, session: Str) -> Result<Str, String> {
+    if section.is_empty() {
+        return Ok(session);
+    }
+    let was = sections()
+        .lock()
+        .unwrap()
+        .insert(section.to_string(), Section::Closed);
+    Ok(match was {
+        Some(Section::Has(s)) => s.into(),
+        _ => session,
+    })
+}
+
+/// Starts closing a session in key's process: from here on its page can't
+/// reach it, and those reading its stream are told it ended. It's still
+/// its idea's, its turns too, until Closed. True if the agent is to be told;
+/// false if there's nothing to close: it isn't there, it's closing already,
+/// or its process is gone (it's let go of at once).
+pub fn closing(key: Str, session: Str) -> Result<bool, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(false);
+    };
+    let mut st = b.lock();
+    let gone = st.exited;
+    let Some(h) = st.sessions.get_mut(&*session).filter(|h| !h.closing) else {
+        return Ok(false);
+    };
+    h.closing = true;
+    ended().lock().unwrap().insert(session.to_string());
+    if gone {
+        st.forget(&session);
+    }
+    drop(st);
+    b.cv.notify_all();
+    Ok(!gone)
+}
+
+/// Lets go of a session the agent was told to close, once its turns have
+/// ended, or after 10 s: its stream is dropped, and the behaviours are told,
+/// {"method": "_grove/closed", "params": {"sessionId", "asks" (the ids, as
+/// JSON text, of its permission requests left unanswered), "tasks" (those of
+/// its own turns and background jobs left running)}}. False if the process is
+/// gone.
+pub fn closed(key: Str, session: Str) -> Result<bool, String> {
+    let Some(b) = bridge(&key) else {
+        return Ok(false);
+    };
+    let mut st = b.lock();
+    let deadline = Instant::now() + TURNS_WAIT;
+    while !st.exited && st.turns.values().any(|s| *s == *session) {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        st =
+            b.cv.wait_timeout(st, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+    }
+    let asks = st.asks.remove(&*session).unwrap_or_default();
+    let tasks: Vec<String> = st
+        .tasks
+        .iter()
+        .filter(|(_, (s, _))| *s == *session)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if let Some(held) = st.forget(&session) {
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "method": "_grove/closed",
+            "params": { "sessionId": &*session, "asks": asks, "tasks": tasks }
+        });
+        st.queue.push_back(Queued {
+            dir: "in",
+            msg: msg.to_string(),
+            whose: Some(held.whose),
+        });
+    }
+    let runs = !st.exited;
+    drop(st);
+    b.cv.notify_all();
+    Ok(runs)
 }
 
 /// The state kept for a session of root's open in key's process, as JSON
@@ -827,7 +1001,10 @@ pub fn state(key: Str, session: Str, root: Str) -> Result<Str, String> {
     Ok(bridge(&key)
         .and_then(|b| {
             let st = b.lock();
-            let held = st.sessions.get(&*session).filter(|h| h.root == *root)?;
+            let held = st
+                .sessions
+                .get(&*session)
+                .filter(|h| h.whose.root == *root && !h.closing)?;
             held.state.as_ref().map(Value::to_string)
         })
         .unwrap_or_default()
@@ -835,13 +1012,16 @@ pub fn state(key: Str, session: Str, root: Str) -> Result<Str, String> {
 }
 
 /// Which of keys' processes has a session of root's, one still running
-/// first; "" for none.
+/// first; "" for none, or one being closed.
 pub fn holder(keys: List<Str>, session: Str, root: Str) -> Result<Str, String> {
     let mut found: Option<(bool, &Str)> = None;
     for key in keys.iter() {
         let Some(b) = bridge(key) else { continue };
         let st = b.lock();
-        if st.sessions.get(&*session).is_some_and(|h| h.root == *root)
+        if st
+            .sessions
+            .get(&*session)
+            .is_some_and(|h| h.whose.root == *root && !h.closing)
             && found.is_none_or(|(exited, _)| exited && !st.exited)
         {
             found = Some((st.exited, key));
@@ -866,18 +1046,11 @@ pub fn release(root: Str) -> Result<List<AcpAt>, String> {
         let gone: Vec<String> = st
             .sessions
             .iter()
-            .filter(|(_, h)| h.root == *root)
+            .filter(|(_, h)| h.whose.root == *root)
             .map(|(s, _)| s.clone())
             .collect();
         for session in gone {
-            st.sessions.remove(&session);
-            st.turns.retain(|_, s| *s != session);
-            st.tasks.retain(|_, (s, _)| *s != session);
-            // Offsets into the log must stay, so entries are emptied.
-            for e in st.log.iter_mut().filter(|e| e.session == session) {
-                e.msg = Value::Null;
-                e.session = "-".into();
-            }
+            st.forget(&session);
             out.push(AcpAt {
                 key: key.as_str().into(),
                 session: session.into(),
@@ -892,14 +1065,17 @@ pub fn release(root: Str) -> Result<List<AcpAt>, String> {
 /// A session's stream from offset from, as JSON text: {"ok", "events":
 /// [{"dir", "msg", "at"}], "next", "epoch", "closed"}. It waits for some:
 /// up to wait s (0: not at all), and at most 20, as for a negative one. An
-/// epoch that isn't the process's, but 0 (any), reads from 0.
+/// epoch that isn't the process's, but 0 (any), reads from 0. For a
+/// session that was closed (Closing), and not opened since, it's "ended":
+/// true at once.
 pub fn read(key: Str, session: Str, from: i64, epoch: i64, wait: i64) -> Result<Str, String> {
+    let over = || ended().lock().unwrap().contains(&*session);
+    let none = |ended: bool| {
+        json!({ "ok": true, "events": [], "next": 0, "epoch": 0, "closed": true, "ended": ended })
+            .to_string()
+    };
     let Some(b) = bridge(&key) else {
-        return Ok(
-            json!({ "ok": true, "events": [], "next": 0, "epoch": 0, "closed": true })
-                .to_string()
-                .into(),
-        );
+        return Ok(none(over()).into());
     };
     let mut st = b.lock();
     let from = if epoch == st.epoch || epoch <= 0 {
@@ -910,6 +1086,9 @@ pub fn read(key: Str, session: Str, from: i64, epoch: i64, wait: i64) -> Result<
     let deadline = Instant::now()
         + u64::try_from(wait).map_or(READ_WAIT, |s| Duration::from_secs(s).min(READ_WAIT));
     loop {
+        if over() {
+            return Ok(none(true).into());
+        }
         let events: Vec<Value> = st
             .log
             .iter()
@@ -936,8 +1115,8 @@ pub fn read(key: Str, session: Str, from: i64, epoch: i64, wait: i64) -> Result<
     }
 }
 
-/// The sessions of root's open on processes that run, the one with the
-/// latest message first.
+/// The sessions of root's open on processes that run, and not being closed,
+/// the one with the latest message first.
 pub fn recent(root: Str) -> Result<List<Str>, String> {
     let all: Vec<Arc<Bridge>> = bridges().lock().unwrap().values().cloned().collect();
     let mut found: Vec<(u64, usize, String)> = vec![];
@@ -946,7 +1125,7 @@ pub fn recent(root: Str) -> Result<List<Str>, String> {
         if st.exited {
             continue;
         }
-        let mine = |h: &Held| h.root == *root && h.state.is_some();
+        let mine = |h: &Held| h.whose.root == *root && h.state.is_some() && !h.closing;
         for (session, _) in st.sessions.iter().filter(|(_, h)| mine(h)) {
             let last = st.log.iter().rposition(|e| e.session == *session);
             found.push((
@@ -1005,9 +1184,14 @@ pub fn moved(from: Str, to: Str) -> Result<i64, String> {
     let mut n = 0;
     for b in all {
         let mut st = b.lock();
-        for h in st.sessions.values_mut().filter(|h| h.idea == *from) {
-            h.idea = to.to_string();
+        for h in st.sessions.values_mut().filter(|h| h.whose.idea == *from) {
+            h.whose.idea = to.to_string();
             n += 1;
+        }
+        for w in st.queue.iter_mut().filter_map(|q| q.whose.as_mut()) {
+            if w.idea == *from {
+                w.idea = to.to_string();
+            }
         }
         for (_, idea) in st.making.values_mut().filter(|(_, i)| *i == *from) {
             *idea = to.to_string();
@@ -1054,7 +1238,7 @@ fn running_in(worktree: &str) -> (bool, bool) {
         if st.exited {
             continue;
         }
-        let here = |s: &String| st.sessions.get(s).is_some_and(|h| h.root == worktree);
+        let here = |s: &String| st.sessions.get(s).is_some_and(|h| h.whose.root == worktree);
         turn |= st.turns.values().any(here);
         for (_, own) in st.tasks.values().filter(|(s, _)| here(s)) {
             turn |= own;

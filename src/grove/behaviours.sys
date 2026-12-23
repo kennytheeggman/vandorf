@@ -28,7 +28,7 @@ interface Behaviour {
 	// one the agent started by itself, attention on a permission request, an
 	// error, a refusal or the agent exiting with something running, waiting
 	// when the last turn has ended but a background job runs, and done when
-	// nothing does. It also emits {"grove": "ended"} when no turn or job runs
+	// nothing does, or what did was closed with its session. It also emits {"grove": "ended"} when no turn or job runs
 	// any more, however the last one ended. The agent's own turns and jobs are the
 	// async_task_* updates of those that send them (InitializeParams); the ones
 	// a session replays as it loads are over, and count for nothing.

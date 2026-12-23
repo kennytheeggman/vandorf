@@ -206,6 +206,7 @@ pre{ margin:4px 0; font:11.5px/1.4 var(--mono); white-space:pre-wrap; word-wrap:
 var TOKEN = '__VANDORF_TOKEN__';
 var q = new URLSearchParams(location.search);
 var idea = q.get('idea') || '', agent = q.get('agent') || '', session = q.get('session') || '';
+var section = q.get('section') || '';   // the section's name to grove, which closes its session by it
 var $ = function(id){ return document.getElementById(id); };
 var log = $('log'), input = $('input');
 function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -1000,6 +1001,7 @@ var poll = poller(function(wait, signal){
   return fetch('/api/acp/read?' + new URLSearchParams(q), { headers: { 'X-Vandorf-Token': TOKEN }, signal: signal }).then(function(r){ return r.json(); }).then(function(j){
     if (signal.aborted) return null;
     if (!j.ok) throw new Error(j.error);
+    if (j.ended){ ended(); return null; }
     if (st.epoch && j.epoch !== st.epoch){ open(); return null; }   // a new process: open the session on it
     st.epoch = j.epoch; st.from = j.next;
     j.events.forEach(event);
@@ -1008,9 +1010,13 @@ var poll = poller(function(wait, signal){
     return 0;
   }).catch(function(){ return 2000; });
 });
-function gone(){
+function gone(){ over('Start the agent again'); }
+/* The chat's section was closed in another window: it's not opened again
+   unless asked, as that starts the session again. */
+function ended(){ note('This chat was closed in another window.'); over('Open it again'); }
+function over(again){
   st.turns = {}; settle(); busy();
-  var b = el('button', 'outline', 'Start the agent again');
+  var b = el('button', 'outline', again);
   b.onclick = function(){ open(); };
   add(b);
 }
@@ -1020,7 +1026,7 @@ function open(){
   poll.stop();
   reset();
   var at = note('Starting ' + agent + '…');
-  return ask('/api/acp/open').then(function(j){
+  return ask('/api/acp/open', { section: section }).then(function(j){
     at.remove();
     if (j.session !== session){ session = j.session; tell({ type: 'session', session: session }); }
     var who = j.agent && (j.agent.title || j.agent.name);

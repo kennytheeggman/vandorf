@@ -13,8 +13,9 @@
 // reopening it after a restart loads it (session/load), which replays the
 // chat. grove keeps whose each session is: what a message may read and
 // write, and the node its status shows on, come from its session, and a
-// session that's no one's is refused. Discarding an idea stops its
-// processes and closes its sessions on the shared ones (StopIn).
+// session that's no one's is refused. Closing a section closes its session
+// (AcpEnd), and discarding an idea stops its processes and closes its
+// sessions on the shared ones (StopIn).
 //
 // An agent run with `npx -y <package>` starts from a copy grove keeps of
 // the package, once there is one: npx asks the registry before each start.
@@ -28,13 +29,14 @@
 // only, and turns down terminal/* and the other requests it doesn't serve.
 // Permission requests wait on the stream for the page's answer.
 //
-//   POST /api/acp/open {idea, agent, session}        the session (new if ""), its modes and options
+//   POST /api/acp/open {idea, agent, session, section}   the session (new if ""), its modes and options
 //   GET  /api/acp/read?idea=&agent=&session=&from=&epoch=&wait=   the stream from an offset
 //   POST /api/acp/prompt {idea, agent, session, prompt | text}   prompt: ACP content blocks
 //   POST /api/acp/cancel {idea, agent, session}      cancels the turn and its permission requests
 //   POST /api/acp/permission {idea, agent, session, id, option}   answers one ("" cancels it)
 //   POST /api/acp/mode {idea, agent, session, mode}
 //   POST /api/acp/config {idea, agent, session, config, value}   a config option: model, effort, ...
+//   POST /api/acp/close {idea, agent, session, section}   closes it, as its section was
 
 // The next message for a process's pump: direction "in" (from the agent) or
 // "out" (queued for it), or "" once the process is gone and its messages
@@ -92,20 +94,38 @@ interface Acp {
 	func Await(key: string): Res<string> = "acp_io.rs:await_init";
 	// Keeps a session about to be loaded in key's process as an idea's, rooted
 	// at root, so what the agent says while it loads is the idea's; an error
-	// if another idea has it there.
+	// if another idea has it there, or it's being closed.
 	func Claim(key: string, session: string, root: string, idea: string): Res<string> = "acp_io.rs:claim";
 	// Lets go of a session claimed in key's process that didn't load.
 	func Unclaim(key: string, session: string): bool = "acp_io.rs:unclaim";
 	// Keeps a session as open in key's process, with its state (JSON text,
-	// StateOf). False if it's no one's there any more, or its root is gone:
-	// its idea was stopped while it opened.
-	func Opened(key: string, session: string, state: string): bool = "acp_io.rs:opened";
+	// StateOf), and as section's (AcpOpen's; "" for none). False if it's no
+	// one's there any more, its root is gone (its idea was stopped while it
+	// opened), or its section was closed while it opened.
+	func Opened(key: string, session: string, state: string, section: string): bool = "acp_io.rs:opened";
+	// Marks a section closed, so a session still opening for it isn't kept
+	// (Opened gives false). Gives the session to close: the one opened for it
+	// last, or else session, the one its page knows of ("" for none yet).
+	func Shut(section: string, session: string): string = "acp_io.rs:shut";
+	// Starts closing a session in key's process: from here on its page can't
+	// reach it, and those reading its stream are told it ended. It's still
+	// its idea's, its turns too, until Closed. True if the agent is to be told;
+	// false if there's nothing to close: it isn't there, it's closing already,
+	// or its process is gone (it's let go of at once).
+	func Closing(key: string, session: string): bool = "acp_io.rs:closing";
+	// Lets go of a session the agent was told to close, once its turns have
+	// ended, or after 10 s: its stream is dropped, and the behaviours are told,
+	// {"method": "_grove/closed", "params": {"sessionId", "asks" (the ids, as
+	// JSON text, of its permission requests left unanswered), "tasks" (those of
+	// its own turns and background jobs left running)}}. False if the process is
+	// gone.
+	func Closed(key: string, session: string): bool = "acp_io.rs:closed";
 	// The state kept for a session of root's open in key's process, as JSON
 	// text ({"modes", "configOptions"}, current as the agent last said); "" if
 	// it isn't open there.
 	func State(key: string, session: string, root: string): string = "acp_io.rs:state";
 	// Which of keys' processes has a session of root's, one still running
-	// first; "" for none.
+	// first; "" for none, or one being closed.
 	func Holder(keys: []string, session: string, root: string): string = "acp_io.rs:holder";
 	// Lets go of root's sessions on every process, their streams dropped:
 	// from here on nothing they ask is served. Gives them, for the agents to
@@ -114,10 +134,12 @@ interface Acp {
 	// A session's stream from offset from, as JSON text: {"ok", "events":
 	// [{"dir", "msg", "at"}], "next", "epoch", "closed"}. It waits for some:
 	// up to wait s (0: not at all), and at most 20, as for a negative one. An
-	// epoch that isn't the process's, but 0 (any), reads from 0.
+	// epoch that isn't the process's, but 0 (any), reads from 0. For a
+	// session that was closed (Closing), and not opened since, it's "ended":
+	// true at once.
 	func Read(key: string, session: string, from: int, epoch: int, wait: int): string = "acp_io.rs:read";
-	// The sessions of root's open on processes that run, the one with the
-	// latest message first.
+	// The sessions of root's open on processes that run, and not being closed,
+	// the one with the latest message first.
 	func Recent(root: string): []string = "acp_io.rs:recent";
 	// A session's whole stream as it is now, as JSON text: {"events":
 	// [{"dir", "msg"}], "running", "jobs"}: whether a turn of its runs,
@@ -343,9 +365,11 @@ proc AcpCommand(cmd: string): string {
 // session's title from session/list where the agent lists sessions: a
 // loaded session's replay doesn't carry it, the agent sends it only when
 // it's made. The session is the idea's before the agent can say anything
-// of it but its answer (Acp.NewSession, Acp.Claim). With all that done,
+// of it but its answer (Acp.NewSession, Acp.Claim). section names the
+// section it's for, as its page made it up ("" for none): if that's closed
+// meanwhile (AcpCloseRoute), so is the session. With all that done,
 // grove's copy of the agent's package is brought up to date on the side.
-proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): Res<string> {
+proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string, section: string }): Res<string> {
 	AcpOpen -> LoadInteriors(repo = this.s.repo);
 	LoadInteriors switch {
 		Ok(xs) -> id(FindInterior(xs = xs, name = AcpOpen.s.agent)) as Found,
@@ -409,12 +433,12 @@ proc AcpOpen(s: { repo: Repo, idea: string, agent: string, session: string }): R
 	};
 	NotLoaded -> Acp.Unclaim(key = At.key, session = AcpOpen.s.session);
 	Acp.Unclaim -> id(Err(GroveErr(msg = "cannot load the session: " + NotLoaded)));
-	Got -> Acp.Opened(key = At.key, session = this.session, state = this.state);
+	Got -> Acp.Opened(key = At.key, session = this.session, state = this.state, section = AcpOpen.s.section);
 	Acp.Opened switch {
 		(this) -> Acp.State(key = At.key, session = Got.session, root = At.wt) as Now,
 		else -> AcpClose(s = { key = At.key, session = Got.session })
 	};
-	AcpClose -> id(Err(GroveErr(msg = "the idea was stopped as its chat opened")));
+	AcpClose -> id(Err(GroveErr(msg = "the chat was closed, or its idea stopped, as it opened")));
 	Now switch {
 		(AcpOpen.s.session == "" || !CanList(init = UnwrapR2(r = Acp.Await))) -> id("") as Title,
 		else -> Acp.Call(key = At.key, method = "session/list", params = ListParams(cwd = At.wt)) as Listed
@@ -462,6 +486,63 @@ proc AcpClose(s: AcpAt): int {
 	};
 }
 
+// Closes a session whose section was closed, and the turn it runs: its
+// permission requests are answered as cancelled, then the agent closes it
+// (session/close), or if it can't (CanClose), its turn is cancelled. The
+// others on the process go on. The session is its idea's until the agent
+// has answered, so the turn's end reaches the node's status, and a rebase
+// waits for it. Nothing to do for one that isn't open. Gives an error if
+// the agent runs on without having closed it; grove lets go of it even so.
+proc AcpEnd(s: AcpAt): Res<string> {
+	AcpEnd -> Acp.Closing(key = this.s.key, session = this.s.session);
+	Acp.Closing switch {
+		(!this) -> id(Ok("not open")),
+		else -> Acp.Asking(key = AcpEnd.s.key, session = AcpEnd.s.session)
+	};
+	Acp.Asking -> AcpCancelAsks(s = { key = AcpEnd.s.key, ids = this, i = 0 });
+	AcpCancelAsks -> Acp.Await(key = AcpEnd.s.key);
+	Acp.Await switch {
+		Ok(init) -> switch {
+			(CanClose(init = init)) -> Acp.Call(key = AcpEnd.s.key, method = "session/close", params = SessionParams(session = AcpEnd.s.session)),
+			else -> Acp.Queue(key = AcpEnd.s.key, direction = "out", msg = RpcNotice(method = "session/cancel", params = SessionParams(session = AcpEnd.s.session)))
+		},
+		Err(e) -> id(Err(e)) as Told
+	};
+	Acp.Call -> id(this) as Told;
+	Acp.Queue -> id(this) as Told;
+	Told -> Acp.Closed(key = AcpEnd.s.key, session = AcpEnd.s.session);
+	Acp.Closed switch {
+		(!this) -> id(Ok("the agent is gone")),
+		else -> id(Told)
+	};
+}
+
+// Serves POST /api/acp/close {idea, agent, session, section}: a section was
+// closed, so its session is (AcpEnd), the one it has or the one still
+// opening for it (section, as given to open). It never starts an agent, and
+// a session that isn't open, or is another idea's, is left as it is.
+proc AcpCloseRoute(req: HttpRequest): HttpResponse {
+	AcpCloseRoute -> TermGate(req = this.req);
+	TermGate switch {
+		Shut(r) -> id(r),
+		else -> GroveWrite(req = AcpCloseRoute.req)
+	};
+	GroveWrite switch {
+		Stop(r) -> id(r),
+		Go(w) -> id(w) as W
+	};
+	W -> Acp.Shut(section = StrOr(j = this.j, key = "section", d = ""), session = StrOr(j = this.j, key = "session", d = ""));
+	Acp.Shut -> AcpKeyOf(s = { repo = W.repo, idea = StrOr(j = W.j, key = "idea", d = ""), agent = StrOr(j = W.j, key = "agent", d = ""), session = this });
+	AcpKeyOf switch {
+		Ok(k) -> AcpEnd(s = { key = k, session = Acp.Shut }),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	AcpEnd switch {
+		Ok(_) -> id(OkJson(n = 0)),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+}
+
 // A request from the agent page, let through (TermGate, as it starts
 // processes, then GroveWrite) with its JSON body and the key of its agent's
 // process ("" if none has its session).
@@ -486,7 +567,7 @@ proc AcpGate(req: HttpRequest): AcpLetIn {
 	};
 }
 
-// Serves POST /api/acp/open {idea, agent, session}: opens the section's
+// Serves POST /api/acp/open {idea, agent, session, section}: opens the section's
 // session (AcpOpen), answering {ok, session, title, modes, configOptions,
 // prompt, agent, load}.
 proc AcpOpenRoute(req: HttpRequest): HttpResponse {
@@ -497,7 +578,7 @@ proc AcpOpenRoute(req: HttpRequest): HttpResponse {
 	};
 	GroveWrite switch {
 		Stop(r) -> id(r),
-		Go(w) -> AcpOpen(s = { repo = w.repo, idea = StrOr(j = w.j, key = "idea", d = ""), agent = StrOr(j = w.j, key = "agent", d = ""), session = StrOr(j = w.j, key = "session", d = "") })
+		Go(w) -> AcpOpen(s = { repo = w.repo, idea = StrOr(j = w.j, key = "idea", d = ""), agent = StrOr(j = w.j, key = "agent", d = ""), session = StrOr(j = w.j, key = "session", d = ""), section = StrOr(j = w.j, key = "section", d = "") })
 	};
 	AcpOpen switch {
 		Ok(body) -> id(RawApi(body = body)),

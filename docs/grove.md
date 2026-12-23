@@ -480,7 +480,9 @@ instead, and the rebase undone on a conflict.
   interiors, stacked, each with a
   header like VS Code's sidebar views. Click a header to collapse or expand
   it (several can be open at once, sharing the height), drag headers to
-  reorder them, and close one with its ×. To open another, collapse every
+  reorder them, and close one with its ×, which ends its terminal or its
+  agent's chat (see [Agents over ACP](#agents-over-acp)); nothing else done
+  to a section does. To open another, collapse every
   section: a line under them lists the interiors to pick from.
 
 Each node keeps its own sections, their order and which are expanded. Switching keeps the last four ones' sections alive, hidden, so
@@ -643,6 +645,20 @@ agent's name.
   SIGKILL, grove can't do this: its agents see their stdin close instead,
   which asks them to exit. An idea branched from one starts fresh
   chats in its sections.
+- **Closing a chat.** A section's × closes its session, as `session/close`:
+  its turn ends, its permission requests are answered as cancelled, its
+  background jobs no longer count, and for
+  Claude its `claude` process exits, with the commands it was running. The
+  other sessions go on, and so does the agent's process. An agent that
+  doesn't offer `session/close` has just the turn cancelled; the session
+  stays in its process, idle, until that stops. A section closed while its
+  chat is still opening has it closed once it's open. Only the × does this:
+  a section that's collapsed, in a node that isn't shown, or on a page
+  that's reloaded or left keeps its session running. Another window with the
+  same chat says it was closed, and opens it again only if asked. The
+  agent's own record of the chat (Claude's transcript) is kept. grove closes
+  the session with the agent, and doesn't archive or delete it anywhere the
+  agent lists it, such as claude.ai for a Claude with Remote Control on.
 - **Whose a session is.** grove keeps each session's idea and worktree
   from the moment the agent names it (or before loading it). What a message
   may have grove read or write, and the node its status shows on, come from
@@ -733,8 +749,9 @@ There's one behaviour so far, built in: the status above.
 The page's routes, with the session's token, only where terminals are
 offered:
 
-- `POST /api/acp/open {idea, agent, session}`: the section's session (a new
-  one for `""`), started or loaded as above; answers `{session, title,
+- `POST /api/acp/open {idea, agent, session, section}`: the section's session (a new
+  one for `""`; `section` is any name of the page's for the section, for
+  `close`), started or loaded as above; answers `{session, title,
   modes, configOptions, prompt, agent, load}` (`prompt` the agent's
   `promptCapabilities`; modes and options as the agent last gave them), the
   title, for a session that isn't new, from
@@ -743,7 +760,8 @@ offered:
 - `GET /api/acp/read?idea=&agent=&session=&from=&epoch=&wait=`: the stream from an
   offset, waiting up to 20 s for something (`wait=0`: not at all): `{events: [{dir, msg, at}], next,
   epoch, closed}`, `at` when grove passed the message on (ms since the
-  epoch), so a page can time a turn it didn't see start.
+  epoch), so a page can time a turn it didn't see start. For a session closed
+  with its section and not opened since, `ended` is true.
 - `POST /api/acp/prompt {idea, agent, session, prompt}`: a turn of ACP
   content blocks (text, image, resource, resource_link; others are left
   out), or `{.., text}` for text alone.
@@ -754,6 +772,11 @@ offered:
 - `/api/acp/cancel {idea, agent, session}`, `/api/acp/permission {idea,
   agent, session, id, option}` (`""` cancels it) and `/api/acp/mode {idea,
   agent, session, mode}`.
+- `POST /api/acp/close {idea, agent, session, section}`: closes the
+  session, as above, answering once the agent has: the one last opened for
+  `section`, else `session`; one still opening for `section` is closed when
+  it's open. A session that isn't open, or is another idea's, is left alone,
+  which is no error, and no agent is started for it.
 
 Not yet: continuing a session started elsewhere (a `claude` in a
 terminal), since nothing in ACP says whether another program has it open;
