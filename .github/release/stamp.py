@@ -3,8 +3,8 @@
 
     stamp.py <version>
 
-For the release build only: the version in the repository isn't kept up to
-date, and main takes no commits from CI.
+release-pr.yml commits what this changes to dev, before the merge. release.yml
+runs it again for the build, in case the merge didn't wait for that.
 """
 
 import pathlib

@@ -23,11 +23,17 @@ rather than guessed at: two versions, a partial one (`v2`), one without its
 refused one, edit the merged pull request's title and rerun all the
 workflow's jobs.
 
-The version in `rs/Cargo.toml` plays no part and needn't be bumped: the
-build sets it, and doesn't commit it.
+`rs/Cargo.toml` and `Cargo.lock` are bumped for you. While the release pull
+request is open, the [`release-pr`](../.github/workflows/release-pr.yml)
+workflow commits its version to `dev` (`release: version 1.2.0`), and again
+if you change the title, so the tagged source has it. It also fails there on
+a title that would be refused after the merge. Wait for it before merging:
+if you don't, the executables still get the right version, since the release
+build sets it too, but the source keeps the old one. The version in
+`rs/Cargo.toml` never decides the release's.
 
 The tag is `v1.2.0`; the release's name adds the stage, `v1.2.0-beta`. The
-stage is `STAGE` at the top of the workflow. `alpha` also marks the release
+stage is `STAGE` at the top of the workflow (and in `release-pr`). `alpha` also marks the release
 a prerelease.
 
 The notes are the first paragraph of the pull request's description, then
