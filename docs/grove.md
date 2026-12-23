@@ -523,7 +523,7 @@ What each node's menu has:
 
 ## Build, Run and Test
 
-The bar over the sections has a button for each action the shown node's
+The bar over the sections has an icon button for each action the shown node's
 worktree configures, in a `grove.toml` at its root:
 
 ```toml
@@ -542,7 +542,7 @@ test  = "make test"
   a viewed pull request's count too. Edits, committed or not, show within
   5 seconds.
 - **Look before you click** on someone else's branch: the button's tooltip
-  shows its command. Nothing in the file runs without a click.
+  shows its name and command. Nothing in the file runs without a click.
 - A file that can't be read, or has anything else in it, gives no buttons:
   the bar says it has an error, and why in the tooltip, or on a click.
 - There are no buttons where terminals aren't offered (when grove isn't on a

@@ -20,7 +20,7 @@ function page(idle){
   const section = (v, interior, ready, term) => { const s = { v: v, interior: interior, ready: ready, term: term, expanded: true, queue: [], el: { classList: { add(){} } }, sub: {} }; v.secs.push(s); return s; };
   p.section = section;
   const env = {
-    $: () => box, el: (tag, cls, text) => ({ tag: tag, cls: cls, text: text }),
+    $: () => box, el: (tag, cls, text) => ({ tag: tag, cls: cls, text: text, setAttribute(k, v){ this[k] = v; } }),
     toast: m => p.toasts.push(m), views: p.views, viewOf: id => p.views.find(v => v.id === id) || null,
     api: () => Promise.resolve({ idle: idle }), toggle: s => { s.expanded = true; }, tell: (s, m) => p.told.push([s, m]),
     addSection: (v, interior) => section(v, interior, false, 0),
@@ -30,7 +30,7 @@ function page(idle){
   const names = Object.keys(env);
   p.draw = new Function(...names, part('var LABELS', "/* Shown nodes in the tree's order") + part('function run(', '/* Shows the sections grove added') +
     part("window.addEventListener('message'", '/* ---- Shortcuts') + '\nreturn drawActions;')(...names.map(k => env[k]));
-  p.names = () => box.kids.map(b => b.text).join();
+  p.names = () => box.kids.map(b => b['aria-label']).join();
   return p;
 }
 const all = [{ name: 'build', cmd: 'make' }, { name: 'run', cmd: 'make serve' }, { name: 'test', cmd: 'make test' }];
@@ -43,7 +43,8 @@ const all = [{ name: 'build', cmd: 'make' }, { name: 'run', cmd: 'make serve' },
     const t = p.section(v, 'terminal', true, 4);
     p.draw({ id: 'a', actions: all });
     check(p.names() === 'Build,Run,Test', 'three buttons: ' + p.names());
-    check(p.box.kids[1].title === 'make serve', "the tooltip is the command");
+    check(p.box.kids[1].title === 'Run: make serve', "the tooltip is the name and the command");
+    check(p.box.kids.every(b => /^<svg/.test(b.innerHTML)), 'each has an icon');
     await soon();
     check(!p.told.length, 'nothing runs without a click');
     const kept = p.box.kids[0];
