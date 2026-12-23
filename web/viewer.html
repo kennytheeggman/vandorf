@@ -86,7 +86,7 @@ body.drawer-bottom #drawer .grip{ left:0; right:0; top:-3px; bottom:auto; width:
 /* The diff (#55): text diffs in the drawer; the explorer steps through the changes. */
 :root{ --dx-add:#16a34a; --dx-del:#dc2626; --dx-mod:#d97706; --dx-add-bg:#ecfdf3; --dx-del-bg:#fef2f2 }
 :root[data-theme="dark"]{ --dx-add:#4ade80; --dx-del:#f87171; --dx-mod:#fbbf24; --dx-add-bg:#0f2a1a; --dx-del-bg:#2a1212 }
-#bDiff{ display:none; width:auto; padding:0 7px; font:700 12px/1 var(--mono) }
+#bDiff{ display:none; font:700 15px/1 var(--mono) }
 body.has-base #bDiff{ display:inline-flex }
 #bDiff.on{ background:var(--accent); color:var(--accent-ink) }
 #drawer pre.dxt{ padding:6px 0 }
@@ -106,7 +106,7 @@ body.has-base #bDiff{ display:inline-flex }
   <div class="seg"><button id="mDiagram" class="on" title="Diagram view">Diagram</button><button id="mText" title="Source text">Text</button></div>
   <span class="crumb" id="crumb"><span id="crumbT"></span><span class="dot" title="Unsaved (Ctrl/&#8984;+S saves)">&#9679;</span></span>
   <span class="sp"></span>
-  <button id="bDiff" title="Diff: what this node changed against its parent, as marks on the diagram and in the explorer (] next change, [ previous)">±&nbsp;Diff</button>
+  <button class="icon" id="bDiff" aria-label="Diff" title="Diff: what this node changed against its parent, as marks on the diagram and in the explorer (] next change, [ previous)">±</button>
   <button class="icon letter" id="bIface" title="Show the interface funcs each proc calls">I</button>
   <button class="icon" id="bExpand" title="Expand all procs"><svg viewBox="0 0 16 16"><path d="M4 6l4-4 4 4M4 10l4 4 4-4"/></svg></button>
   <button class="icon" id="bCollapse" title="Collapse all procs"><svg viewBox="0 0 16 16"><path d="M4 2l4 4 4-4M4 14l4-4 4 4"/></svg></button>

@@ -49,8 +49,21 @@ h3{ font-size:13px; margin:0; font-weight:600; display:flex; align-items:center;
 :root[data-theme="dark"]{ --dx-add:#4ade80; --dx-mod:#fbbf24 }
 .eref .dx{ font:700 12px/1 var(--mono) }
 /* The Diff toggle, shared with every tab; shown when there's a base. */
-#bDiff{ display:none; width:auto; padding:0 7px; font:700 12px/1 var(--mono) }
+#bDiff{ display:none; font:700 15px/1 var(--mono) }
 body.has-base #bDiff{ display:inline-flex }
+/* Collapse all: each entry point on a line of its own (its doc and the
+   backends' lines go); with the diff on, the unchanged ones only, dimmed,
+   so the changed ones stand out. Expand all brings it all back. */
+.otool{ display:inline-flex } body.manifest .otool{ display:none }
+body.collapsed:not(.dx-on) .edoc, body.collapsed:not(.dx-on) .detail{ display:none }
+body.collapsed.dx-on .ent.same{ opacity:.4 }
+body.collapsed.dx-on .ent.same .edoc, body.collapsed.dx-on .ent.same .detail{ display:none }
+/* A bin, collapsed: its name and its proc on one line. */
+.cards{ align-items:start }
+body.collapsed:not(.dx-on) .card.ent, body.collapsed.dx-on .card.ent.same{ display:flex; align-items:center; gap:10px }
+body.collapsed:not(.dx-on) .card.ent h3, body.collapsed.dx-on .card.ent.same h3{ margin:0 }
+body.collapsed:not(.dx-on) .card.ent .kv, body.collapsed.dx-on .card.ent.same .kv{ margin-top:0 }
+body.collapsed:not(.dx-on) .card.ent .kv > .k, body.collapsed.dx-on .card.ent.same .kv > .k{ display:none }
 #bDiff.on{ background:var(--accent); color:var(--accent-ink) }
 .eref.dx-added .dx{ color:var(--dx-add) } .eref.dx-changed .dx, .eref.dx-touched .dx, .eref.dx-unchecked .dx{ color:var(--dx-mod) }
 .eref.dx-changed .nm, .eref.dx-touched .nm, .eref.dx-unchecked .nm{ color:var(--dx-mod) } .eref.dx-added .nm{ color:var(--dx-add) }
@@ -92,7 +105,9 @@ td.a{ width:1%; color:var(--mut) }
   <span class="crumb" id="crumb"></span>
   <span class="sp"></span>
   <span class="mtool mstat" id="mStat"></span>
-  <button class="icon" id="bDiff" title="Diff: what this node changed against its parent, as marks on the entry points and in the explorer">±&nbsp;Diff</button>
+  <button class="icon otool" id="bExpand" title="Expand all entry points"><svg viewBox="0 0 16 16"><path d="M4 6l4-4 4 4M4 10l4 4 4-4"/></svg></button>
+  <button class="icon otool" id="bCollapse" title="Collapse all entry points (with the diff on: dim the unchanged ones)"><svg viewBox="0 0 16 16"><path d="M4 2l4 4 4-4M4 14l4-4 4 4"/></svg></button>
+  <button class="icon" id="bDiff" aria-label="Diff" title="Diff: what this node changed against its parent, as marks on the entry points and in the explorer">±</button>
   <button class="icon" id="bRefresh" title="Reload"><svg viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.3v3.4H9.8"/></svg></button>
 </div>
 <div id="main">
@@ -226,8 +241,13 @@ function procRef(name, at){
     (at.doc ? '<div class="edoc">' + esc(at.doc.split('\n')[0]) + '</div>' : '');
 }
 
+// An entry point's classes: ent, and same with the diff on if its proc
+// didn't change.
+function ent(name){ return 'ent' + (DX.procs && !DX.procs[name] ? ' same' : ''); }
+function detail(k, v){ return '<span class="k detail">' + k + '</span><span class="detail">' + v + '</span>'; }
 function render(){
   var p = P, h = [];
+  document.body.classList.toggle('dx-on', !!DX.procs);
   $('crumb').textContent = p.manifest;
   showManifest(p.text);
   h.push('<div class="wrap">');
@@ -244,11 +264,11 @@ function render(){
   if (p.bins.length){
     h.push('<div class="cards">');
     p.bins.forEach(function(b){
-      h.push('<div class="card"><h3><span class="tag">bin</span>' + esc(b.name) + '</h3>' +
+      h.push('<div class="card ' + ent(b.entry) + '"><h3><span class="tag">bin</span>' + esc(b.name) + '</h3>' +
         '<div class="kv"><span class="k">runs</span><span>' + procRef(b.entry, b.at) + '</span>' +
-        (b.go ? '<span class="k">Go</span><span><code>' + esc(b.go) + '</code></span>' : '') +
-        (b.rust ? '<span class="k">Rust</span><span><code>src/' + esc(b.rust) + '</code></span>' : '') +
-        (!b.go && !b.rust ? '<span class="k">built</span><span class="dflt">no backend configured</span>' : '') +
+        (b.go ? detail('Go', '<code>' + esc(b.go) + '</code>') : '') +
+        (b.rust ? detail('Rust', '<code>src/' + esc(b.rust) + '</code>') : '') +
+        (!b.go && !b.rust ? '<span class="k detail">built</span><span class="dflt detail">no backend configured</span>' : '') +
         '</div></div>');
     });
     h.push('</div>');
@@ -259,21 +279,21 @@ function render(){
       '<div class="kv">' +
       // How the command line starts it: the executable serves, on --addr
       // if given; with a cli, a command (not a flag) runs that proc instead.
-      '<span class="k">command</span><span><code title="Serves on ' + esc(s.addr) + ' unless given --addr">' +
+      '<span class="k detail">command</span><span class="detail"><code title="Serves on ' + esc(s.addr) + ' unless given --addr">' +
         esc(s.exe) + ' [--addr host:port]</code></span>' +
-      (s.cli ? '<span class="k">commands</span><span><code title="A first argument that is a command, -h or --help runs the proc instead of serving">' +
+      (s.cli ? '<span class="k ' + ent(s.cli) + '">commands</span><span class="' + ent(s.cli) + '"><code title="A first argument that is a command, -h or --help runs the proc instead of serving">' +
         esc(s.exe) + ' &lt;command&gt; [args&hellip;]</code> &rarr; ' + procRef(s.cli, s.cli_at) + '</span>' : '') +
-      (s.go ? '<span class="k">Go</span><span><code>' + esc(s.go) + '</code></span>' : '') +
-      (s.rust ? '<span class="k">Rust</span><span><code>src/' + esc(s.rust) + '</code></span>' : '') +
-      (!s.go && !s.rust ? '<span class="k">built</span><span class="dflt">no backend configured</span>' : '') +
+      (s.go ? detail('Go', '<code>' + esc(s.go) + '</code>') : '') +
+      (s.rust ? detail('Rust', '<code>src/' + esc(s.rust) + '</code>') : '') +
+      (!s.go && !s.rust ? '<span class="k detail">built</span><span class="dflt detail">no backend configured</span>' : '') +
       '</div>');
     var rows = s.routes.map(function(r){
-      return '<tr><td class="m"><span class="method ' + esc(r.method) + '">' + esc(r.method || '*') + '</span></td>' +
+      return '<tr class="' + ent(r.proc) + '"><td class="m"><span class="method ' + esc(r.method) + '">' + esc(r.method || '*') + '</span></td>' +
         '<td class="p">' + esc(r.path) + '</td><td class="a">→</td><td>' + procRef(r.proc, r.at) +
         (r.raw ? ' <span class="tag" title="The proc takes the request and returns the response">raw</span>'
                : ' <span class="tag" title="Parameters and result as JSON">json</span>') + '</td></tr>';
     }).concat(s.statics.map(function(f){
-      return '<tr><td class="m"><span class="method GET">GET</span></td><td class="p">' + esc(f.path) + '</td><td class="a">→</td>' +
+      return '<tr class="ent' + (DX.procs ? ' same' : '') + '"><td class="m"><span class="method GET">GET</span></td><td class="p">' + esc(f.path) + '</td><td class="a">→</td>' +
         '<td><code>' + esc(f.file) + '</code> <span class="tag" title="Served as it is, embedded in the executable">static</span></td></tr>';
     }));
     if (rows.length) h.push('<table>' + rows.join('') + '</table>');
@@ -338,6 +358,14 @@ function announce(res){
       return { key: [c.kind, c.proc || '', c.id || '', c.text].join('\u0000'), text: c.text, mark: c.mark, proc: q || null };
     }) });
 }
+// Collapse all, kept across reloads; see the CSS for what it does.
+function setCollapsed(on){
+  document.body.classList.toggle('collapsed', on);
+  try { localStorage.setItem('vandorf.ide.project.collapsed', on ? '1' : '0'); } catch (e) {}
+}
+try { if (localStorage.getItem('vandorf.ide.project.collapsed') === '1') document.body.classList.add('collapsed'); } catch (e) {}
+$('bExpand').onclick = function(){ setCollapsed(false); };
+$('bCollapse').onclick = function(){ setCollapsed(true); };
 $('bDiff').onclick = function(){
   DX.on = !DX.on;
   up({ type: 'ide-diff-toggle', on: DX.on });

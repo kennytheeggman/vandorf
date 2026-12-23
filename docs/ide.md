@@ -93,7 +93,10 @@ ide --addr 127.0.0.1:9000
   project at the base, read with git. The toggle is in every tab (a
   diagram, its text, a project's overview and manifest) and shared by all,
   and a project's overview marks its entry points (bins, commands and
-  routes) whose procs changed, as the explorer does.
+  routes) whose procs changed, as the explorer does. The overview's
+  **Collapse all** puts each entry point on one line, without its doc and
+  backends; with the diff on it does so only to the unchanged ones, and
+  dims them. **Expand all** shows them in full again.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
   buttons that run vcc on the active file's project. Terminals are offered
   only when the IDE listens on a loopback address.
