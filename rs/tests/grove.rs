@@ -2069,7 +2069,9 @@ fn terminals_are_their_own_worktrees() {
 /// never reads its stdin again), run (starts a `sleep` whose pid it says),
 /// hold (a turn that ends only when it's cancelled or its session closed,
 /// other sessions going on), permit (the same, asking permission), stray
-/// <path> (reads path for a session that isn't one).
+/// <path> (reads path for a session that isn't one), job <id> (ends its turn
+/// with a background job running, and from then on says what's written to
+/// <dir>/say, a message a line, or exits at a line `exit`).
 ///
 /// session/close ends the session's turn and what it ran, unless there's a
 /// <dir>/no-close, when it doesn't offer it. In a worktree with a file
@@ -2126,11 +2128,13 @@ fn fake_acp_agent() {
                 assert_eq!(params["clientCapabilities"]["terminal"], false);
                 // Without it, Claude's replays a compaction as a user message.
                 assert!(params["clientCapabilities"]["session"]["compaction"].is_object());
+                assert_eq!(params["clientCapabilities"]["_meta"]["jetbrains"]["air"], json!({"version": 1, "capabilities": ["asyncTasks"]}));
                 let can = if dir.join("no-close").exists() { json!({"list": {}}) } else { json!({"list": {}, "close": {}}) };
                 std::fs::write(dir.join("cwd"), std::env::current_dir().unwrap().display().to_string()).unwrap();
                 reply(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": can, "promptCapabilities": {"image": true, "embeddedContext": true}}, "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}))
             }
             "session/new" => {
+                assert_eq!(params["_meta"]["claudeCode"]["options"]["promptSuggestions"], false);
                 sessions += 1;
                 let sid = format!("s{sessions}-{}", std::process::id());
                 std::fs::write(dir.join(format!("{sid}.jsonl")), "").unwrap();
@@ -2150,6 +2154,10 @@ fn fake_acp_agent() {
                 };
                 for l in chat.lines() {
                     let x: Value = serde_json::from_str(l).unwrap();
+                    if x.get("method").is_some() {
+                        send(x);
+                        continue;
+                    }
                     send(chunk(sid, x["kind"].as_str().unwrap(), x["text"].as_str().unwrap()));
                 }
                 reply(json!({"modes": modes}))
@@ -2189,6 +2197,7 @@ fn fake_acp_agent() {
                 }
             }
             "" if id == 7 => std::fs::write(dir.join("early-answer"), format!("{line}\n")).unwrap(),
+            "" => {}
             "session/prompt" => {
                 let sid = params["sessionId"].as_str().unwrap().to_string();
                 let text = params["prompt"][0]["text"].as_str().unwrap_or("").to_string();
@@ -2240,6 +2249,23 @@ fn fake_acp_agent() {
                         running.push((sid.clone(), c));
                         format!("{pid}")
                     }
+                    "job" => {
+                        send(task_spawned(&sid, a, "shell"));
+                        let say = dir.join("say");
+                        std::thread::spawn(move || loop {
+                            let taken = say.with_extension("taken");
+                            if std::fs::rename(&say, &taken).is_ok() {
+                                for l in std::fs::read_to_string(&taken).unwrap().lines() {
+                                    if l == "exit" {
+                                        std::process::exit(3);
+                                    }
+                                    send(serde_json::from_str(l).unwrap());
+                                }
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        });
+                        "started".into()
+                    }
                     "stray" => {
                         let r = ask(&mut lines, "fs/read_text_file", json!({"sessionId": "nobody", "path": a}), &mut cancelled);
                         format!("stray: {}", r["error"]["message"].as_str().unwrap_or("served"))
@@ -2283,6 +2309,17 @@ fn fake_acp_agent() {
         }
     }
     std::process::exit(0);
+}
+
+/// What an agent says as a task of its own starts: a background job (kind
+/// shell), or a turn it starts by itself (kind turn).
+fn task_spawned(sid: &str, id: &str, kind: &str) -> serde_json::Value {
+    serde_json::json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "async_task_spawned", "asyncTaskId": id, "name": id, "taskType": kind, "description": format!("run {id}")}}})
+}
+
+/// What it says as one's state changes.
+fn task_state(sid: &str, id: &str, state: &str) -> serde_json::Value {
+    serde_json::json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "async_task_state_update", "asyncTaskId": id, "state": state}}})
 }
 
 /// A session's stream from an offset: the agent page's read.
@@ -2750,6 +2787,8 @@ fn ideas_share_an_agent_process() {
         ev.last().unwrap()["msg"]["params"]["update"]["content"]["text"].as_str().unwrap().parse().unwrap()
     };
     let (ra, rb) = (runs(&a, &sa), runs(&b, &sb));
+    prompt(&b, &sb, "job j");
+    assert_eq!(status_soon(port, &b, "waiting"), ("waiting".into(), "run j".into()));
     prompt(&b, &sb, "permit");
     assert_eq!(status_soon(port, &b, "attention").0, "attention");
     std::fs::remove_file(wb.join("mine.txt")).unwrap();
@@ -2780,6 +2819,149 @@ fn ideas_share_an_agent_process() {
     let (_server, port, token) = serve(&dir, &[]);
     let (_, out) = call(port, "POST", "/api/acp/open", &token, &json!({"idea": a, "agent": "fake", "session": ""}).to_string());
     assert!(out.contains("fake can't be shared between ideas"), "{out}");
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An agent's background jobs, which outlive its turns, and the turns it
+/// starts by itself: what its node says, and when its idea is rebased.
+#[test]
+fn agents_work_without_a_prompt() {
+    use serde_json::{json, Value};
+    let dir = repo_named("grove-acp-tasks-test");
+    let common = dir.join(".git");
+    let make = |name: &str| {
+        let (ok, out) = grove(&dir, &[], &["branch", name, "--json"]);
+        assert!(ok, "{out}");
+        let id = id_of(&out);
+        let wt = common.join("grove/worktrees").join(&id);
+        std::fs::write(wt.join(format!("{name}.txt")), "x\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", name]);
+        (id, wt)
+    };
+    let ((g, wg), (m, _), (n, _)) = (make("G"), make("M"), make("N"));
+    let fake = fake_agents(&common, &["fake"]);
+    let (_server, port, token) = serve(&dir, &[]);
+    let sid = acp_open(port, &token, &g, "fake");
+    let say = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(fake.join("say.new"), text).unwrap();
+        std::fs::rename(fake.join("say.new"), fake.join("say")).unwrap();
+    };
+    let is = |state: &str, message: &str| assert_eq!(status_soon(port, &g, state), (state.to_string(), message.to_string()));
+    let prompt = |sid: &str, text: &str| acp_prompt(port, &token, &g, "fake", sid, text);
+    let merge = |id: &str| {
+        let (status, out) = call(port, "POST", "/api/ideas/merge", &token, &json!({"id": id}).to_string());
+        assert_eq!(status, 200, "{out}");
+    };
+    let up_to_date = || follow_in(port, "G") == (String::new(), String::new(), false);
+
+    // A job that outlives its turn isn't done, nor working: the idea waits
+    // on it, and so does a rebase, saying so.
+    prompt(&sid, "job j1");
+    is("waiting", "run j1");
+    merge(&m);
+    soon("G waits for its job", &|| follow_in(port, "G") == ("waiting".into(), "waiting for the agent's background job to finish".into(), false));
+    assert!(!wg.join("M.txt").exists());
+
+    // Its end frees the idea.
+    say(&[task_state(&sid, "j1", "completed")]);
+    is("done", "");
+    soon("G is freed by its job's end", &up_to_date);
+    assert!(wg.join("M.txt").exists());
+
+    // The agent starts a turn by itself: working, holding off a rebase until
+    // it ends.
+    say(&[task_spawned(&sid, "t1", "turn")]);
+    is("working", "");
+    merge(&n);
+    soon("G waits for the turn", &|| follow_in(port, "G") == ("waiting".into(), "waiting for the agent to finish".into(), false));
+    assert!(!wg.join("N.txt").exists());
+
+    // A permission asked for in such a turn, and answered: working again.
+    say(&[json!({"jsonrpc": "2.0", "id": 9, "method": "session/request_permission", "params": {"sessionId": sid, "toolCall": {"toolCallId": "t", "title": "edit c.txt"}, "options": []}})]);
+    is("attention", "wants to: edit c.txt");
+    let r = post_json(port, &token, "/api/acp/permission", json!({"idea": g, "agent": "fake", "session": sid, "id": "9", "option": "allow"}));
+    assert_eq!(r["ok"], true, "{r}");
+    is("working", "");
+
+    // Its end: done, and the rebase goes ahead.
+    say(&[task_state(&sid, "t1", "running"), task_state(&sid, "t1", "completed")]);
+    is("done", "");
+    soon("G is freed", &up_to_date);
+    assert!(wg.join("N.txt").exists());
+
+    // Several sessions in the idea: another's turn, and its own job, each
+    // count. A job that ends with nothing after it leaves the idea done.
+    let other = acp_open(port, &token, &g, "fake");
+    say(&[task_spawned(&sid, "j2", "shell"), task_spawned(&other, "j3", "shell")]);
+    is("waiting", "run j2 (and 1 more)");
+    prompt(&other, "hold");
+    is("working", "");
+    say(&[task_state(&sid, "j2", "failed"), task_spawned(&sid, "t2", "turn")]);
+    acp_until(port, &token, &g, &sid, &mut 0, |e| e["msg"]["params"]["update"]["asyncTaskId"] == "t2");
+    post_json(port, &token, "/api/acp/cancel", json!({"idea": g, "agent": "fake", "session": other}));
+    acp_until(port, &token, &g, &other, &mut 0, turn_end);
+    is("working", "");
+    say(&[task_state(&sid, "t2", "stopped")]);
+    is("waiting", "run j3");
+    say(&[task_state(&other, "j3", "stopped")]);
+    is("done", "");
+
+    // A turn of its own that fails needs attention, and a job's end after it
+    // doesn't hide that.
+    say(&[task_spawned(&sid, "j4", "shell"), task_spawned(&sid, "t3", "turn"), task_state(&sid, "t3", "failed"), task_state(&sid, "j4", "completed")]);
+    acp_until(port, &token, &g, &sid, &mut 0, |e| e["msg"]["params"]["update"]["asyncTaskId"] == "j4" && e["msg"]["params"]["update"]["state"] == "completed");
+    is("attention", "error: the turn failed");
+
+    // Exiting in a turn of its own is exiting mid-turn, and holds nothing.
+    say(&[task_spawned(&sid, "t4", "turn")]);
+    is("working", "");
+    std::fs::write(fake.join("say"), "exit\n").unwrap();
+    is("attention", "the agent exited mid-turn");
+
+    // Loading the session again replays its tasks, which are over, even one
+    // whose end isn't there.
+    let mut chat = std::fs::OpenOptions::new().append(true).open(fake.join(format!("{sid}.jsonl"))).unwrap();
+    use std::io::Write;
+    for x in [task_spawned(&sid, "old", "shell"), task_spawned(&sid, "old-turn", "turn")] {
+        writeln!(chat, "{x}").unwrap();
+    }
+    let open = post_json(port, &token, "/api/acp/open", json!({"idea": g, "agent": "fake", "session": sid}));
+    assert_eq!(open["ok"], true, "{open}");
+    acp_until(port, &token, &g, &sid, &mut 0, |e| e["msg"]["params"]["update"]["asyncTaskId"] == "old-turn");
+    prompt(&sid, "hello");
+    is("done", "");
+    let (o, _) = make("O");
+    merge(&o);
+    soon("G is rebased: no turn runs", &up_to_date);
+    assert!(wg.join("O.txt").exists());
+
+    // Exiting with only a job running loses the job.
+    prompt(&sid, "job j5");
+    is("waiting", "run j5");
+    std::fs::write(fake.join("say"), "exit\n").unwrap();
+    is("attention", "the agent exited with a background job running");
+
+    // An idea discarded with a turn and a job open, and restored, starts
+    // afresh.
+    let open = post_json(port, &token, "/api/acp/open", json!({"idea": g, "agent": "fake", "session": sid}));
+    assert_eq!(open["ok"], true, "{open}");
+    prompt(&sid, "job j6");
+    is("waiting", "run j6");
+    say(&[task_spawned(&sid, "t6", "turn")]);
+    is("working", "");
+    for what in ["discard", "restore"] {
+        let r = post_json(port, &token, &format!("/api/ideas/{what}"), json!({"id": g}));
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    is("", "");
+    let open = post_json(port, &token, "/api/acp/open", json!({"idea": g, "agent": "fake", "session": sid}));
+    assert_eq!(open["ok"], true, "{open}");
+    prompt(&sid, "hello");
+    is("done", "");
+
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -88,6 +88,9 @@ body{ background:var(--app) }
 .n.conflict.quiet .halo{ animation:none; opacity:0 }
 .n.head.waiting .crown{ stroke:var(--dirty); opacity:1 }
 .n.working .spin{ opacity:1; animation:spin 1.1s linear infinite }
+/* Its turn is over, but a background job of its runs on: a still, dotted
+   ring where the spinner would be. */
+.n.job .spin{ opacity:.75; stroke-width:1.5; stroke-dasharray:.1 4.6 }
 /* Faded by colour, not opacity, so the edge doesn't show through. */
 .n.gone{ --c:color-mix(in srgb, var(--mut) 45%, var(--bar)) }
 .n.gone .dot{ stroke-dasharray:2 2 }
@@ -107,7 +110,7 @@ body{ background:var(--app) }
 #tip .t-state{ margin-top:3px; display:flex; align-items:center; gap:6px }
 #tip .t-state i{ width:7px; height:7px; border-radius:50%; flex:none; background:var(--mut) }
 #tip .t-state.conflict i{ background:var(--err) } #tip .t-state.waiting i{ background:var(--dirty) }
-#tip .t-state.working i{ background:var(--accent) } #tip .t-state.att i{ background:var(--dirty) } #tip .t-state.done i{ background:var(--ok) } #tip .t-state.seen i{ background:var(--seen) }
+#tip .t-state.working i{ background:var(--accent) } #tip .t-state.job i{ background:none; border:1.5px dotted var(--accent) } #tip .t-state.att i{ background:var(--dirty) } #tip .t-state.done i{ background:var(--ok) } #tip .t-state.seen i{ background:var(--seen) }
 #tip .t-state.merged i{ background:none; border:1.5px solid var(--ok) } #tip .t-state.gone i{ background:none; border:1.5px dashed var(--mut) }
 #tip .t-msg{ color:var(--ink); margin-top:2px; white-space:pre-wrap }
 #tip .t-work{ margin-top:2px }
@@ -543,6 +546,7 @@ function stateOf(i){
   if (stuck(i)) return i.follow.seen ? 'conflict quiet' : 'conflict';
   if (attention[i.id]) return 'att';
   if (i.agent && i.agent.state === 'working') return 'working';
+  if (i.agent && i.agent.state === 'waiting') return 'job';
   // A done report once seen looks idle: 'cleared' has no style of its own.
   if (i.agent && i.agent.state === 'done') return i.agent.seen ? 'cleared' : 'done';
   if (i.agent && i.agent.state === 'attention') return i.agent.seen ? 'seen' : 'att';
@@ -766,6 +770,7 @@ function tip(e, i){
     'conflict quiet': f && f.state === 'pull' ? 'Needs a pull (seen)' : f && f.state === 'by hand' ? 'Needs a rebase by hand (seen)' : isHead(i) ? 'Not following its upstream (seen)' : i.rebasing ? 'Rebase stopped on a conflict (seen)' : 'Conflicts with ' + onto + ' (seen)',
     att: 'Needs attention',
     working: 'Working',
+    job: 'Waiting on a background job',
     done: 'Done',
     seen: 'Attention (seen)',
     cleared: 'Done (seen)'
@@ -777,6 +782,7 @@ function tip(e, i){
   if (isHead(i) && f && f.state === 'waiting') what = 'Not fast-forwarded to its upstream yet';
   var line = el('div', 't-state ' + (st || (f && f.state === 'waiting' ? 'waiting' : ''))); line.appendChild(el('i')); line.appendChild(el('span', '', what)); t.appendChild(line);
   if (busy(i) && st !== 'working'){ var at = el('div', 't-state working'); at.appendChild(el('i')); at.appendChild(el('span', '', 'Working')); t.appendChild(at); }
+  if (st !== 'job' && i.status === 'active' && i.agent && i.agent.state === 'waiting'){ var on = el('div', 't-state job'); on.appendChild(el('i')); on.appendChild(el('span', '', 'Waiting on a background job')); t.appendChild(on); }
   // Why it's behind, in words: waiting for the agent to finish, waiting for
   // uncommitted changes, conflicts in: a.rs, b.rs, HEAD has diverged from ...
   if (f && (isPr(i) || f.state !== 'queued' && f.state !== 'behind')) t.appendChild(el('div', 't-msg', f.why));

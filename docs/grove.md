@@ -331,15 +331,17 @@ level at a time. There are no checks on a timer: events put ideas in a
   (fetching, and fast-forwarding it or holding what's below it), so
   nothing is rebased onto a HEAD that's about to move, and then queues
   every active idea once to rebuild it.
-- **Idle:** an idea is rebased only when it's idle: no turn of an agent's
-  is running there, its worktree has no changes that aren't committed, and
+- **Idle:** an idea is rebased only when it's idle: no turn or background
+  job of an agent's is running there, its worktree has no changes that aren't committed, and
   no rebase or merge is going on there. grove never stashes. A turn runs
   from its prompt until the agent answers it or exits, however long that
-  takes, and also while it waits for a permission. Only
+  takes, and also while it waits for a permission. A turn the agent starts
+  by itself counts too, and so does a background job of its, where it says
+  so. Only
   [agents over ACP](#agents-over-acp) count: grove doesn't see one run in a
   terminal.
 - **Busy:** an idea that isn't idle waits, its subtree with it. Its last
-  running turn ending puts it back in the queue; changes being committed or
+  running turn or job ending puts it back in the queue; changes being committed or
   removed are found on the next minute's refresh.
 - **Conflict:** the idea and its subtree leave the queue; its siblings
   carry on. The conflict is remembered by the heads it was found between,
@@ -437,7 +439,9 @@ instead, and the rebase undone on a conflict.
   has a blue halo.
 
   A node shows what its agent is doing, as grove sees it over ACP (see
-  [Agents over ACP](#agents-over-acp)): a spinner while it's **working**,
+  [Agents over ACP](#agents-over-acp)): a spinner while it's **working**, a
+  still, dotted ring while it's **waiting** on a background job with its turn
+  over (there's nothing to acknowledge: viewing it changes nothing),
   amber with a pulse when it needs **attention**, green when it's **done**.
   The spinner shows on a red node too, while an agent works on its conflict.
   Once someone views the idea, a done report's node looks idle again (gray),
@@ -689,10 +693,23 @@ agent's name.
 - **Status.** The bridge sets the node's status, from the messages it
   passes on, and nothing else says what an agent is doing:
   **working** while a turn runs, **attention** on a permission request, an
-  error, a refusal or the agent exiting mid-turn, **done** when the last
-  turn ends (its message the stop reason when that isn't the turn simply
-  ending, such as `cancelled`). There's nothing to set up. An agent run in
-  a terminal shows no status.
+  error, a refusal or the agent exiting with something running, **waiting**
+  when the last turn has ended but a background job of the agent's runs on
+  (its message the job), **done** when nothing does (its message the stop
+  reason when that isn't the turn simply ending, such as `cancelled`).
+  There's nothing to set up. An agent run in a terminal shows no status.
+- **Turns without a prompt.** Claude starts a turn by itself when a
+  background job of its ends, say. It counts as any other: the node is
+  working. A rebase waits for it, and for the jobs, which may be reading the
+  worktree, as tests do. One that never ends, such as a dev server, holds
+  the idea's rebases off until it's stopped. ACP version 1 has neither, so grove asks
+  for them with an extension of JetBrains' (`asyncTasks`, under
+  `_meta.jetbrains.air`), which Claude's and Codex's adapters have; from
+  Codex's it's only the jobs. Without it, only prompted turns count. The
+  adapter then takes grove for JetBrains' AIR, and leaves some things out of
+  Claude's chats: the text of the files it reads and of searches given a
+  path, and what its subagents write as they work. A job may end a moment
+  before the turn it sets off, so the node can say done in between.
 
 **Behaviours.** The bridge is split so its logic can later be a wasm
 module or a plugin. The I/O is native (`src/grove/acp_io.rs`, behind the
@@ -703,8 +720,8 @@ msg, state) → (state, [msg])`, JSON in and out, the state passed in and
 given back, no I/O. Every message passes it, in order, on one pump per
 process, with a state for each idea on it, in (from the agent) and out (to
 it); it can pass a message on, drop or change it, answer it, or emit grove
-events: `{"grove": "status", ...}`, and `{"grove": "ended"}` when no turn of
-the idea's runs there any more, which lets a waiting rebase go ahead.
+events: `{"grove": "status", ...}`, and `{"grove": "ended"}` when no turn
+or background job of the idea's runs there any more, which lets a waiting rebase go ahead.
 There's one behaviour so far, built in: the status above.
 
 The page's routes, with the session's token, only where terminals are

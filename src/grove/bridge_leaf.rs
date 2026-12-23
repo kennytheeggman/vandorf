@@ -151,15 +151,19 @@ pub fn read_result(req: Str, text: Str) -> Result<Str, String> {
 }
 
 /// initialize's params: ACP version 1, and the client's capabilities: files
-/// read and written (fs), no terminals, and compactions told as updates of
-/// their own (session.compaction), not as messages.
+/// read and written (fs), no terminals, compactions told as updates of their
+/// own (session.compaction), not as messages, and the turns the agent starts
+/// by itself and its background jobs told as async_task_* updates: JetBrains'
+/// AIR extension (asyncTasks), which Claude's and Codex's adapters have, until
+/// ACP v2 has them as its own.
 pub fn initialize_params(_n: i64) -> Result<Str, String> {
     to_text(json!({
         "protocolVersion": 1,
         "clientCapabilities": {
             "fs": { "readTextFile": true, "writeTextFile": true },
             "terminal": false,
-            "session": { "compaction": {} }
+            "session": { "compaction": {} },
+            "_meta": { "jetbrains": { "air": { "version": 1, "capabilities": ["asyncTasks"] } } }
         },
         "clientInfo": { "name": "grove", "title": "grove", "version": env!("CARGO_PKG_VERSION") }
     }))
@@ -217,14 +221,24 @@ pub fn title_in(list: Str, session: Str) -> Result<Str, String> {
     Ok(title.into())
 }
 
-/// session/new's params: the worktree as cwd, no MCP servers.
-pub fn new_session_params(cwd: Str) -> Result<Str, String> {
-    to_text(json!({ "cwd": &*cwd, "mcpServers": [] }))
+/// What new and loaded sessions pass Claude's agent.
+fn session_meta() -> Value {
+    json!({ "claudeCode": { "options": { "promptSuggestions": false } } })
 }
 
-/// session/load's params: the session, the worktree as cwd, no MCP servers.
+/// session/new's params: the worktree as cwd, no MCP servers, and for
+/// Claude's agent, no suggestions of a next prompt: it makes them for clients
+/// of the AIR extension, at a request a turn, and grove shows none.
+pub fn new_session_params(cwd: Str) -> Result<Str, String> {
+    to_text(json!({ "cwd": &*cwd, "mcpServers": [], "_meta": session_meta() }))
+}
+
+/// session/load's params: the session, the worktree as cwd, no MCP servers,
+/// and no suggestions, as for a new one (NewSessionParams).
 pub fn load_session_params(cwd: Str, session: Str) -> Result<Str, String> {
-    to_text(json!({ "sessionId": &*session, "cwd": &*cwd, "mcpServers": [] }))
+    to_text(json!({
+        "sessionId": &*session, "cwd": &*cwd, "mcpServers": [], "_meta": session_meta()
+    }))
 }
 
 /// session/prompt's params from the page's request (JSON text): its

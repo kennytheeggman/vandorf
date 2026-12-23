@@ -24,9 +24,13 @@ interface Behaviour {
 	// with the state it gave back last ("" at first). It passes the message on
 	// (routed onward: in to the page, out to the agent), drops, changes or
 	// answers it (routed back), or emits grove events. The status behaviour
-	// passes every message on, and says working while a prompt turn runs,
-	// attention on a permission request, an error, a refusal or the agent
-	// exiting mid-turn, and done when the last turn ends. It also emits
-	// {"grove": "ended"} when no turn runs any more, however the last one ended.
+	// passes every message on, and says working while a turn runs, prompted or
+	// one the agent started by itself, attention on a permission request, an
+	// error, a refusal or the agent exiting with something running, waiting
+	// when the last turn has ended but a background job runs, and done when
+	// nothing does. It also emits {"grove": "ended"} when no turn or job runs
+	// any more, however the last one ended. The agent's own turns and jobs are the
+	// async_task_* updates of those that send them (InitializeParams); the ones
+	// a session replays as it loads are over, and count for nothing.
 	func OnMessage(direction: string, msg: string, state: string): Behaved = "acp_leaf.rs:on_message";
 }

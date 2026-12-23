@@ -2134,10 +2134,13 @@ pub fn seen_report(j: Json) -> Result<i64, String> {
     })
 }
 
-/// Whether state is one an agent can report: working, attention, done, or
-/// "" (none).
+/// Whether state is one an agent can report: working, waiting (on a
+/// background job), attention, done, or "" (none).
 pub fn valid_state(state: Str) -> Result<bool, String> {
-    Ok(matches!(&*state, "working" | "attention" | "done" | ""))
+    Ok(matches!(
+        &*state,
+        "working" | "waiting" | "attention" | "done" | ""
+    ))
 }
 
 /// What a merge says it did: the idea merged, what it was merged into (and

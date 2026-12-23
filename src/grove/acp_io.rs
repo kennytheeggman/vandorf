@@ -5,6 +5,7 @@
 //! read and written for agents inside their worktree, and killing agents
 //! when grove is told to stop.
 
+use super::acp_leaf::{own_turn, task_over};
 use crate::vcc::types::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -79,6 +80,10 @@ struct State {
     /// Prompt turns running: the session/prompts not answered yet, by id, each
     /// with its session.
     turns: HashMap<i64, String>,
+    /// The agent's own tasks running, turns it started by itself and
+    /// background jobs, by its task id: each one's session, and whether it's
+    /// a turn.
+    tasks: HashMap<String, (String, bool)>,
     /// Requests seen, by ("in" | "out", id as JSON text).
     asked: HashMap<(&'static str, String), Asked>,
     log: Vec<Logged>,
@@ -339,6 +344,7 @@ pub fn start(key: Str, cmd: Str, dir: Str) -> Result<ResInt, String> {
             waiting: HashMap::new(),
             init: None,
             turns: HashMap::new(),
+            tasks: HashMap::new(),
             asked: HashMap::new(),
             log: vec![],
             sessions: HashMap::new(),
@@ -572,6 +578,27 @@ pub fn queue(key: Str, direction: Str, msg: Str) -> Result<ResString, String> {
     Ok(ResString::Ok("queued".into()))
 }
 
+/// Notes a turn the agent started by itself or a background job, or its end,
+/// from a session's update; not one replayed while the session loads, which
+/// is over.
+fn note_task(st: &mut State, session: &str, u: &Value) {
+    let Some(task) = u["asyncTaskId"].as_str() else {
+        return;
+    };
+    match u["sessionUpdate"].as_str() {
+        Some("async_task_spawned") => {
+            let loading = |a: &Asked| a.method == "session/load" && a.session == session;
+            if !st.asked.values().any(loading) {
+                st.tasks.insert(task.into(), (session.into(), own_turn(u)));
+            }
+        }
+        Some("async_task_state_update") if task_over(u["state"].as_str().unwrap_or("")) => {
+            st.tasks.remove(task);
+        }
+        _ => {}
+    }
+}
+
 /// Notes a message going dir, and gives the session whose stream it goes
 /// on: None to leave it off (fs/* and their answers, and requests on no
 /// session and their answers), "" for every session.
@@ -597,6 +624,7 @@ fn note(st: &mut State, dir: &'static str, m: &Value) -> Option<String> {
             // gave them.
             if method == "session/update" {
                 let u = &m["params"]["update"];
+                note_task(st, &session, u);
                 if let Some(state) = st.sessions.get_mut(&session).and_then(|h| h.state.as_mut()) {
                     match u["sessionUpdate"].as_str() {
                         Some("current_mode_update") if state["modes"].is_object() => {
@@ -844,6 +872,7 @@ pub fn release(root: Str) -> Result<List<AcpAt>, String> {
         for session in gone {
             st.sessions.remove(&session);
             st.turns.retain(|_, s| *s != session);
+            st.tasks.retain(|_, (s, _)| *s != session);
             // Offsets into the log must stay, so entries are emptied.
             for e in st.log.iter_mut().filter(|e| e.session == session) {
                 e.msg = Value::Null;
@@ -918,21 +947,40 @@ pub fn asking(key: Str, session: Str) -> Result<List<Str>, String> {
         .collect())
 }
 
-/// Whether a prompt turn is running in worktree, on any agent's process,
-/// shared or its own: a session/prompt sent (or queued) for a session of
-/// worktree's that the agent hasn't answered, however long ago, and whatever
-/// it waits for (a permission request's answer, say). A process that has
+/// Whether a turn or a background job is running in worktree, on any agent's process, shared or
+/// its own: a session/prompt sent (or queued) for a session of worktree's
+/// that the agent hasn't answered, however long ago, and whatever it waits
+/// for (a permission request's answer, say), or a turn the agent started by
+/// itself, or a background job, that it says is running. A process that has
 /// exited runs none.
 pub fn turning(worktree: Str) -> Result<bool, String> {
-    Ok(bridges().lock().unwrap().values().any(|b| {
+    let (turn, job) = running_in(&worktree);
+    Ok(turn || job)
+}
+
+/// Whether all that Turning finds in worktree is background jobs, for
+/// saying what's waited for.
+pub fn only_jobs(worktree: Str) -> Result<bool, String> {
+    let (turn, job) = running_in(&worktree);
+    Ok(job && !turn)
+}
+
+/// Whether a turn runs in worktree, and whether a background job does.
+fn running_in(worktree: &str) -> (bool, bool) {
+    let (mut turn, mut job) = (false, false);
+    for b in bridges().lock().unwrap().values() {
         let st = b.lock();
-        let here = |session: &String| {
-            st.sessions
-                .get(session)
-                .is_some_and(|h| h.root == *worktree)
-        };
-        !st.exited && st.turns.values().any(here)
-    }))
+        if st.exited {
+            continue;
+        }
+        let here = |s: &String| st.sessions.get(s).is_some_and(|h| h.root == worktree);
+        turn |= st.turns.values().any(here);
+        for (_, own) in st.tasks.values().filter(|(s, _)| here(s)) {
+            turn |= own;
+            job |= !own;
+        }
+    }
+    (turn, job)
 }
 
 /// Stops the agents' processes started in a worktree (kept as
@@ -949,6 +997,8 @@ pub(super) fn stop(worktree: &str) -> i64 {
     for k in &keys {
         if let Some(b) = all.remove(k) {
             let mut st = b.lock();
+            // No one's now: its exit says nothing on the idea's node.
+            st.sessions.clear();
             st.stdin = None;
             #[cfg(unix)]
             unsafe {
