@@ -68,6 +68,7 @@ body.drawer-bottom #drawer .grip{ left:0; right:0; top:-3px; bottom:auto; width:
 #drawer .tabs button{ font-size:12px; height:22px; border-radius:0; color:var(--mut) }
 #drawer .tabs button.on{ color:var(--ink); background:none; box-shadow:inset 0 -2px var(--accent) }
 #drawer .tabs .src{ margin-left:auto; font-size:11.5px; color:var(--mut); padding:0 4px 3px }
+#drawer .tabs .src a{ color:var(--accent); text-decoration:none } #drawer .tabs .src a:hover{ text-decoration:underline }
 #drawer .note{ color:var(--mut); font-size:12px; margin:0 }
 #drawer .doc{ margin:0; white-space:pre-wrap; font-size:13px; line-height:1.5 }
 #drawer table{ border-collapse:collapse; width:100%; font-size:12.5px }
@@ -512,6 +513,12 @@ $('dBody').addEventListener('click', function(e){
   if (a){ openDrawer({ kind: 'type', name: a.dataset.type }, true); return; }
   var nd = e.target.closest('a[data-node]');
   if (nd){ var s = sym_(nd.dataset.node); openDrawer({ kind: s ? s.kind : 'func', label: nd.dataset.node, grid: nd.dataset.node }, true); return; }
+  var f = e.target.closest('a[data-file]');
+  if (f && embedded){
+    e.preventDefault();
+    up({ type: 'ide-open', path: f.dataset.file, line: f.dataset.line != null ? +f.dataset.line : null, newTab: e.ctrlKey || e.metaKey });
+    return;
+  }
   var b = e.target.closest('button[data-imp]');
   if (b){ drawerSel.imp = +b.dataset.imp; renderDrawer(); return; }
   var arm = e.target.closest('.arm');
@@ -573,17 +580,20 @@ function sysBlock(src, line){
 }
 
 /* Implementation snippets: the function out of its file, by brace matching. */
-var fileCache = {};
+var implSeq = 0;
 function loadImpl(im){
   var el = $('impCode'); if (!el) return;
   if (!im.path){ el.textContent = 'The implementation file is outside the source directory: ' + im.written; return; }
-  var p = fileCache[im.path] || (fileCache[im.path] = fetch('/api/source?path=' + encodeURIComponent(im.path)).then(function(r){ return r.json(); }));
-  p.then(function(res){
-    var el2 = $('impCode'); if (!el2) return;
-    if (!res.ok){ delete fileCache[im.path]; el2.textContent = res.error; return; }
+  var my = ++implSeq;
+  fetch('/api/source?path=' + encodeURIComponent(im.path)).then(function(r){ return r.json(); }).then(function(res){
+    var el2 = $('impCode'); if (!el2 || my !== implSeq) return;
+    if (!res.ok){ el2.textContent = res.error; return; }
     var snip = extract(res.source, im.function, im.lang);
     el2.innerHTML = snip ? highlight(snip.text, im.lang) : esc('// ' + im.function + ' not found in ' + im.path);
-    var src = $('impSrc'); if (src) src.textContent = snip ? im.path + ':' + (snip.line + 1) : '';
+    // A link to the function in its file; without the IDE around, a page.
+    var at = snip ? snip.line + 1 : 0;
+    $('impSrc').innerHTML = '<a target="_blank" href="/file?path=' + esc(encodeURIComponent(im.path)) + (at ? '&amp;line=' + at : '') + '" data-file="' + esc(im.path) + '"' +
+      (at ? ' data-line="' + (at - 1) + '"' : '') + ' title="Open the file' + (at ? ' at the function' : '') + '">' + esc(im.path + (at ? ':' + at : '')) + '</a>';
   });
 }
 function extract(src, fn, lang){
@@ -614,7 +624,8 @@ function extract(src, fn, lang){
     if (c === '{') depth++;
     if (c === '}' && --depth === 0) break;
   }
-  return { text: src.slice(start, i + 1), line: src.slice(0, start).split('\n').length - 1 };
+  // line: the function's own, below its doc comments.
+  return { text: src.slice(start, i + 1), line: src.slice(0, m.index).split('\n').length - 1 };
 }
 // Tokens of a .sys expression for highlighting: [[text, class|null], ..].
 function sysTokens(s){
@@ -675,6 +686,8 @@ window.addEventListener('message', function(e){
   case 'vandorf-theme': theme(m.theme); break;
   case 'ide-ifaces': if (!!m.on !== showIfaces) setIfaces(!!m.on); break;
   case 'ide-drawer-side': setDrawerSide(m.side); break;
+  // Another file was saved: the panel may be showing a func of it.
+  case 'ide-file-saved': if (drawerSel && $('impCode')) renderDrawer(); break;
   case 'ide-goto':
     if (m.mode) setMode(m.mode, false);
     if (m.line != null){ S.pendingLine = m.line; if (S.mode === 'text') { editor.jump(m.line); S.pendingLine = null; } else setMode('text'); }

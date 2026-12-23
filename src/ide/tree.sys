@@ -1,6 +1,6 @@
 // GET /api/tree: every .sys file under the source directory, the project
 // it belongs to, and its outline (types, interfaces, funcs and procs, procs
-// with what's inside them).
+// with what's inside them); and the paths of the other files.
 
 // line: 0-based, of the name.
 // doc: the declaration's doc comment.
@@ -11,12 +11,13 @@ func ItemsJson(items: []Item): Json = "ide_leaf.rs:items_json";
 func Qualify(prefix: string, name: string): string = "ide_leaf.rs:qualify";
 
 // Serves GET /api/tree: the .sys files under the source directory, each with
-// its project and its outline.
+// its project and its outline, and the paths of the others.
 proc TreeRoute(req: HttpRequest): HttpResponse {
 	TreeRoute -> Session.Base(n = 0);
 	Session.Base -> Files.Walk(base = this);
 	Files.Walk -> TreeFiles(s = { base = Session.Base, paths = this, i = 0, acc = [], projects = [:] });
-	TreeFiles -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "root", value = Str(Session.Base) }, { key = "files", value = Arr(this) }])));
+	TreeFiles -> Files.WalkOther(base = Session.Base);
+	Files.WalkOther -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "root", value = Str(Session.Base) }, { key = "files", value = Arr(TreeFiles) }, { key = "others", value = Arr(Strs(xs = this)) }])));
 }
 
 // Builds each file's tree entry in turn: its project, if a vandorf.toml

@@ -44,6 +44,7 @@ pub fn page_name(path: Str) -> Result<Str, String> {
         "/" => "ide",
         "/explorer" => "explorer",
         "/viewer" => "viewer",
+        "/file" => "file",
         "/terminal" => "terminal",
         "/workbench" => "workbench",
         "/viz" | "/viz/" => "viz",
@@ -209,10 +210,9 @@ pub fn bad_path(p: Str) -> Result<bool, String> {
     Ok(p.is_empty() || p.contains('\0'))
 }
 
-pub fn is_sys(p: Str) -> Result<bool, String> {
-    Ok(Path::new(&*p)
-        .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("sys")))
+/// Whether a text of n bytes is too large for the IDE to open, or save.
+pub fn too_large(n: i64) -> Result<bool, String> {
+    Ok(n > 2 << 20)
 }
 
 pub fn is_manifest(p: Str) -> Result<bool, String> {

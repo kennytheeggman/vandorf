@@ -17,6 +17,10 @@ ide --addr 127.0.0.1:9000
   entry shows the command that starts it (`api [--addr host:port]`, the
   executable named after its Rust bin or Go package), and with a `cli` the
   proc a command runs instead (`grove <command> [args…]` → `GroveCli`).
+  The other files are listed too (Rust, Go, Markdown, TOML, …): click one
+  to open it in a file tab. The filter finds them by path, and the page
+  button hides them. Hidden directories, `target` and `node_modules` are
+  left out, but `.gitignore` isn't followed, so generated code is listed.
 - **Tabs** (centre): a proc each, as a **diagram** or as **text**, compiled
   as you type. A file is compiled together with the rest of its project.
   Diagnostics show in place, with the same messages as `vcc check`.
@@ -29,25 +33,31 @@ ide --addr 127.0.0.1:9000
   **Pop out tab** opens a separate window with the same draft. Use **Dock
   in IDE** or close the window to return the tab. Reloading the main IDE
   restores popped-out tabs in their original groups.
+- **File tabs** view and edit any other text file, in Monaco, highlighted
+  by its type (Markdown as source). They split, move, pop out, share drafts
+  and come back after a reload like the other tabs, and Ctrl/⌘ + S saves. A
+  `vandorf.toml` is saved only if it's a valid manifest. A binary file (not
+  UTF-8 text) or one over 2 MB doesn't open; the tab says so. Monaco comes
+  from a CDN, like the other editors and the terminal; without it, the tab
+  is a plain text box.
 - **Diagrams** are drawn from the graph: funcs, procs (orange), interface
   funcs (purple), switches with their arm labels, loops, for each regions
   and spawns. A proc's diagram starts with its signature node at the top,
-  a pill with the proc's name and parameters; click it for the proc's
-  signature and source. Click a proc in a diagram to expand it in place:
+  a pill with the proc's name; click it for the proc's signature and
+  source. Click a proc in a diagram to expand it in place:
   its panel's header stands for its signature, so loops back to the
   signature end under the header. Click any node for its details,
-  including its implementations' source, read out of their files. Edit in
-  the text tab; the diagram follows.
-- **Signatures and doc comments** show on the nodes: under a func's,
-  proc's or instance's name its signature, then its doc's first line, each
-  cut to the node's width with a ▸ when there's more; click one to open it
-  (▾ closes it). An open doc reads as paragraphs: a line break inside a
-  paragraph is a space, a blank line starts a new paragraph, and a line
-  starting with `-` or `*` starts a list item. A func's implementations
-  show in its details, not on its node. The details panel shows a func's, proc's or type's doc in
-  full, under its signature (the signature node's is its proc's), and the
-  explorer's tooltips and the project overview's entry points show them
-  too.
+  including its implementations' source, read out of their files. An
+  implementation's link (`go/app/impl.go:63`) opens its file at the
+  function, and saving there updates the details; one outside the source
+  directory has no link. Edit in the text tab; the diagram follows.
+- **Signatures and doc comments**: a node shows only its name. Hover over
+  it for its full signature and doc comment. The doc reads as paragraphs: a
+  line break inside a paragraph is a space, a blank line starts a new
+  paragraph, and a line starting with `-` or `*` starts a list item. The
+  details panel shows a func's, proc's or type's doc in full, under its signature (the
+  signature node's is its proc's), and the explorer's tooltips and the
+  project overview's entry points show them too.
 - **Terminal** (bottom): shells in the project, and Check, Build and Test
   buttons that run vcc on the active file's project. Terminals are offered
   only when the IDE listens on a loopback address.
@@ -69,10 +79,13 @@ Other pages:
 
 - `/viewer?path=sys/calc.sys&proc=Calc`: one proc's diagram and text, as in
   a tab.
+- `/file?path=go/app/impl.go&line=63`: one file, as in a file tab.
 - `/workbench`: an editor beside the generated Go and Rust, for trying
   things out.
 - `/viz`: the diagram on its own, for a `.sys` file given by path.
 
-Writes and terminals need the per-run token the pages are served with, so
-other sites can't drive them. On a loopback address the IDE also requires a
-loopback `Host`, against DNS rebinding.
+Saving writes only text files that already exist, and refuses a path that
+leads out of the source directory, through a symlink too. Writes and
+terminals need the per-run token the pages are served with, so other sites
+can't drive them. On a loopback address the IDE also requires a loopback
+`Host`, against DNS rebinding.

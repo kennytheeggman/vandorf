@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File</title>
+<link rel="stylesheet" href="/ui.css">
+<style>
+body{ display:flex; flex-direction:column }
+.crumb{ color:var(--mut); overflow:hidden; text-overflow:ellipsis; font-size:12px; padding:0 4px; min-width:0 }
+.crumb .dot{ color:var(--dirty); margin-left:6px; display:none } .crumb.dirty .dot{ display:inline }
+#lang{ color:var(--mut); font-size:12px; padding:0 6px }
+#main{ flex:1; position:relative; min-height:0; background:var(--code-bg) }
+#ed, #plain{ position:absolute; inset:0; width:100%; height:100%; visibility:hidden }
+#ed.on, #plain.on{ visibility:visible }
+#plain{ border:0; resize:none; padding:10px; outline:none; font:13px/1.5 var(--mono); tab-size:4; background:var(--code-bg); color:var(--ink) }
+#notice{ position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--mut) }
+#notice.on{ display:flex }
+.flash{ background:var(--sel) }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="crumb" id="crumb"><span id="crumbT"></span><span class="dot" title="Unsaved (Ctrl/&#8984;+S saves)">&#9679;</span></span>
+  <span class="sp"></span>
+  <span id="lang"></span>
+</div>
+<div id="main">
+  <div id="ed"></div>
+  <textarea id="plain" spellcheck="false" autocomplete="off" readonly></textarea>
+  <div id="notice"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
+<script>
+/* A tab on a file that isn't .sys: Monaco, or, when it can't be loaded, a
+   plain text box. The IDE drives it with the viewer's messages (viewer.html),
+   so drafts, splits and pop-outs work the same. */
+(function(){
+'use strict';
+var TOKEN = '__VANDORF_TOKEN__', CDN = 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/';
+var $ = function(id){ return document.getElementById(id); };
+var embedded = window.parent !== window;
+var host = embedded && new URLSearchParams(location.search).has('popout') ? window.parent.opener || window.parent : window.parent;
+function up(m){ if (embedded) host.postMessage(m, location.origin); }
+function focusTab(){ up({ type: 'ide-focus' }); }
+window.addEventListener('focus', focusTab);
+document.addEventListener('pointerdown', focusTab, true);
+
+var S = { path: null, saved: '', loaded: false, pendingBuffer: null, pendingLine: null };
+
+/* ---------- editor ---------- */
+var mo = null, ed = null, quiet = false, changed = function(){};
+var editor = {
+  // As in the file: its line ends, and its byte order mark if it has one.
+  get: function(){ return ed ? ed.getModel().getValue(0, true) : $('plain').value; },
+  set: function(text){
+    quiet = true;
+    if (ed){ var v = ed.saveViewState(); ed.getModel().setValue(text); if (v) ed.restoreViewState(v); }
+    else $('plain').value = text;
+    quiet = false;
+  },
+  editable: function(){ if (ed) ed.updateOptions({ readOnly: false }); $('plain').readOnly = false; },
+  // line: 0-based.
+  jump: function(line){
+    if (ed){
+      line = Math.min(line + 1, ed.getModel().getLineCount());
+      ed.setPosition({ lineNumber: line, column: 1 });
+      ed.revealLineNearTop(line);
+      ed.focus();
+      var d = ed.createDecorationsCollection([{ range: new mo.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'flash' } }]);
+      setTimeout(function(){ d.clear(); }, 900);
+      return;
+    }
+    var p = $('plain'), at = p.value.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0);
+    p.focus(); p.setSelectionRange(at, at);
+    p.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(p).lineHeight));
+  },
+};
+$('plain').addEventListener('input', function(){ changed(); });
+$('plain').addEventListener('keydown', function(e){
+  if (e.key === 'Tab' && !e.shiftKey){ e.preventDefault(); document.execCommand('insertText', false, '\t'); }
+});
+
+/* Monaco has no TOML of its own. */
+function addToml(){
+  mo.languages.register({ id: 'toml', extensions: ['.toml'], filenames: ['Cargo.lock'], aliases: ['TOML'] });
+  mo.languages.setLanguageConfiguration('toml', { comments: { lineComment: '#' }, brackets: [['{', '}'], ['[', ']']],
+    autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '"', close: '"' }, { open: "'", close: "'" }] });
+  mo.languages.setMonarchTokensProvider('toml', { tokenizer: {
+    root: [
+      [/^\s*\[\[?[^\]]*\]\]?/, 'type'],
+      [/(?:[\w-]+|"[^"]*"|'[^']*')(?=\s*(?:\.\s*[\w"'-]+\s*)*=)/, 'keyword'],
+      [/#.*/, 'comment'],
+      [/"""/, 'string', '@mlBasic'], [/'''/, 'string', '@mlLiteral'],
+      [/"(?:[^"\\]|\\.)*"/, 'string'], [/'[^']*'/, 'string'],
+      [/\b(?:true|false)\b/, 'keyword'],
+      [/[+-]?\d[\w.:+-]*/, 'number'],
+    ],
+    mlBasic: [[/"""/, 'string', '@pop'], [/\\./, 'string'], [/[^"\\]+|"/, 'string']],
+    mlLiteral: [[/'''/, 'string', '@pop'], [/[^']+|'/, 'string']],
+  } });
+}
+/* The IDE's colors, from ui.css, as a Monaco theme. */
+function paint(){
+  if (!mo) return;
+  var css = getComputedStyle(document.documentElement);
+  function c(name){ return css.getPropertyValue(name).trim(); }
+  var hex = function(name){ return c(name).slice(1); };
+  var dark = parseInt(c('--bg').slice(1, 3), 16) < 128;
+  mo.editor.defineTheme('vandorf', { base: dark ? 'vs-dark' : 'vs', inherit: true,
+    rules: [
+      { token: '', foreground: hex('--ink') }, { token: 'keyword', foreground: hex('--kw') }, { token: 'string', foreground: hex('--str') },
+      { token: 'number', foreground: hex('--str') }, { token: 'comment', foreground: hex('--com'), fontStyle: 'italic' }, { token: 'type', foreground: hex('--tyc') },
+    ],
+    colors: { 'editor.background': c('--code-bg'), 'editor.foreground': c('--ink'), 'editorGutter.background': c('--bar'),
+      'editorLineNumber.foreground': c('--mut'), 'editorLineNumber.activeForeground': c('--ink'), 'editorCursor.foreground': c('--ink'),
+      'editorWidget.background': c('--bar'), 'editorWidget.border': c('--line'), 'editor.lineHighlightBorder': c('--line') } });
+  mo.editor.setTheme('vandorf');
+}
+/* Settles once there's an editor: with Monaco, or without. */
+var ready = new Promise(function(done){
+  if (!window.require || !window.require.config) return done();
+  // A worker must come from this origin: a stub of ours that loads Monaco's.
+  window.MonacoEnvironment = { getWorker: function(){
+    var js = 'self.MonacoEnvironment={baseUrl:"' + CDN + '"};importScripts("' + CDN + 'vs/base/worker/workerMain.js");';
+    return new Worker(URL.createObjectURL(new Blob([js], { type: 'text/javascript' })));
+  } };
+  window.require.config({ paths: { vs: CDN + 'vs' } });
+  window.require(['vs/editor/editor.main'], function(){ mo = window.monaco; done(); }, function(){ done(); });
+});
+function makeEditor(){
+  if (!mo){ $('plain').classList.add('on'); $('lang').textContent = 'plain text (Monaco could not be loaded)'; return; }
+  addToml(); paint();
+  // The server checks nothing in these files, so neither does the editor.
+  var ts = mo.languages.typescript, off = { noSemanticValidation: true, noSyntaxValidation: true, noSuggestionDiagnostics: true };
+  ts.typescriptDefaults.setDiagnosticsOptions(off); ts.javascriptDefaults.setDiagnosticsOptions(off);
+  // The path picks the language.
+  var model = mo.editor.createModel('', undefined, mo.Uri.from({ scheme: 'file', path: '/' + S.path }));
+  ed = mo.editor.create($('ed'), { model: model, readOnly: true, automaticLayout: true, fontSize: 13, minimap: { enabled: false },
+    fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', scrollBeyondLastLine: false, fixedOverflowWidgets: true });
+  model.onDidChangeContent(function(){ if (!quiet) changed(); });
+  $('ed').classList.add('on');
+  var id = model.getLanguageId(), l = mo.languages.getLanguages().find(function(x){ return x.id === id; });
+  $('lang').textContent = l && l.aliases ? l.aliases[0] : id;
+}
+
+/* ---------- status, saving ---------- */
+var last = { text: '', cls: '' };
+function status(text, cls){ last = { text: text, cls: cls || '' }; up({ type: 'ide-status', text: text, cls: last.cls }); }
+function setDirty(d){ $('crumb').classList.toggle('dirty', d); }
+function notice(text){
+  $('notice').textContent = text; $('notice').classList.add('on');
+  $('ed').classList.remove('on'); $('plain').classList.remove('on'); $('lang').textContent = '';
+  status(text, 'bad');
+}
+function save(){
+  if (!S.loaded) return;
+  var text = editor.get();
+  status('Saving…');
+  fetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Vandorf-Token': TOKEN },
+    body: JSON.stringify({ path: S.path, source: text }) })
+    .then(function(r){ return r.json(); })
+    .then(function(res){
+      if (!res.ok){ status('Save failed: ' + res.error, 'bad'); return; }
+      S.saved = text; setDirty(editor.get() !== text);
+      status('Saved ' + S.path, 'ok');
+      up({ type: 'ide-saved', path: S.path, text: text });
+    })
+    .catch(function(e){ status('Save failed: ' + e, 'bad'); });
+}
+document.addEventListener('keydown', function(e){
+  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')){ e.preventDefault(); save(); }
+});
+changed = function(){
+  var text = editor.get(), dirty = text !== S.saved;
+  setDirty(dirty);
+  up({ type: 'ide-buffer', path: S.path, text: text, dirty: dirty });
+};
+
+/* ---------- messages ---------- */
+function goto_(line){
+  if (line == null) return;
+  if (S.loaded) editor.jump(line); else S.pendingLine = line;
+}
+window.addEventListener('message', function(e){
+  if (e.origin !== location.origin || !e.data || typeof e.data.type !== 'string' || !embedded || e.source !== host) return;
+  var m = e.data;
+  switch (m.type){
+  case 'ide-init': if (m.theme) theme(m.theme); init(m.path, m.line, m.buffer); break;
+  case 'vandorf-theme': theme(m.theme); break;
+  case 'ide-goto': goto_(m.line); break;
+  case 'ide-buffer':
+    var saved = m.saved != null ? m.saved : !m.dirty ? m.text : null;
+    if (!S.loaded){
+      S.pendingBuffer = { text: m.text, saved: saved != null ? saved : S.pendingBuffer && S.pendingBuffer.saved };
+      break;
+    }
+    if (m.text !== editor.get()) editor.set(m.text);
+    if (saved != null) S.saved = saved;
+    setDirty(m.dirty);
+    break;
+  case 'ide-activate': up({ type: 'ide-status', text: last.text, cls: last.cls }); break;
+  }
+});
+function theme(t){ document.documentElement.setAttribute('data-theme', t); paint(); }
+
+function init(path, line, buffer){
+  if (S.path != null) return;
+  S.path = path;
+  if (line != null) S.pendingLine = line;
+  $('crumbT').textContent = path; $('crumb').title = path; document.title = path;
+  status('Loading…');
+  var got = fetch('/api/source?path=' + encodeURIComponent(path)).then(function(r){ return r.json(); });
+  Promise.all([got, ready]).then(function(both){
+    var res = both[0];
+    if (!res.ok){ notice(res.error); return; }
+    makeEditor();
+    editor.set(res.source);
+    // What the editor makes of the file (one kind of line end), so opening
+    // it isn't a change.
+    var pending = S.pendingBuffer, disk = editor.get();
+    S.saved = pending && pending.saved != null ? pending.saved : disk;
+    var text = pending ? pending.text : buffer != null ? buffer : disk;
+    if (text !== disk) editor.set(text);
+    setDirty(editor.get() !== S.saved);
+    S.pendingBuffer = null; S.loaded = true;
+    editor.editable();
+    status('Ready');
+    if (S.pendingLine != null){ editor.jump(S.pendingLine); S.pendingLine = null; }
+  }).catch(function(e){ notice('Cannot load ' + path + ': ' + e); });
+}
+
+if (embedded) up({ type: 'viewer-ready' });
+else {
+  var q = new URLSearchParams(location.search);
+  if (q.get('path')) init(q.get('path'), q.get('line') ? +q.get('line') - 1 : null, null);
+  else notice('Open /file?path=<file>');
+}
+})();
+</script>
+</body>
+</html>
