@@ -97,6 +97,6 @@ build the second. And a commit that needs a newer compiler than the last
 row of `CHAIN` in `bootstrap.sh` (its `src/` uses a feature the last row's
 vcc doesn't have) adds a row there: the commit that added the feature,
 built by the last row's commit. CI checks it, running `./bootstrap.sh
---verify` from a fresh clone; see [Bootstrapping](bootstrapping.md#the-chain). Before pushing: `cargo test` in `rs/`, the fixed point (`./bootstrap.sh
+--verify` from a fresh clone for each [release](releasing.md); see [Bootstrapping](bootstrapping.md#the-chain). Before pushing: `cargo test` in `rs/`, the fixed point (`./bootstrap.sh
 --verify` checks it too),
 and `vcc build -C examples/demo` with both the demo's Go and Rust building.

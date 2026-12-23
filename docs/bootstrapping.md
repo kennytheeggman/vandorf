@@ -67,8 +67,8 @@ feature in one commit and use it in a later one; then the commit that added
 it is the compiler for the commits after it. When the last row's vcc can't
 build `src/` any more, add a row to `CHAIN`: the commit with the feature,
 built by the last row's commit. See [Contributing](contributing.md#commits).
-A CI job (`.github/workflows/bootstrap.yml`) runs `./bootstrap.sh --verify`
-from a fresh clone.
+CI runs `./bootstrap.sh --verify` from a fresh clone for each release, which
+isn't published if it fails; see [Releasing](releasing.md).
 
 ## The fixed point
 

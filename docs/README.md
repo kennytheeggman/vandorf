@@ -16,3 +16,5 @@ Working on vcc:
 - [Contributing](contributing.md): building, testing, golden files and
   conventions.
 - [Bootstrapping](bootstrapping.md): building the first vcc.
+- [Releasing](releasing.md): what merging `dev` into `main` publishes, and
+  how its version is chosen.
