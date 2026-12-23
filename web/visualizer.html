@@ -444,7 +444,7 @@ var DOC = null;
 // the grid shown in that panel.
 var expanded = {};
 var MAXDEPTH = 5;
-var GAP_H = 48, PAD_X = 46, PAD_Y = 44, NODE_W = 200, PANEL_HD = 30;
+var GAP_H = 48, PAD_X = 46, PAD_Y = 44, NODE_W = 168, PANEL_HD = 30;
 // A spawn's branches sit in dotted cells, side by side: half a gap of room
 // left and right, so neighbouring cells share a border, and this above and
 // below.
@@ -618,7 +618,7 @@ function docHTML(doc){
   flush();
   return out;
 }
-var NODE_H = 44;
+var NODE_H = 36;
 // A node's drawn bottom, relative to its top: an id's circle sits centered
 // in its slot, so its bottom is above the slot's (pad is the gap).
 function bottomOff(p){ return p.h - p.pad; }
