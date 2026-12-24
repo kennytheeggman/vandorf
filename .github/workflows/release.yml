@@ -1,0 +1,298 @@
+# Builds every executable for every target and publishes them as a tagged
+# GitHub release, when dev is merged to main. docs/releasing.md says how the
+# version is chosen, and how to do a dry run.
+name: release
+
+on:
+  push:
+    branches: [main]
+  # A dry run: everything but the tag and the release. The archives are the
+  # run's "release" artifact.
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Work out the version as if the release PR had this title"
+        default: ""
+
+env:
+  # Goes in the release's name (v1.2.0-beta), not its tag. "alpha" also marks
+  # it a prerelease; empty is a plain v1.2.0.
+  STAGE: beta
+
+permissions:
+  contents: read
+
+# One release at a time, so two merges can't pick the same version. If merges
+# pile up, only the latest waits: it holds the others' changes too.
+concurrency:
+  group: release-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.version.outputs.previous }}
+      pr: ${{ steps.pr.outputs.pr }}
+      title: ${{ steps.pr.outputs.title }}
+      released: ${{ steps.released.outputs.released }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the tags, and what they're on
+      - run: python3 -m unittest discover -s .github/release
+      - name: Find the release's pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          DRY_RUN_TITLE: ${{ inputs.title }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            printf 'title=%s\n' "$DRY_RUN_TITLE" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          # GitHub can take a moment to connect a merge with its pull request.
+          for _ in 1 2 3 4 5 6; do
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+              --jq '[.[] | select(.base.ref == "main" and .merge_commit_sha == env.SHA)][0] | .number // empty')
+            [ -z "$pr" ] || break
+            sleep 5
+          done
+          if [ -z "$pr" ]; then
+            if grep -qE '^Merge pull request #[0-9]+|\(#[0-9]+\)$' <<< "$(git log -1 --format=%s "$SHA")"; then
+              echo "::error::Can't find the pull request this commit merged, so its title can't be read. Rerun all jobs."
+              exit 1
+            fi
+            echo "::notice::Pushed without a pull request: the version is the default one."
+            exit
+          fi
+          title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq '.title | gsub("[\r\n]"; " ")')
+          printf 'pr=%s\ntitle=%s\n' "$pr" "$title" >> "$GITHUB_OUTPUT"
+      - name: Choose the version
+        id: version
+        env:
+          TITLE: ${{ steps.pr.outputs.title }}
+        run: |
+          dry=()
+          [ "$GITHUB_EVENT_NAME" = push ] || dry=(--dry-run)
+          python3 .github/release/version.py --title="$TITLE" "${dry[@]}" | tee -a "$GITHUB_OUTPUT"
+      - name: Check whether it's released already
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          released=false
+          if [ "$GITHUB_EVENT_NAME" = push ] &&
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --silent 2>/dev/null; then
+            released=true
+            echo "::notice::$TAG is released already: nothing to do."
+          fi
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+
+  # Builds vcc from a fresh clone, through the whole chain in bootstrap.sh,
+  # and checks the fixed point. No cache: it checks that the chain still
+  # works. The Rust it generates is the same for every target, so the builds
+  # below share it.
+  bootstrap:
+    needs: plan
+    if: needs.plan.outputs.released == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the chain builds older commits
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./bootstrap.sh --verify
+      - name: Stamp the version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 .github/release/stamp.py "$VERSION"
+          cargo metadata --manifest-path rs/Cargo.toml --locked --format-version 1 > /dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: crate
+          path: |
+            rs/Cargo.toml
+            rs/Cargo.lock
+            rs/src/vcc
+            rs/src/bin
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    needs: bootstrap
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          - { os: macos-latest, targets: "aarch64-apple-darwin x86_64-apple-darwin" }
+          - { os: windows-11-arm, targets: aarch64-pc-windows-msvc }
+          # Built on Linux, with Ubuntu's MinGW; run-windows-x86_64 runs it.
+          - { os: ubuntu-latest, targets: x86_64-pc-windows-gnu, cross: true }
+    name: build (${{ matrix.targets }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TARGETS: ${{ matrix.targets }}
+      # No Visual C++ runtime to install.
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      # The web pages are compiled in, so they'd get Windows line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v8
+        with:
+          name: crate
+          path: rs
+      - name: Install MinGW
+        if: matrix.targets == 'x86_64-pc-windows-gnu'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Build
+        run: |
+          for target in $TARGETS; do
+            rustup target add "$target"
+            cargo build --manifest-path rs/Cargo.toml --release --locked --bins --target "$target"
+            mkdir -p "bins/$target"
+            for bin in vcc ide grove; do
+              exe=$bin
+              case $target in *windows*) exe=$bin.exe ;; esac
+              cp "rs/target/$target/release/$exe" "bins/$target/"
+            done
+          done
+      - name: Join the macOS executables into universal ones
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p bins/universal-apple-darwin
+          for bin in vcc ide grove; do
+            lipo -create -output "bins/universal-apple-darwin/$bin" bins/{aarch64,x86_64}-apple-darwin/"$bin"
+          done
+      - name: Check they need no DLLs of a toolchain
+        if: contains(matrix.targets, 'windows')
+        run: |
+          if grep -aliE 'libgcc_s|libwinpthread|vcruntime140' bins/*/*.exe; then
+            echo "::error::These need a DLL that Windows doesn't have."
+            exit 1
+          fi
+      - name: Run them
+        if: ${{ !matrix.cross }}
+        run: |
+          python=$(command -v python || command -v python3)
+          for dir in bins/*; do
+            if [ "$dir" = bins/x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true; then
+              echo "::warning::No Rosetta here: $dir wasn't run."
+              continue
+            fi
+            "$python" .github/release/smoke.py "$dir"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bins-${{ matrix.targets }}
+          path: bins
+          if-no-files-found: error
+          retention-days: 7
+
+  run-windows-x86_64:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bins-x86_64-pc-windows-gnu
+          path: bins
+      - run: python .github/release/smoke.py bins/x86_64-pc-windows-gnu
+
+  package:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bins-*
+          path: bins
+          merge-multiple: true
+      - name: Pack the archives
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 .github/release/package.py "$VERSION" bins dist
+          (cd dist && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+
+  # Last, and only after everything above: a failed build leaves no tag.
+  publish:
+    needs: [plan, bootstrap, build, run-windows-x86_64, package]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+      PR: ${{ needs.plan.outputs.pr }}
+      TITLE: ${{ needs.plan.outputs.title }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      # Rerunning only this job reuses the plan, which a release made since
+      # would have changed.
+      - name: Check the version still holds
+        run: |
+          now=$(python3 .github/release/version.py --title="$TITLE")
+          if ! grep -qx "tag=$TAG" <<< "$now"; then
+            echo "::error::$TAG is no longer this commit's version. Rerun all jobs."
+            exit 1
+          fi
+      - name: Write the summary
+        run: |
+          # The first paragraph of the pull request's description, if it has one.
+          : > notes.md
+          if [ -n "$PR" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' | tr -d '\r' | awk '
+              done { next }
+              !started && /^(#|<!--|🤖)/ { next }
+              NF { print; started = 1; next }
+              started { done = 1 }
+              END { if (started) print "" }' > notes.md
+          fi
+          cat notes.md
+      - name: Tag and release
+        run: |
+          args=(--target "$SHA" --title "$TAG${STAGE:+-$STAGE}" --notes-file notes.md --generate-notes)
+          [ -z "$PREVIOUS" ] || args+=(--notes-start-tag "$PREVIOUS")
+          [ "$STAGE" != alpha ] || args+=(--prerelease)
+          # Makes a draft, uploads to it, then publishes it, which makes the tag.
+          gh release create "$TAG" dist/* "${args[@]}"

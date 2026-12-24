@@ -1,0 +1,69 @@
+# On a pull request from dev into main, commits the version its merge will
+# release to rs/Cargo.toml and Cargo.lock on dev, so the tagged source has
+# it. It fails, before the merge, on a title release.yml would refuse. See
+# docs/releasing.md.
+name: release-pr
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, edited, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    # Only this repository's own dev: never a fork's code with a token that can push.
+    if: >-
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.head.ref == 'dev' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      statuses: write
+    env:
+      STAGE: beta # as in release.yml
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          fetch-depth: 0 # the tags
+      - name: Commit the version to dev
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # The "release version" status is what main can require. It's posted
+          # by hand since the commit pushed below starts no workflow, so this
+          # job's own check would be missing from it.
+          status() {
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$1" --silent -f context='release version' \
+              -f state="$2" -f description="$3" -f target_url="$RUN"
+          }
+          head=$(git rev-parse HEAD)
+          status "$head" pending "Choosing the version"
+          trap 'status "$head" failure "No version set: see the run"' ERR
+          chosen=$(python3 .github/release/version.py --dry-run --title="$TITLE")
+          version=$(sed -n 's/^version=//p' <<< "$chosen")
+          echo "::notice::Merging this releases v$version."
+          python3 .github/release/stamp.py "$version"
+          if git diff --quiet -- rs; then
+            echo "rs/Cargo.toml has it already."
+            status "$head" success "Releases v$version"
+            exit
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "release: version $version" -- rs/Cargo.toml rs/Cargo.lock
+          # Refused if dev has moved on, but then this runs again for that push.
+          git push origin HEAD:dev
+          trap - ERR
+          status "$(git rev-parse HEAD)" success "Releases v$version"

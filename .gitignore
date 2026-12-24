@@ -13,3 +13,5 @@ target/
 /examples/demo/go/api
 /examples/demo/go/calc
 /examples/demo/go/demo
+
+__pycache__/
