@@ -464,12 +464,24 @@ function split(ps, beta){
   q.forEach(function(p){ p.lo -= p.u - p.a; p.hi -= p.u - p.a; });
 }
 /* A parent's children, in its share of ring n: by leaves, each leaf
-   wanting GAP px at RING, and no wider than the share. The deepest goes
-   along the parent's bearing, the rest alternating either side of it. */
+   wanting GAP px at RING, and no wider than the share. They're balanced
+   around the parent's bearing, the first and last equally far from it,
+   unless that would leave the share. Depth decides only their order: the
+   deeper, the nearer the vertical, where there's most room. */
 function family(p, n, out){
-  var d = byDepth(p.n.kids), s = middleOut(d), L = p.n.leaves;
-  var width = Math.min(p.hi - p.lo, L * GAP / RING / n), at = spread(s, width, L);
-  var start = Math.max(p.lo, Math.min(p.hi - width, p.a - at[s.indexOf(d[0])]));
+  var L = p.n.leaves, width = Math.min(p.hi - p.lo, L * GAP / RING / n), leaf = width / L;
+  // Straight up or down, whichever is nearer the parent; up if neither is.
+  var axis = p.a - norm(p.a - (Math.sin(p.a) > 1e-9 ? 1 : -1) * Math.PI / 2);
+  // From the shallowest, each takes the end of what's left of the run that's
+  // further from the axis. A tie, give or take rounding, goes clockwise.
+  var lo = Math.max(p.lo, Math.min(p.hi - width, p.a - width / 2)), hi = lo + width, before = [], after = [];
+  byDepth(p.n.kids).reverse().forEach(function(c){
+    if ((lo + hi) / 2 > axis - 1e-9){ hi -= leaf * c.leaves; after.unshift(c); }
+    else { lo += leaf * c.leaves; before.push(c); }
+  });
+  var s = before.concat(after), at = spread(s, width, L), first = at[0], last = at[at.length - 1];
+  // Within the share, with half a leaf's room at each end.
+  var start = Math.max(p.lo + leaf / 2 - first, Math.min(p.hi - leaf / 2 - last, p.a - (first + last) / 2));
   s.forEach(function(c, k){ out[c.i.id] = { a: norm(start + at[k]), d: n, n: c }; });
 }
 /* Every node's place, { a: bearing, r: radius, n: its tree node }, and

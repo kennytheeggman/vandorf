@@ -403,9 +403,13 @@ instead, and the rebase undone on a conflict.
   ring, at the parent's bearing ± arccos((n−1)/n) on ring n (±60° on ring
   2, ±48° on ring 3). Where neighbouring parents' slices overlap, the
   overlap is split between them by the leaves under them, so families never
-  interleave. Inside its share, a parent's children are spread by leaves,
-  the deepest along the parent's bearing and the rest alternating either
-  side of it, so chains run straight out. When a share is too narrow for
+  interleave. Inside its share, a parent's children are spread by leaves and
+  balanced around the parent's bearing: the first and last are equally far
+  either side of it, and an only child is on it, so chains run straight
+  out. Staying inside the share comes first, so a family squeezed by its
+  neighbours can be off balance. Depth decides only the order: the deeper a
+  child's subtree, the nearer it goes to the vertical (up or down, whichever
+  is nearer the parent), where it can. When a share is too narrow for
   its children at the minimum gap (28 px), the rings get wider, never the
   slice. Ties are broken by id, so the same tree always lays out the same
   way.

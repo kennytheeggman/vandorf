@@ -2,7 +2,8 @@
 // grove.rs: node grove_map.js <path to grove.html>. It takes the page's
 // pure layout code, between its "map layout" markers, and checks the
 // rules: each parent's children between its boundary points, families
-// never interleaving, ring 1 ordered by depth, chains running straight,
+// never interleaving, each balanced around its parent, ring 1 ordered by
+// depth, chains running straight,
 // rings widening rather than slices, and the same tree always laying out
 // the same way.
 'use strict';
@@ -91,11 +92,50 @@ check(Math.abs(diff(to.d2.a, DOWN)) < .35, 'depth: second at the bottom');
 // Ties break by id: d1's place doesn't depend on the order given.
 to = rules('ties', { '': ['b', 'a', 'c'] });
 
-// Inside a slice: the deepest along the parent's bearing, the rest either side.
-to = rules('slice', { '': ['p'], p: ['x', 'deep', 'y', 'z'], deep: ['deep1'] });
-check(Math.abs(diff(to.deep.a, to.p.a)) < 1e-9, 'slice: deepest along its parent');
-const side = id => Math.sign(diff(to[id].a, to.p.a));
-check(side('x') !== side('y') || side('y') !== side('z'), 'slice: the rest alternate either side');
+// Inside a slice: balanced around the parent's bearing, whatever the depths.
+const off = (to, id, p) => diff(to[id].a, to[p].a);
+function balanced(name, to, p, kids){
+  const at = kids.map(id => off(to, id, p));
+  check(Math.abs(Math.min(...at) + Math.max(...at)) < 1e-9, name + ': balanced around ' + p);
+}
+const fromVertical = (to, id) => Math.acos(Math.min(1, Math.abs(Math.sin(to[id].a))));
+to = rules('pair', { '': ['p'], p: ['x', 'y'] });
+balanced('pair', to, 'p', ['x', 'y']);
+check(Math.abs(off(to, 'x', 'p')) > .1, 'pair: either side');
+to = rules('lone deep', { '': ['p'], p: ['x', 'deep'], deep: ['deep1', 'deep2', 'deep3'] });
+balanced('lone deep', to, 'p', ['x', 'deep']);
+// A parent straight up: the deepest in the middle, the rest outwards.
+to = rules('slice', { '': ['p'], p: ['x', 'deep', 'y'], deep: ['deep1'] });
+balanced('slice', to, 'p', ['x', 'deep', 'y']);
+check(Math.abs(off(to, 'deep', 'p')) < 1e-9, 'slice: the deepest in the middle');
+// Straight down too, where rounding mustn't choose the order.
+to = rules('down', { '': ['p', 'q'], p: ['p1'], p1: ['p2'], p2: ['p3'], q: ['x', 'deep', 'y'], deep: ['deep1'] });
+balanced('down', to, 'q', ['x', 'deep', 'y']);
+check(Math.abs(off(to, 'deep', 'q')) < 1e-9, 'down: the deepest in the middle');
+// The tree this was noticed on: #67, off vertical, with two childless ideas.
+to = rules('noticed', { '': ['pr@67', 'pr@79', '07ec7793', '0d117b87', '3fd4817c', '4aaa0374', 'f70e59db'], 'pr@67': ['b42fe448', 'e0aeee52'], '3fd4817c': ['a54708c4'] });
+balanced('noticed', to, 'pr@67', ['b42fe448', 'e0aeee52']);
+check(Math.abs(off(to, 'a54708c4', '3fd4817c')) < 1e-9, 'noticed: an only child straight out');
+
+// Off vertical, in each quarter: the deeper, the nearer vertical. Each ring-1
+// node has the same family, so they're spread over the whole circle.
+const round = { '': [] };
+for (let j = 0; j < 8; j++){
+  const p = 'p' + j;
+  round[''].push(p);
+  round[p] = [p + 'a', p + 'b', p + 'c'];
+  round[p + 'b'] = [p + 'b1']; round[p + 'b1'] = [p + 'b2'];
+  round[p + 'c'] = [p + 'c1'];
+}
+to = rules('round', round);
+const quarters = new Set();
+round[''].forEach(p => {
+  balanced('round', to, p, round[p]);
+  if (fromVertical(to, p) < .5 || Math.abs(Math.cos(to[p].a)) > .99) return;
+  quarters.add((Math.sin(to[p].a) < 0 ? 'top' : 'bottom') + (Math.cos(to[p].a) < 0 ? 'left' : 'right'));
+  check(fromVertical(to, p + 'b') < fromVertical(to, p + 'c') && fromVertical(to, p + 'c') < fromVertical(to, p + 'a'), 'round: ' + p + "'s deeper children nearer vertical");
+});
+check(quarters.size === 4, 'round: parents in every quarter, not only ' + [...quarters]);
 
 // Crowded neighbours: slices overlap and are split, and rings widen.
 const crowd = { '': [] };
