@@ -1,0 +1,242 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1
+    },
+    "nodes": {
+      "added": 1,
+      "modified": 1,
+      "removed": 1
+    },
+    "edges": {
+      "added": 3,
+      "removed": 2
+    },
+    "outside": 0
+  },
+  "procs": {
+    "Route": {
+      "status": "changed",
+      "nodes": {
+        "Route.A": {
+          "mark": "modified",
+          "was": {
+            "args": [
+              {
+                "from": "Route",
+                "args": "n = this.n"
+              }
+            ]
+          }
+        },
+        "Route.D→id": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Route.B|0|Route.C": {
+          "mark": "added"
+        },
+        "Route.C|0|Route.D": {
+          "mark": "added"
+        },
+        "Route.D|0|Route.D→id": {
+          "mark": "added"
+        },
+        "Route.Route|0|Route.A": {
+          "mark": "changed",
+          "was": {
+            "args": "n = this.n"
+          }
+        }
+      },
+      "near": [
+        "Route.B",
+        "Route.C",
+        "Route.D",
+        "Route.Route"
+      ],
+      "removed": [
+        {
+          "id": "Route.B|0|Route.D",
+          "from": "Route.B",
+          "to": "Route.D",
+          "fromLabel": "B",
+          "toLabel": "D",
+          "type": 0,
+          "valueType": "int",
+          "call": "D(n: int)",
+          "args": "n = this"
+        },
+        {
+          "id": "Route.D|0|Route.C",
+          "from": "Route.D",
+          "to": "Route.C",
+          "fromLabel": "D",
+          "toLabel": "C",
+          "type": 0,
+          "valueType": "int",
+          "call": "C(n: int)",
+          "args": "n = this"
+        }
+      ],
+      "tombstones": [
+        {
+          "anchor": "Route.B",
+          "text": "−edge to D",
+          "nodes": [],
+          "edges": [
+            {
+              "id": "Route.B|0|Route.D",
+              "from": "Route.B",
+              "to": "Route.D",
+              "fromLabel": "B",
+              "toLabel": "D",
+              "type": 0,
+              "valueType": "int",
+              "call": "D(n: int)",
+              "args": "n = this"
+            }
+          ]
+        },
+        {
+          "anchor": "Route.C",
+          "text": "−1 node",
+          "nodes": [
+            {
+              "id": "Route.C→id",
+              "type": 0,
+              "label": "id"
+            }
+          ],
+          "edges": []
+        },
+        {
+          "anchor": "Route.D",
+          "text": "−edge to C",
+          "nodes": [],
+          "edges": [
+            {
+              "id": "Route.D|0|Route.C",
+              "from": "Route.D",
+              "to": "Route.C",
+              "fromLabel": "D",
+              "toLabel": "C",
+              "type": 0,
+              "valueType": "int",
+              "call": "C(n: int)",
+              "args": "n = this"
+            }
+          ]
+        }
+      ],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Route.A",
+          "text": "~ A"
+        },
+        {
+          "kind": "edge",
+          "mark": "added",
+          "id": "Route.B|0|Route.C",
+          "node": "Route.B",
+          "text": "+ edge B → C"
+        },
+        {
+          "kind": "tombstone",
+          "mark": "removed",
+          "id": "Route.B",
+          "text": "−edge to D"
+        },
+        {
+          "kind": "edge",
+          "mark": "added",
+          "id": "Route.C|0|Route.D",
+          "node": "Route.C",
+          "text": "+ edge C → D"
+        },
+        {
+          "kind": "tombstone",
+          "mark": "removed",
+          "id": "Route.C",
+          "text": "−1 node"
+        },
+        {
+          "kind": "tombstone",
+          "mark": "removed",
+          "id": "Route.D",
+          "text": "−edge to C"
+        },
+        {
+          "kind": "node",
+          "mark": "added",
+          "id": "Route.D→id",
+          "text": "+ id"
+        }
+      ]
+    }
+  },
+  "outside": [],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Route.A",
+      "text": "~ A",
+      "proc": "Route"
+    },
+    {
+      "kind": "edge",
+      "mark": "added",
+      "id": "Route.B|0|Route.C",
+      "node": "Route.B",
+      "text": "+ edge B → C",
+      "proc": "Route"
+    },
+    {
+      "kind": "tombstone",
+      "mark": "removed",
+      "id": "Route.B",
+      "text": "−edge to D",
+      "proc": "Route"
+    },
+    {
+      "kind": "edge",
+      "mark": "added",
+      "id": "Route.C|0|Route.D",
+      "node": "Route.C",
+      "text": "+ edge C → D",
+      "proc": "Route"
+    },
+    {
+      "kind": "tombstone",
+      "mark": "removed",
+      "id": "Route.C",
+      "text": "−1 node",
+      "proc": "Route"
+    },
+    {
+      "kind": "tombstone",
+      "mark": "removed",
+      "id": "Route.D",
+      "text": "−edge to C",
+      "proc": "Route"
+    },
+    {
+      "kind": "node",
+      "mark": "added",
+      "id": "Route.D→id",
+      "text": "+ id",
+      "proc": "Route"
+    }
+  ]
+}

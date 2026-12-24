@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diff gallery</title>
+<style>
+:root{ --bg:#eef2f7; --card:#fff; --ink:#0f172a; --mut:#64748b; --line:#cbd5e1; --code:#f8fafc;
+  --add:#16a34a; --del:#dc2626; --mod:#d97706; --add-bg:#ecfdf3; --del-bg:#fef2f2; }
+html.dark{ --bg:#0e1420; --card:#141c2a; --ink:#e2e8f0; --mut:#94a3b8; --line:#334155; --code:#0b1220;
+  --add:#4ade80; --del:#f87171; --mod:#fbbf24; --add-bg:#0f2a1a; --del-bg:#2a1212; }
+*{ box-sizing:border-box }
+body{ margin:0; font:13px/1.45 Arial,Helvetica,sans-serif; background:var(--bg); color:var(--ink) }
+header{ position:sticky; top:0; z-index:5; display:flex; gap:12px; align-items:center; padding:10px 18px; background:var(--card); border-bottom:1px solid var(--line) }
+header h1{ font-size:16px; margin:0 }
+header .sp{ flex:1 }
+header label{ display:flex; gap:6px; align-items:center; color:var(--mut) }
+button{ font:inherit; padding:5px 10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); cursor:pointer }
+button.on{ background:#1f6feb; border-color:#1f6feb; color:#fff }
+main{ padding:16px 18px 40px; display:flex; flex-direction:column; gap:22px }
+.case{ background:var(--card); border:1px solid var(--line) }
+.case > h2{ margin:0; padding:8px 12px; font-size:14px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:baseline }
+.case > h2 .counts{ font-weight:400; color:var(--mut); font-size:12px }
+.body{ display:grid; grid-template-columns:minmax(0,1fr) 340px; min-height:0 }
+.diagrams{ display:flex; flex-direction:column; gap:1px; background:var(--line); border-right:1px solid var(--line) }
+.diagram{ background:var(--card); position:relative }
+.diagram .name{ position:absolute; left:8px; top:6px; z-index:2; font:600 11px ui-monospace,Menlo,monospace; color:var(--mut); background:var(--card); padding:1px 5px; border:1px solid var(--line) }
+.diagram iframe{ width:100%; height:440px; border:0; display:block }
+.side{ padding:10px 12px; display:flex; flex-direction:column; gap:10px; min-width:0; overflow:auto; max-height:900px }
+.side h3{ margin:0; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut) }
+.changes{ list-style:none; margin:0; padding:0; border:1px solid var(--line) }
+.changes li{ padding:4px 8px; border-top:1px solid var(--line); font-family:ui-monospace,Menlo,monospace; font-size:12px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.changes li:first-child{ border-top:0 }
+.changes li:hover{ background:var(--bg) }
+.changes li .p{ color:var(--mut) }
+.m-added{ color:var(--add) } .m-removed{ color:var(--del) } .m-modified,.m-changed,.m-touched,.m-unchecked{ color:var(--mod) }
+pre{ margin:0; padding:6px 8px; background:var(--code); border:1px solid var(--line); overflow:auto; font:11.5px/1.45 ui-monospace,Menlo,monospace; tab-size:4 }
+pre .a{ background:var(--add-bg); color:var(--add); display:block } pre .d{ background:var(--del-bg); color:var(--del); display:block } pre .h{ color:var(--mut); display:block }
+details summary{ cursor:pointer; color:var(--mut) }
+.note{ color:var(--mut); padding:10px 12px }
+.err{ color:var(--del); white-space:pre-wrap; font:11.5px/1.45 ui-monospace,Menlo,monospace }
+</style>
+</head>
+<body>
+<header>
+  <h1>Diff gallery</h1><span id="where" style="color:var(--mut)"></span>
+  <span class="sp"></span>
+  <button id="toggle" class="on" title="Turn the marks on and off: nothing should move">Diff on</button>
+  <button id="theme">Dark</button>
+</header>
+<main id="main"><div class="note">Loading…</div></main>
+<script>
+(function(){
+'use strict';
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }); }
+var q = new URLSearchParams(location.search), dir = q.get('dir') || 'rs/tests/corpus/diff';
+var on = true, dark = false, frames = [];
+$('where').textContent = dir;
+
+// A text diff: its lines, colored.
+function textDiff(lines){
+  return '<pre>' + lines.map(function(l){
+    var c = l.slice(0, 2) === '@@' ? 'h' : l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : '';
+    return c ? '<span class="' + c + '">' + esc(l) + '</span>' : esc(l) + '\n';
+  }).join('') + '</pre>';
+}
+function counts(c){
+  var p = c.procs || {}, parts = Object.keys(p).map(function(k){ return p[k] + ' ' + k; });
+  parts.push('nodes +' + c.nodes.added + ' ~' + c.nodes.modified + ' −' + c.nodes.removed, 'edges +' + c.edges.added + ' −' + c.edges.removed);
+  if (c.outside) parts.push(c.outside + ' outside');
+  return parts.join(' · ');
+}
+// The procs to draw: those with marks on a diagram, else the first grid.
+function shown(res){
+  var grids = res.document && res.document.grids ? res.document.grids : {}, procs = res.diff.procs || {};
+  // A proc that doesn't check on the new side has no diagram worth drawing.
+  var out = Object.keys(procs).filter(function(p){ return grids[p] && procs[p].status !== 'removed' && !(procs[p].errors && procs[p].errors.new); });
+  if (!out.length){ var all = Object.keys(grids).sort(); if (all.length) out.push(all[0]); }
+  return out;
+}
+function send(f){
+  if (!f.ready) return;
+  f.el.contentWindow.postMessage({ type: 'vandorf-theme', theme: dark ? 'dark' : 'light' }, location.origin);
+  f.el.contentWindow.postMessage({ type: 'vandorf-document', document: f.doc, proc: f.proc, name: f.name, diff: f.diff, diffOn: on }, location.origin);
+  f.el.contentWindow.postMessage({ type: 'vandorf-fit' }, location.origin);
+}
+window.addEventListener('message', function(e){
+  if (e.origin !== location.origin || !e.data) return;
+  frames.forEach(function(f){
+    if (e.source !== f.el.contentWindow) return;
+    if (e.data.type === 'vandorf-viz-ready'){ f.ready = true; send(f); }
+    if (e.data.type === 'vandorf-diff-step') step(f.c, e.data.dir);
+  });
+});
+// Steps a case's change list, centering each change in its diagram.
+function step(c, dir){
+  var n = c.list.length;
+  if (!n) return;
+  c.at = c.at == null ? (dir > 0 ? 0 : n - 1) : (c.at + dir + n) % n;
+  go(c, c.at);
+}
+function go(c, i){
+  c.at = i;
+  var ch = c.list[i];
+  Array.prototype.forEach.call(c.ul.children, function(li, k){ li.style.outline = k === i ? '2px solid #1f6feb' : ''; });
+  if (ch.kind === 'outside'){ var d = c.el.querySelector('[data-out="' + ch.outside + '"]'); if (d){ d.open = true; d.scrollIntoView({ block: 'nearest' }); } return; }
+  frames.forEach(function(f){
+    if (f.c === c && f.proc === ch.proc) f.el.contentWindow.postMessage({ type: 'vandorf-diff-focus', id: ch.id, kind: ch.kind }, location.origin);
+  });
+}
+
+function render(cases){
+  var main = $('main');
+  main.innerHTML = cases.length ? '' : '<div class="note">No <code>*.old.sys.txt</code> pairs in ' + esc(dir) + '.</div>';
+  cases.forEach(function(k){
+    var res = k.result, d = res.diff, el = document.createElement('section');
+    el.className = 'case';
+    var side = '';
+    if (!d.old.checks) side += '<div class="err">old side doesn\'t check:\n' + esc(d.old.error) + '</div>';
+    if (!d.new.checks) side += '<div class="err">new side doesn\'t check:\n' + esc(d.new.error) + '</div>';
+    side += '<h3>Changes (] next, [ previous)</h3><ul class="changes"></ul>';
+    (d.outside || []).forEach(function(o, i){
+      side += '<details data-out="' + i + '"' + (i < 3 ? ' open' : '') + '><summary><span class="m-' + esc(o.mark) + '">' + esc(o.mark) + '</span> ' + esc(o.kind) + ' <b>' + esc(o.name) + '</b></summary>' +
+        (o.errors ? Object.keys(o.errors).map(function(s){ return '<div class="err">' + esc(s) + ': ' + esc(o.errors[s]) + '</div>'; }).join('') : '') + textDiff(o.text || []) + '</details>';
+    });
+    side += '<details><summary>old</summary><pre>' + esc(k.old) + '</pre></details><details><summary>new</summary><pre>' + esc(k.new) + '</pre></details>';
+    el.innerHTML = '<h2>' + esc(k.name) + '<span class="counts">' + esc(counts(d.counts)) + '</span></h2>' +
+      '<div class="body"><div class="diagrams"></div><div class="side">' + side + '</div></div>';
+    var c = { el: el, list: d.changes || [], ul: el.querySelector('.changes'), at: null };
+    c.ul.innerHTML = c.list.map(function(ch, i){
+      return '<li data-i="' + i + '"><span class="m-' + esc(ch.mark) + '">' + esc(ch.text) + '</span>' + (ch.proc ? ' <span class="p">' + esc(ch.proc) + '</span>' : '') + '</li>';
+    }).join('') || '<li class="p">nothing changed</li>';
+    c.ul.onclick = function(e){ var li = e.target.closest('li[data-i]'); if (li) go(c, +li.dataset.i); };
+    var box = el.querySelector('.diagrams');
+    if (!res.document){ box.innerHTML = '<div class="note">No diagram: the new side doesn\'t check.</div>'; }
+    else shown(res).forEach(function(p){
+      var wrap = document.createElement('div');
+      wrap.className = 'diagram';
+      wrap.innerHTML = '<span class="name">' + esc(p) + (d.procs[p] ? ' · ' + esc(d.procs[p].status) : '') + '</span>';
+      var f = { el: document.createElement('iframe'), doc: res.document, diff: d, proc: p, name: k.name, ready: false, c: c };
+      f.el.src = '/viz?embed=1';
+      f.el.title = k.name + ' ' + p;
+      wrap.appendChild(f.el); box.appendChild(wrap); frames.push(f);
+    });
+    main.appendChild(el);
+  });
+}
+
+$('toggle').onclick = function(){
+  on = !on; this.classList.toggle('on', on); this.textContent = on ? 'Diff on' : 'Diff off';
+  frames.forEach(function(f){ if (f.ready) f.el.contentWindow.postMessage({ type: 'vandorf-diff', diff: f.diff, on: on }, location.origin); });
+};
+$('theme').onclick = function(){
+  dark = !dark; document.documentElement.classList.toggle('dark', dark); this.textContent = dark ? 'Light' : 'Dark';
+  frames.forEach(function(f){ if (f.ready) f.el.contentWindow.postMessage({ type: 'vandorf-theme', theme: dark ? 'dark' : 'light' }, location.origin); });
+};
+
+fetch('/api/diff/gallery?dir=' + encodeURIComponent(dir)).then(function(r){ return r.json(); }).then(function(res){
+  if (!res.ok){ $('main').innerHTML = '<div class="note err">' + esc(res.error) + '</div>'; return; }
+  render(res.cases);
+}).catch(function(e){ $('main').innerHTML = '<div class="note err">' + esc(e) + '</div>'; });
+})();
+</script>
+</body>
+</html>

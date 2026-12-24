@@ -1,0 +1,10 @@
+// An implementation that changed, in its leaf file: a badge on the proc
+// whose diagram shows it, and a text diff.
+func Double(x: int): int = "leaf.rs:double";
+func Half(x: int): int = "leaf.rs:half";
+
+proc Twice(x: int): int {
+	Twice -> Double(x = this.x);
+	Double -> Half(x = this);
+	Half -> id(this);
+}

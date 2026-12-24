@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Greet.Greet",
               "type": 3,
               "label": "Greet",
               "sublabel": "(name: string, times: int)",
@@ -15,6 +16,7 @@
         {
           "nodes": [
             {
+              "id": "Greet.Repeat",
               "type": 0,
               "label": "Repeat",
               "sig": "(s: string, n: int): string"
@@ -24,6 +26,7 @@
       ],
       "edges": [
         {
+          "id": "Greet.Greet|0|Greet.Repeat",
           "type": 0,
           "source": [
             0,
@@ -44,6 +47,7 @@
         {
           "nodes": [
             {
+              "id": "Main.Main",
               "type": 3,
               "label": "Main",
               "sublabel": "()"
@@ -53,6 +57,7 @@
         {
           "nodes": [
             {
+              "id": "Greet",
               "type": 1,
               "label": "Greet",
               "sig": "(name: string, times: int): string",
@@ -63,6 +68,7 @@
       ],
       "edges": [
         {
+          "id": "Main.Main|0|Greet",
           "type": 0,
           "source": [
             0,

@@ -1,0 +1,73 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1
+    },
+    "nodes": {
+      "added": 0,
+      "modified": 1,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 0
+  },
+  "procs": {
+    "Calc": {
+      "status": "changed",
+      "nodes": {
+        "Calc.Double": {
+          "mark": "modified",
+          "was": {
+            "args": [
+              {
+                "from": "Start",
+                "args": "n = this"
+              }
+            ]
+          }
+        }
+      },
+      "edges": {
+        "Calc.Start|0|Calc.Double": {
+          "mark": "changed",
+          "was": {
+            "args": "n = this"
+          }
+        }
+      },
+      "near": [
+        "Calc.Start"
+      ],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Calc.Double",
+          "text": "~ Double"
+        }
+      ]
+    }
+  },
+  "outside": [],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Calc.Double",
+      "text": "~ Double",
+      "proc": "Calc"
+    }
+  ]
+}

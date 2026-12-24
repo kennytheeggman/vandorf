@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.Measure",
               "type": 3,
               "label": "Measure",
               "sublabel": "(shapes: []Shape)",
@@ -15,6 +16,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.Area",
               "type": 0,
               "label": "Area",
               "sig": "(s: Shape): Measured",
@@ -25,6 +27,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.Sum",
               "type": 0,
               "label": "Sum",
               "sig": "(xs: []Measured): int"
@@ -34,6 +37,7 @@
         {
           "nodes": [
             {
+              "id": "Log.Line",
               "type": 0,
               "label": "Log.Line",
               "interface": "Log",
@@ -45,6 +49,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.One",
               "type": 0,
               "label": "One",
               "sublabel": "instance of Area",
@@ -56,6 +61,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.Count",
               "type": 1,
               "label": "Measure.Count",
               "sig": "(xs: []Measured): R<int>",
@@ -66,6 +72,7 @@
       ],
       "edges": [
         {
+          "id": "Measure.Measure|2|Measure.Area",
           "type": 2,
           "source": [
             0,
@@ -80,6 +87,7 @@
           "args": "s = this"
         },
         {
+          "id": "Measure.Area|4|Measure.Sum",
           "type": 4,
           "source": [
             1,
@@ -94,6 +102,7 @@
           "args": "xs = this"
         },
         {
+          "id": "Measure.Sum|0|Log.Line",
           "type": 0,
           "source": [
             2,
@@ -108,6 +117,7 @@
           "args": "s = \"summed\""
         },
         {
+          "id": "Log.Line|0|Measure.One",
           "type": 0,
           "source": [
             3,
@@ -122,6 +132,7 @@
           "args": "s = Square(1)"
         },
         {
+          "id": "Measure.One|0|Measure.Count",
           "type": 0,
           "source": [
             4,
@@ -142,6 +153,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.Count.Count",
               "type": 3,
               "label": "Count",
               "sublabel": "(xs: []Measured)",
@@ -152,6 +164,7 @@
         {
           "nodes": [
             {
+              "id": "Measure.Count.Count→id",
               "type": 0,
               "label": "id"
             }
@@ -160,6 +173,7 @@
       ],
       "edges": [
         {
+          "id": "Measure.Count.Count|0|Measure.Count.Count→id",
           "type": 0,
           "source": [
             0,

@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "(r: Toks, s: R<[]string>, m: map[string]R<int>)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.A",
               "type": 0,
               "label": "A",
               "sig": "(r: Toks, s: R<[]string>, m: map[string]R<int>): R<List<int>>"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.A",
           "type": 0,
           "source": [
             0,

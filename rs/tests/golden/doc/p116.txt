@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Calc.Calc",
               "type": 3,
               "label": "Calc",
               "sublabel": "(n: int)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "Calc.C",
               "type": 0,
               "label": "C",
               "sig": "(n: int): int"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "Calc.Calc|0|Calc.C",
           "type": 0,
           "source": [
             0,
@@ -43,6 +46,7 @@
         {
           "nodes": [
             {
+              "id": "Hi.Hi",
               "type": 3,
               "label": "Hi",
               "sublabel": "(name: string, ctx: Ctx)"
@@ -52,6 +56,7 @@
         {
           "nodes": [
             {
+              "id": "Hi.B",
               "type": 0,
               "label": "B",
               "sig": "(name: string, ctx: Ctx): string"
@@ -61,6 +66,7 @@
       ],
       "edges": [
         {
+          "id": "Hi.Hi|0|Hi.B",
           "type": 0,
           "source": [
             0,
@@ -81,6 +87,7 @@
         {
           "nodes": [
             {
+              "id": "Page.Page",
               "type": 3,
               "label": "Page",
               "sublabel": "(ctx: Ctx, req: Req)"
@@ -90,6 +97,7 @@
         {
           "nodes": [
             {
+              "id": "Page.P",
               "type": 0,
               "label": "P",
               "sig": "(ctx: Ctx, req: Req): { status: int, headers: map[string]string, body: string }"
@@ -99,6 +107,7 @@
       ],
       "edges": [
         {
+          "id": "Page.Page|0|Page.P",
           "type": 0,
           "source": [
             0,
@@ -119,6 +128,7 @@
         {
           "nodes": [
             {
+              "id": "Setup.Setup",
               "type": 3,
               "label": "Setup",
               "sublabel": "()"
@@ -128,6 +138,7 @@
         {
           "nodes": [
             {
+              "id": "Setup.S",
               "type": 0,
               "label": "S",
               "sig": "(): Ctx"
@@ -137,6 +148,7 @@
       ],
       "edges": [
         {
+          "id": "Setup.Setup|0|Setup.S",
           "type": 0,
           "source": [
             0,

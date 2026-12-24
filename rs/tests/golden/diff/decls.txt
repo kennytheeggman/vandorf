@@ -1,0 +1,182 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1
+    },
+    "nodes": {
+      "added": 0,
+      "modified": 2,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 5
+  },
+  "procs": {
+    "Main": {
+      "status": "changed",
+      "nodes": {
+        "Store.Get": {
+          "mark": "modified",
+          "was": {
+            "sig": "(key: string): string",
+            "args": [
+              {
+                "from": "Main",
+                "args": "key = this.key"
+              }
+            ]
+          }
+        },
+        "Trim": {
+          "mark": "modified",
+          "was": {
+            "sublabel": "util.rs:trim"
+          }
+        }
+      },
+      "edges": {
+        "Main.Main|0|Store.Get": {
+          "mark": "changed",
+          "was": {
+            "args": "key = this.key"
+          }
+        }
+      },
+      "near": [
+        "Main.Main"
+      ],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Store.Get",
+          "text": "~ Store.Get"
+        },
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Trim",
+          "text": "~ Trim"
+        }
+      ]
+    }
+  },
+  "outside": [
+    {
+      "kind": "interface",
+      "name": "Clock",
+      "mark": "added",
+      "text": [
+        "@@ -1,0 +1,3 @@",
+        "+interface Clock {",
+        "+\tfunc Now(): int = \"clock.rs:now\";",
+        "+}"
+      ]
+    },
+    {
+      "kind": "interface",
+      "name": "Log",
+      "mark": "removed",
+      "text": [
+        "@@ -1,3 +1,0 @@",
+        "-interface Log {",
+        "-\tfunc Line(s: string) = \"log.rs:line\";",
+        "-}"
+      ]
+    },
+    {
+      "kind": "interface",
+      "name": "Store",
+      "mark": "changed",
+      "text": [
+        "@@ -1,5 +1,6 @@",
+        " interface Store {",
+        " \t// Reads a key.",
+        "-\tfunc Get(key: string): string = \"store.go:Get\", \"store.rs:get\";",
+        "+\tfunc Get(key: string, fallback: string): string = \"store.go:Get\", \"store.rs:get\";",
+        " \tfunc Put(key: string, value: string) = \"store.go:Put\", \"store.rs:put\";",
+        "+\tfunc Delete(key: string) = \"store.go:Delete\", \"store.rs:delete\";",
+        " }"
+      ]
+    },
+    {
+      "kind": "func",
+      "name": "Drop",
+      "mark": "removed",
+      "text": [
+        "@@ -1,1 +1,0 @@",
+        "-func Drop(s: string): string = \"util.rs:drop\";"
+      ]
+    },
+    {
+      "kind": "func",
+      "name": "Trim",
+      "mark": "changed",
+      "text": [
+        "@@ -1,2 +1,2 @@",
+        "-// Trims.",
+        "-func Trim(s: string): string = \"util.rs:trim\";",
+        "+// Trims spaces.",
+        "+func Trim(s: string): string = \"util.rs:trim_spaces\";"
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Store.Get",
+      "text": "~ Store.Get",
+      "proc": "Main"
+    },
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Trim",
+      "text": "~ Trim",
+      "proc": "Main"
+    },
+    {
+      "kind": "outside",
+      "mark": "added",
+      "outside": 0,
+      "text": "+ interface Clock"
+    },
+    {
+      "kind": "outside",
+      "mark": "removed",
+      "outside": 1,
+      "text": "− interface Log"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 2,
+      "text": "~ interface Store"
+    },
+    {
+      "kind": "outside",
+      "mark": "removed",
+      "outside": 3,
+      "text": "− func Drop"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 4,
+      "text": "~ func Trim"
+    }
+  ]
+}

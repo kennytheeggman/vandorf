@@ -17,16 +17,40 @@ body{ display:flex; flex-direction:column }
 #notice{ position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--mut) }
 #notice.on{ display:flex }
 .flash{ background:var(--sel) }
+/* The diff (#55), in the diff's green and red (viewer.html). */
+:root{ --dx-add:#16a34a; --dx-del:#dc2626; --dx-add-bg:#ecfdf3; --dx-del-bg:#fef2f2 }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --dx-add:#4ade80; --dx-del:#f87171; --dx-add-bg:#0f2a1a; --dx-del-bg:#2a1212 } }
+:root[data-theme="dark"]{ --dx-add:#4ade80; --dx-del:#f87171; --dx-add-bg:#0f2a1a; --dx-del-bg:#2a1212 }
+#dxEd{ position:absolute; inset:0; visibility:hidden }
+body.dx-shown #dxEd{ visibility:visible } body.dx-shown #ed, body.dx-shown #notice{ visibility:hidden }
+#bDiff{ display:none; font:700 15px/1 var(--mono) }
+body.has-base #bDiff{ display:inline-flex }
+#bDiff.on{ background:var(--accent); color:var(--accent-ink) }
+/* Beside an added line, the old side's gutter is green too, not Monaco's red. */
+#dxEd .editor.original .margin-view-zones .gutter-delete{ background:var(--dx-add-bg) }
+/* A file that's new, or deleted, has an empty other side, which Monaco takes
+   for one empty line: it's left blank. */
+body.dx-new #dxEd .editor.original .margin-view-overlays, body.dx-new #dxEd .editor.modified .view-zones, body.dx-new #dxEd .inline-deleted-margin-view-zone,
+body.dx-gone #dxEd .editor.modified .margin-view-overlays, body.dx-gone #dxEd .editor.modified .view-overlays,
+body.dx-gone #dxEd .editor.original .margin-view-zones{ visibility:hidden }
+.dtool{ display:none } body.dx-shown .dtool{ display:inline-flex }
+#dstat{ color:var(--mut); font-size:12px; padding:0 4px; gap:6px; overflow:hidden; text-overflow:ellipsis }
+#dstat .a{ color:var(--dx-add) } #dstat .d{ color:var(--dx-del) } #dstat.bad{ color:var(--err) }
 </style>
 </head>
 <body>
 <div class="bar">
   <span class="crumb" id="crumb"><span id="crumbT"></span><span class="dot" title="Unsaved (Ctrl/&#8984;+S saves)">&#9679;</span></span>
   <span class="sp"></span>
+  <span id="dstat"></span>
   <span id="lang"></span>
+  <button class="icon dtool" id="bExpand" title="Expand: the whole file, with its changes marked"><svg viewBox="0 0 16 16"><path d="M4 6l4-4 4 4M4 10l4 4 4-4"/></svg></button>
+  <button class="icon dtool" id="bCollapse" title="Collapse: only the changes, with a few lines around each"><svg viewBox="0 0 16 16"><path d="M4 2l4 4 4-4M4 14l4-4 4 4"/></svg></button>
+  <button class="icon" id="bDiff" aria-label="Diff" title="Diff: what this node changed in the file against its parent">±</button>
 </div>
 <div id="main">
   <div id="ed"></div>
+  <div id="dxEd"></div>
   <textarea id="plain" spellcheck="false" autocomplete="off" readonly></textarea>
   <div id="notice"></div>
 </div>
@@ -45,34 +69,45 @@ function up(m){ if (embedded) host.postMessage(m, location.origin); }
 function focusTab(){ up({ type: 'ide-focus' }); }
 window.addEventListener('focus', focusTab);
 document.addEventListener('pointerdown', focusTab, true);
+// A click in the file keeps a preview tab, as in a .sys file's text.
+$('main').addEventListener('pointerdown', function(){ up({ type: 'ide-pin' }); }, true);
+// Outside the editor, ] and [ step the explorer through the diff's views.
+document.addEventListener('keydown', function(e){
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== ']' && e.key !== '[') || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+  e.preventDefault(); up({ type: 'ide-diff-step', dir: e.key === ']' ? 1 : -1 });
+});
 
-var S = { path: null, saved: '', loaded: false, pendingBuffer: null, pendingLine: null };
+var S = { path: null, saved: '', loaded: false, failed: false, pendingBuffer: null, pendingLine: null, still: false };
 
 /* ---------- editor ---------- */
-var mo = null, ed = null, quiet = false, changed = function(){};
+var mo = null, ed = null, dxEd = null, dxMarks = null, quiet = false, changed = function(){};
+// The editor on screen: the diff's, on the same model, while it's shown.
+function view(){ return document.body.classList.contains('dx-shown') ? dxEd.getModifiedEditor() : ed; }
 var editor = {
   // As in the file: its line ends, and its byte order mark if it has one.
   get: function(){ return ed ? ed.getModel().getValue(0, true) : $('plain').value; },
   set: function(text){
     quiet = true;
-    if (ed){ var v = ed.saveViewState(); ed.getModel().setValue(text); if (v) ed.restoreViewState(v); }
+    if (ed){ var on = view(), v = on.saveViewState(); ed.getModel().setValue(text); if (v) on.restoreViewState(v); }
     else $('plain').value = text;
     quiet = false;
   },
   editable: function(){ if (ed) ed.updateOptions({ readOnly: false }); $('plain').readOnly = false; },
-  // line: 0-based.
-  jump: function(line){
+  // line: 0-based. still: without taking the keyboard (a diff's step).
+  jump: function(line, still){
     if (ed){
+      var on = view();
       line = Math.min(line + 1, ed.getModel().getLineCount());
-      ed.setPosition({ lineNumber: line, column: 1 });
-      ed.revealLineNearTop(line);
-      ed.focus();
-      var d = ed.createDecorationsCollection([{ range: new mo.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'flash' } }]);
+      quiet = !!still; on.setPosition({ lineNumber: line, column: 1 }); quiet = false;
+      on.revealLineNearTop(line);
+      if (!still) on.focus();
+      var d = on.createDecorationsCollection([{ range: new mo.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'flash' } }]);
       setTimeout(function(){ d.clear(); }, 900);
       return;
     }
     var p = $('plain'), at = p.value.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0);
-    p.focus(); p.setSelectionRange(at, at);
+    if (!still) p.focus();
+    p.setSelectionRange(at, at);
     p.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(p).lineHeight));
   },
 };
@@ -100,6 +135,7 @@ function addToml(){
     mlLiteral: [[/'''/, 'string', '@pop'], [/[^']+|'/, 'string']],
   } });
 }
+function css(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 /* The IDE's colors, from ui.css, as a Monaco theme. */
 function paint(){
   if (!mo) return;
@@ -114,7 +150,12 @@ function paint(){
     ],
     colors: { 'editor.background': c('--code-bg'), 'editor.foreground': c('--ink'), 'editorGutter.background': c('--bar'),
       'editorLineNumber.foreground': c('--mut'), 'editorLineNumber.activeForeground': c('--ink'), 'editorCursor.foreground': c('--ink'),
-      'editorWidget.background': c('--bar'), 'editorWidget.border': c('--line'), 'editor.lineHighlightBorder': c('--line') } });
+      'editorWidget.background': c('--bar'), 'editorWidget.border': c('--line'), 'editor.lineHighlightBorder': c('--line'),
+      'diffEditor.insertedLineBackground': c('--dx-add-bg'), 'diffEditor.removedLineBackground': c('--dx-del-bg'),
+      'diffEditor.insertedTextBackground': c('--dx-add') + '40', 'diffEditor.removedTextBackground': c('--dx-del') + '40',
+      'diffEditorGutter.insertedLineBackground': c('--dx-add-bg'), 'diffEditorGutter.removedLineBackground': c('--dx-del-bg'),
+      'diffEditorOverview.insertedForeground': c('--dx-add'), 'diffEditorOverview.removedForeground': c('--dx-del'),
+      'diffEditor.unchangedRegionBackground': c('--bar'), 'diffEditor.unchangedRegionForeground': c('--mut'), 'diffEditor.unchangedCodeBackground': c('--code-bg') } });
   mo.editor.setTheme('vandorf');
 }
 /* Settles once there's an editor: with Monaco, or without. */
@@ -128,6 +169,12 @@ var ready = new Promise(function(done){
   window.require.config({ paths: { vs: CDN + 'vs' } });
   window.require(['vs/editor/editor.main'], function(){ mo = window.monaco; done(); }, function(){ done(); });
 });
+var LOOK = { automaticLayout: true, fontSize: 13, minimap: { enabled: false },
+  fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', scrollBeyondLastLine: false, fixedOverflowWidgets: true };
+// The IDE is told where the cursor goes, but not where it sent it itself.
+function tellCursor(e){
+  e.onDidChangeCursorPosition(function(c){ if (!quiet && S.loaded && e === view()) up({ type: 'ide-cursor', line: c.position.lineNumber - 1 }); });
+}
 function makeEditor(){
   if (!mo){ $('plain').classList.add('on'); $('lang').textContent = 'plain text (Monaco could not be loaded)'; return; }
   addToml(); paint();
@@ -136,12 +183,148 @@ function makeEditor(){
   ts.typescriptDefaults.setDiagnosticsOptions(off); ts.javascriptDefaults.setDiagnosticsOptions(off);
   // The path picks the language.
   var model = mo.editor.createModel('', undefined, mo.Uri.from({ scheme: 'file', path: '/' + S.path }));
-  ed = mo.editor.create($('ed'), { model: model, readOnly: true, automaticLayout: true, fontSize: 13, minimap: { enabled: false },
-    fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', scrollBeyondLastLine: false, fixedOverflowWidgets: true });
+  ed = mo.editor.create($('ed'), Object.assign({ model: model, readOnly: true }, LOOK));
+  tellCursor(ed);
   model.onDidChangeContent(function(){ if (!quiet) changed(); });
   $('ed').classList.add('on');
   var id = model.getLanguageId(), l = mo.languages.getLanguages().find(function(x){ return x.id === id; });
   $('lang').textContent = l && l.aliases ? l.aliases[0] : id;
+}
+
+/* ---------- the diff (#55): this file's changes against the base ----------
+   With the Diff button on, Monaco's inline diff editor takes the editor's
+   place, on the same model, so it's edited, saved and shared the same and
+   follows each edit. Its old side is the file at the base
+   (/api/base/file). Expanded, it's the whole file; collapsed, the changes
+   and a few lines around each.
+
+   What shows a place in it: `ide-goto` (or `ide-init`) with `line`, a line
+   of the file as it is now, 0-based; or with `diffGo`, a change: its number,
+   from 0 (negative: from the last, -1). Any other diffGo is the first. */
+var DX = { on: false, base: '', describe: '', seq: 0, of: null, old: null, go: null, collapsed: false };
+try { DX.collapsed = localStorage.getItem('vandorf.ide.file.collapsed') === '1'; } catch (e) {}
+function diffShown(){ return DX.on && !!DX.base; }
+function setBase(base, describe){ DX.base = base || ''; DX.describe = describe || ''; applyDiff(); }
+function setDiffOn(on){ if (on !== DX.on){ DX.on = on; applyDiff(); } }
+function applyDiff(){
+  document.body.classList.toggle('has-base', !!DX.base);
+  $('bDiff').classList.toggle('on', diffShown());
+  // Once the file is in, or isn't there; before that, init calls this.
+  if (!S.loaded && !S.failed) return;
+  if (!diffShown()){ DX.seq++; if (!DX.on) DX.go = null; hideDiff(); return; }
+  if (!mo){ stat('no diff without Monaco', true); return; }
+  if (DX.of === DX.base){ showDiff(); return; }
+  var my = ++DX.seq, base = DX.base;
+  fetch('/api/base/file?path=' + encodeURIComponent(S.path) + '&rev=' + encodeURIComponent(base)).then(function(r){ return r.json(); }).then(function(res){
+    if (my !== DX.seq) return;
+    if (!res.ok) throw res.error;
+    DX.of = base; DX.old = res;
+    // Shown already, against another base: from here on, this one.
+    hideDiff(); showDiff();
+  }).catch(function(e){
+    if (my !== DX.seq) return;
+    hideDiff(); stat('No diff: ' + e, true);
+  });
+}
+function showDiff(){
+  if (document.body.classList.contains('dx-shown')) return;
+  // A file that can't be opened has a diff only if it was deleted.
+  if (S.failed && (DX.old.here || !DX.old.exists)) return;
+  if (!ed) makeEditor();
+  if (!dxEd){
+    dxEd = mo.editor.createDiffEditor($('dxEd'), Object.assign({ renderSideBySide: false, originalEditable: false, ignoreTrimWhitespace: false,
+      renderMarginRevertIcon: false, renderGutterMenu: false, renderOverviewRuler: false }, LOOK));
+    // The scrollbar is the editor's own, not Monaco's wider one for a diff;
+    // diffUpdated marks the changes in it.
+    dxMarks = dxEd.getModifiedEditor().createDecorationsCollection();
+    dxEd.onDidUpdateDiff(diffUpdated);
+    tellCursor(dxEd.getModifiedEditor());
+  }
+  dxEd.updateOptions({ readOnly: !S.loaded, hideUnchangedRegions: regions(DX.collapsed) });
+  var at = ed.saveViewState();
+  dxEd.setModel({ original: mo.editor.createModel(DX.old.source, ed.getModel().getLanguageId()), modified: ed.getModel() });
+  quiet = true; dxEd.getModifiedEditor().restoreViewState(at); quiet = false;
+  document.body.classList.add('dx-shown');
+  document.body.classList.toggle('dx-new', !DX.old.exists);
+  document.body.classList.toggle('dx-gone', S.failed);
+  if (S.failed) status('Deleted since the base');
+  markMode();
+  if (!DX.go) DX.go = { change: 0 };
+}
+function hideDiff(){
+  stat('');
+  if (!document.body.classList.contains('dx-shown')) return;
+  var on = dxEd.getModifiedEditor(), top = on.getVisibleRanges()[0], pos = on.getPosition(), old = dxEd.getModel().original;
+  var shown = pos && on.getVisibleRanges().some(function(r){ return r.startLineNumber <= pos.lineNumber && pos.lineNumber <= r.endLineNumber; });
+  dxEd.setModel(null); old.dispose();
+  document.body.classList.remove('dx-shown');
+  if (S.failed) status($('notice').textContent, 'bad');
+  // The same lines stay in view; the removed ones between them go.
+  quiet = true; if (pos) ed.setPosition(pos); quiet = false;
+  if (top) ed.setScrollTop(ed.getTopForLineNumber(top.startLineNumber));
+  // Unfolded, they may take the cursor's line out of view.
+  if (pos && shown) ed.revealLineInCenterIfOutsideViewport(pos.lineNumber);
+}
+function regions(on){ return { enabled: on, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 }; }
+function setCollapsed(on){
+  DX.collapsed = on;
+  try { localStorage.setItem('vandorf.ide.file.collapsed', on ? '1' : '0'); } catch (e) {}
+  // Off first: collapsing again hides the lines unfolded by hand.
+  if (on) dxEd.updateOptions({ hideUnchangedRegions: regions(false) });
+  dxEd.updateOptions({ hideUnchangedRegions: regions(on) });
+  markMode();
+}
+function markMode(){ $('bExpand').classList.toggle('on', !DX.collapsed); $('bCollapse').classList.toggle('on', DX.collapsed); }
+$('bExpand').onclick = function(){ setCollapsed(false); };
+$('bCollapse').onclick = function(){ setCollapsed(true); };
+$('bDiff').onclick = function(){ setDiffOn(!DX.on); up({ type: 'ide-diff-toggle', on: DX.on }); };
+
+// How many lines of a file a change takes in. What Monaco has after the
+// last line end, an empty line, isn't one.
+function lines(model, from, to){
+  if (!to) return 0;
+  return to - from + (to === model.getLineCount() && !model.getLineLength(to) ? 0 : 1);
+}
+// Monaco has compared the texts, as shown first or after an edit.
+function diffUpdated(){
+  var list = dxEd.getLineChanges();
+  if (!list || !document.body.classList.contains('dx-shown')) return;
+  var add = 0, del = 0, m = dxEd.getModel();
+  list.forEach(function(c){
+    add += lines(m.modified, c.modifiedStartLineNumber, c.modifiedEndLineNumber);
+    del += lines(m.original, c.originalStartLineNumber, c.originalEndLineNumber);
+  });
+  dxMarks.set(list.map(function(c){
+    var gone = !c.modifiedEndLineNumber, from = Math.max(1, c.modifiedStartLineNumber);
+    return { range: new mo.Range(from, 1, gone ? from : c.modifiedEndLineNumber, 1),
+      options: { overviewRuler: { color: css(gone ? '--dx-del' : '--dx-add'), position: mo.editor.OverviewRulerLane.Full } } };
+  }));
+  var what = !DX.old.exists ? 'new file' : S.failed ? 'deleted' : '';
+  if (add || del) stat(what, false, add, del);
+  else stat(what || (m.original.getValue(0, true) === m.modified.getValue(0, true) ? 'no changes' : 'only its line ends changed'));
+  var go = DX.go; DX.go = null;
+  if (!go) return;
+  if (go.line != null) editor.jump(go.line, go.still);
+  else showChange(list, go.change);
+}
+function showChange(list, k){
+  var c = list[k < 0 ? Math.max(0, list.length + k) : Math.min(k, list.length - 1)], on = dxEd.getModifiedEditor();
+  if (!c) return;
+  // Lines only removed are shown under the line before them (0: at the top).
+  var line = Math.max(1, c.modifiedStartLineNumber);
+  quiet = true; on.setPosition({ lineNumber: line, column: 1 }); quiet = false;
+  if (c.modifiedStartLineNumber) on.revealLineNearTop(line); else on.setScrollTop(0);
+}
+function stat(what, bad, add, del){
+  var s = $('dstat');
+  s.textContent = what; s.className = bad ? 'bad' : '';
+  s.title = bad ? what : 'against ' + (DX.describe || DX.base.slice(0, 10));
+  [['a', '+', add], ['d', '\u2212', del]].forEach(function(x){
+    if (!x[2]) return;
+    var n = document.createElement('span');
+    n.className = x[0]; n.textContent = (s.textContent ? ' ' : '') + x[1] + x[2];
+    s.appendChild(n);
+  });
 }
 
 /* ---------- status, saving ---------- */
@@ -178,17 +361,33 @@ changed = function(){
 };
 
 /* ---------- messages ---------- */
-function goto_(line){
+function goto_(line, change, still){
+  if (change != null){
+    DX.go = { change: typeof change === 'number' ? change : 0 };
+    if (!diffShown()) DX.go = null;
+    else if (document.body.classList.contains('dx-shown') && dxEd.getLineChanges()) diffUpdated();
+    return;
+  }
   if (line == null) return;
-  if (S.loaded) editor.jump(line); else S.pendingLine = line;
+  // The diff, still to come, goes there again: it moves the lines.
+  if (diffShown() && !(document.body.classList.contains('dx-shown') && dxEd.getLineChanges())) DX.go = { line: line, still: !!still };
+  if (S.loaded) editor.jump(line, still); else { S.pendingLine = line; S.still = !!still; }
 }
 window.addEventListener('message', function(e){
   if (e.origin !== location.origin || !e.data || typeof e.data.type !== 'string' || !embedded || e.source !== host) return;
   var m = e.data;
   switch (m.type){
-  case 'ide-init': if (m.theme) theme(m.theme); init(m.path, m.line, m.buffer); break;
+  case 'ide-init': if (m.theme) theme(m.theme);
+    DX.on = !!m.diffOn;
+    S.still = !!m.step;
+    init(m.path, m.line, m.buffer);
+    setBase(m.base, m.describe);
+    if (m.diffGo != null) goto_(null, m.diffGo);
+    break;
+  case 'ide-base': setBase(m.base, m.describe); break;
+  case 'ide-diff-on': setDiffOn(!!m.on); break;
   case 'vandorf-theme': theme(m.theme); break;
-  case 'ide-goto': goto_(m.line); break;
+  case 'ide-goto': goto_(m.line, m.diffGo, m.step); break;
   case 'ide-buffer':
     var saved = m.saved != null ? m.saved : !m.dirty ? m.text : null;
     if (!S.loaded){
@@ -202,18 +401,21 @@ window.addEventListener('message', function(e){
   case 'ide-activate': up({ type: 'ide-status', text: last.text, cls: last.cls }); break;
   }
 });
-function theme(t){ document.documentElement.setAttribute('data-theme', t); paint(); }
+function theme(t){
+  document.documentElement.setAttribute('data-theme', t); paint();
+  if (document.body.classList.contains('dx-shown')) diffUpdated();
+}
 
 function init(path, line, buffer){
   if (S.path != null) return;
   S.path = path;
-  if (line != null) S.pendingLine = line;
+  if (line != null){ S.pendingLine = line; DX.go = { line: line, still: S.still }; }
   $('crumbT').textContent = path; $('crumb').title = path; document.title = path;
   status('Loading…');
   var got = fetch('/api/source?path=' + encodeURIComponent(path)).then(function(r){ return r.json(); });
   Promise.all([got, ready]).then(function(both){
     var res = both[0];
-    if (!res.ok){ notice(res.error); return; }
+    if (!res.ok){ notice(res.error); S.failed = true; applyDiff(); return; }
     makeEditor();
     editor.set(res.source);
     // What the editor makes of the file (one kind of line end), so opening
@@ -226,12 +428,15 @@ function init(path, line, buffer){
     S.pendingBuffer = null; S.loaded = true;
     editor.editable();
     status('Ready');
-    if (S.pendingLine != null){ editor.jump(S.pendingLine); S.pendingLine = null; }
+    if (S.pendingLine != null){ editor.jump(S.pendingLine, S.still); S.pendingLine = null; }
+    applyDiff();
   }).catch(function(e){ notice('Cannot load ' + path + ': ' + e); });
 }
 
 if (embedded) up({ type: 'viewer-ready' });
 else {
+  try { DX.on = localStorage.getItem('vandorf.ide.diff') === '1'; } catch (e) {}
+  fetch('/api/base').then(function(r){ return r.json(); }).then(function(b){ if (b.ok) setBase(b.base, b.describe); }).catch(function(){});
   var q = new URLSearchParams(location.search);
   if (q.get('path')) init(q.get('path'), q.get('line') ? +q.get('line') - 1 : null, null);
   else notice('Open /file?path=<file>');

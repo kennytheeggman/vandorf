@@ -1,0 +1,252 @@
+// The IDE's diffs (#55): what a worktree changed against its parent, as
+// marks on the diagram. GET /api/base names the base, POST /api/diff diffs
+// the base against the working tree (with the editor's text in place of its
+// file), GET /api/base/file reads one file at the base, for a file tab's
+// diff, GET /api/base/changes lists the files that changed, for the
+// explorer, and GET /api/diff/gallery diffs pairs of programs, for the gallery
+// page. The marks are src/doc/diff.sys's.
+
+// The value of a query parameter; "" if it isn't there.
+func Param(q: map[string]string, key: string): string = "ide_leaf.rs:param";
+// Lists the .sys files among files (paths relative to a project's root)
+// that are under one of its manifest's sources, sorted.
+func SysUnder(files: []string, sources: []string): []string = "ide_leaf.rs:sys_under";
+// Joins each of paths onto dir.
+func JoinAll(dir: string, paths: []string): []string = "ide_leaf.rs:join_all";
+// Makes a map of keys to the values at the same places.
+func Zip(keys: []string, values: []string): map[string]string = "ide_leaf.rs:zip";
+// The last segment of a path.
+func BaseName(p: string): string = "ide_leaf.rs:base_name";
+
+// Finds the base a diff compares with: rev's commit, if rev is given (grove's
+// `context` message names it), else what dir's worktree's
+// refs/worktree/base names; "" if there's none.
+proc DiffBase(s: { dir: string, rev: string }): string {
+	DiffBase switch {
+		(this.s.rev != "") -> Git.Resolve(dir = this.s.dir, rev = this.s.rev),
+		else -> Git.Base(dir = this.s.dir)
+	};
+	Git.Resolve -> id(this);
+	Git.Base -> id(this);
+}
+
+// Serves GET /api/base[?rev=..]: the base the IDE's diffs compare with, as
+// a commit id and a line describing it; base "" if there's none, and then
+// the diagram offers no diff.
+proc BaseRoute(req: HttpRequest): HttpResponse {
+	BaseRoute -> Session.Base(n = 0);
+	Session.Base -> DiffBase(s = { dir = this, rev = Param(q = BaseRoute.req.query, key = "rev") });
+	DiffBase -> Git.Describe(dir = Session.Base, rev = this);
+	Git.Describe -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "base", value = Str(DiffBase) }, { key = "describe", value = Str(this) }])));
+}
+
+// Serves GET /api/base/changes[?rev=..]: the files under the source
+// directory that the working tree, as saved, changed against the base (rev,
+// or this worktree's), for the explorer's marks; none without a base.
+proc BaseChangesRoute(req: HttpRequest): HttpResponse {
+	// Each changed file as JSON: { path, status }.
+	func ChangesJson(xs: []FileChange): []Json = "ide_leaf.rs:changes_json";
+	BaseChangesRoute -> Session.Base(n = 0);
+	Session.Base -> DiffBase(s = { dir = this, rev = Param(q = BaseChangesRoute.req.query, key = "rev") });
+	DiffBase -> Git.Changed(dir = Session.Base, rev = this);
+	Git.Changed -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "base", value = Str(DiffBase) }, { key = "files", value = Arr(ChangesJson(xs = this)) }])));
+}
+
+// Serves GET /api/base/file?path=..[&rev=..]: the text of the file at path at
+// the base (rev, or this worktree's), the old side of a file tab's diff.
+// exists: whether it's there at the base ("" and false for one added since);
+// here: whether it's in the working tree (false for one deleted since).
+proc BaseFileRoute(req: HttpRequest): HttpResponse {
+	// Whether p, a path that needn't exist, is relative and has no `..`, so
+	// it can't lead out of the directory it's under.
+	func Inside(p: string): bool = "ide_leaf.rs:inside";
+	// The path of p relative to dir, which it's under.
+	func RelTo(dir: string, p: string): string = "ide_leaf.rs:rel_to";
+	// Whether a text read from git is a binary file's: it has a NUL in it.
+	func Binary(text: string): bool = "ide_leaf.rs:binary";
+	BaseFileRoute -> Session.Base(n = 0);
+	Session.Base switch {
+		(Param(q = BaseFileRoute.req.query, key = "path") == "") -> id(ApiErr(msg = "missing ?path=")),
+		else -> DiffBase(s = { dir = this, rev = Param(q = BaseFileRoute.req.query, key = "rev") })
+	};
+	DiffBase switch {
+		(this == "") -> id(Api(j = Obj([{ key = "ok", value = Bool(false) }, { key = "nobase", value = Bool(true) }, { key = "error", value = Str("no base to diff against: refs/worktree/base isn't set") }]))),
+		else -> ResolvePath(s = { base = Session.Base, p = Param(q = BaseFileRoute.req.query, key = "path") })
+	};
+	// A file that isn't in the working tree may still be at the base.
+	ResolvePath switch {
+		Ok(full) -> id({ path = RelTo(dir = Session.Base, p = full), here = true }) as At,
+		Err(e) -> switch {
+			(Inside(p = Param(q = BaseFileRoute.req.query, key = "path"))) -> id({ path = Param(q = BaseFileRoute.req.query, key = "path"), here = false }) as At,
+			else -> id(ApiErr(msg = e.msg))
+		}
+	};
+	At -> Git.ShowAll(dir = Session.Base, rev = DiffBase, paths = [this.path]);
+	// An empty text: an empty file, or none.
+	Git.ShowAll switch {
+		(Binary(text = this[0])) -> id(ApiErr(msg = At.path + " is a binary file at the base, not text")),
+		(this[0] != "") -> id(true) as Exists,
+		else -> Git.Files(dir = Session.Base, rev = DiffBase)
+	};
+	Git.Files -> id(PathIndex(paths = this, root = Session.Base, abs = JoinP(a = Session.Base, b = At.path)) >= 0) as Exists;
+	Exists -> id(Api(j = Obj([
+		{ key = "ok", value = Bool(true) },
+		{ key = "base", value = Str(DiffBase) },
+		{ key = "exists", value = Bool(this) },
+		{ key = "here", value = Bool(At.here) },
+		{ key = "source", value = Str(Git.ShowAll[0]) }
+	])));
+}
+
+// The files of one side of a diff: paths relative to root, their texts.
+type SideFiles = { root: string, paths: []string, srcs: []string };
+
+// Adds to each of a diff's changes outside the graphs where to see it, as
+// at: { path, line }: the file on the new side, relative to the project, and
+// the line, 0-based. A type, interface, func or proc is at its declaration;
+// a file or an implementation at its first line that changed; one that's
+// gone, where it was. A change in a file that's gone has no at.
+func Placed(diff: Json, old: DiffSide, new: DiffSide): Json = "place_leaf.rs:placed";
+
+// Serves POST /api/diff {path, source, base}: the marks of what the working
+// tree changed against the base (base, or this worktree's), on the document
+// of path's project as /api/compile makes it, with source (the editor's
+// text) in place of path's file. The old side is the project at the base:
+// its manifest's sources there, read with git. A file outside a project is
+// diffed alone. Nothing is written.
+proc DiffRoute(req: HttpRequest): HttpResponse {
+	DiffRoute -> Session.Base(n = 0);
+	Session.Base -> ParseJson(text = DiffRoute.req.body);
+	ParseJson switch {
+		Ok(j) -> switch {
+			(!NonEmpty(m = JsonStr(j = j, key = "path"))) -> id(ApiErr(msg = "provide \"path\"")),
+			else -> DiffBase(s = { dir = Session.Base, rev = UnwrapOr(m = JsonStr(j = j, key = "base"), d = "") })
+		},
+		Err(e) -> id(ApiErr(msg = "bad request: " + e.msg))
+	};
+	DiffBase switch {
+		(this == "") -> id(Api(j = Obj([{ key = "ok", value = Bool(false) }, { key = "nobase", value = Bool(true) }, { key = "error", value = Str("no base to diff against: refs/worktree/base isn't set") }]))),
+		else -> ReadSource(s = { base = Session.Base, p = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "path")) })
+	};
+	ReadSource switch {
+		Ok(disk) -> switch {
+			(NonBlank(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))) -> id(UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "source"))) as Text,
+			else -> id(disk) as Text
+		},
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Text -> ResolvePath(s = { base = Session.Base, p = UnwrapS(m = JsonStr(j = UnwrapJ(r = ParseJson), key = "path")) });
+	ResolvePath -> FindUp(s = { dir = Parent(p = UnwrapR2(r = this)), marker = "vandorf.toml" });
+	FindUp switch {
+		(this != "" && (this == Session.Base || HasPrefix(text = this, prefix = Session.Base + "/"))) -> LoadProject(path = JoinP(a = this, b = "vandorf.toml")),
+		else -> DiffFiles(s = { base = DiffBase, project = Str(BaseName(p = UnwrapR2(r = ResolvePath))), new = { root = Parent(p = UnwrapR2(r = ResolvePath)), paths = [BaseName(p = UnwrapR2(r = ResolvePath))], srcs = [Text] }, sources = [] }) as Alone
+	};
+	LoadProject switch {
+		Ok(p) -> switch {
+			(PathIndex(paths = p.paths, root = p.root, abs = UnwrapR2(r = ResolvePath)) < 0) -> id(ApiErr(msg = UnwrapR2(r = ResolvePath) + " is not under the sources of " + JoinP(a = FindUp, b = "vandorf.toml"))),
+			else -> DiffFiles(s = { base = DiffBase, project = Str(p.manifest.name), new = { root = p.root, paths = p.paths, srcs = SetAt(xs = p.srcs, i = PathIndex(paths = p.paths, root = p.root, abs = UnwrapR2(r = ResolvePath)), x = Text) }, sources = ["vandorf.toml"] }) as InProject
+		},
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+}
+
+// Diffs a side's files against the same files at commit base: with
+// sources ["vandorf.toml"], the project's, its manifest's sources at the
+// base; with none, the same paths. Answers with the marks.
+proc DiffFiles(s: { base: string, project: Json, new: SideFiles, sources: []string }): HttpResponse {
+	DiffFiles switch {
+		(this.s.sources.len == 0) -> Git.ShowAll(dir = this.s.new.root, rev = this.s.base, paths = this.s.new.paths) as Same,
+		else -> Git.ShowAll(dir = this.s.new.root, rev = this.s.base, paths = this.s.sources) as Manifest
+	};
+	// A file that wasn't there at the base: no old side.
+	Same switch {
+		(this[0] == "") -> DiffSides(s = { base = DiffFiles.s.base, project = DiffFiles.s.project, old = { root = DiffFiles.s.new.root, paths = [], srcs = [] }, new = DiffFiles.s.new }) as Fresh,
+		else -> DiffSides(s = { base = DiffFiles.s.base, project = DiffFiles.s.project, old = { root = DiffFiles.s.new.root, paths = DiffFiles.s.new.paths, srcs = this }, new = DiffFiles.s.new }) as Alone
+	};
+	// A project that had no manifest at the base: no old side.
+	Manifest switch {
+		(this[0] == "") -> DiffSides(s = { base = DiffFiles.s.base, project = DiffFiles.s.project, old = { root = DiffFiles.s.new.root, paths = [], srcs = [] }, new = DiffFiles.s.new }) as Unmade,
+		else -> ParseManifest(text = this[0])
+	};
+	ParseManifest switch {
+		Ok(m) -> Git.Files(dir = DiffFiles.s.new.root, rev = DiffFiles.s.base),
+		Err(e) -> id(ApiErr(msg = "vandorf.toml at " + DiffFiles.s.base + ": " + e.msg))
+	};
+	Git.Files -> id(SysUnder(files = this, sources = UnwrapM(r = ParseManifest).sources)) as OldPaths;
+	OldPaths -> Git.ShowAll(dir = DiffFiles.s.new.root, rev = DiffFiles.s.base, paths = this) as OldSrcs;
+	OldSrcs -> DiffSides(s = { base = DiffFiles.s.base, project = DiffFiles.s.project, old = { root = DiffFiles.s.new.root, paths = OldPaths, srcs = this }, new = DiffFiles.s.new }) as Project;
+}
+
+// Checks both sides, reads the implementation files each side's funcs
+// name (the new side's from the disk, the old side's at the base) and
+// answers with the marks, and where each change outside the graphs is.
+proc DiffSides(s: { base: string, project: Json, old: SideFiles, new: SideFiles }): HttpResponse {
+	DiffSides -> KeptSide(s = { paths = this.s.old.paths, srcs = this.s.old.srcs }) as Old;
+	Old -> KeptSide(s = { paths = DiffSides.s.new.paths, srcs = DiffSides.s.new.srcs }) as New;
+	New -> Git.ShowAll(dir = DiffSides.s.old.root, rev = DiffSides.s.base, paths = LeafPaths(side = Old)) as OldLeaves;
+	OldLeaves -> Files.ReadAll(paths = JoinAll(dir = DiffSides.s.new.root, paths = LeafPaths(side = New))) as NewLeaves;
+	NewLeaves -> id({ old = { ..Old, leaves = Zip(keys = LeafPaths(side = Old), values = OldLeaves) }, new = { ..New, leaves = Zip(keys = LeafPaths(side = New), values = this) } }) as Both;
+	Both -> Diff(s = this);
+	Diff -> Git.Describe(dir = DiffSides.s.new.root, rev = DiffSides.s.base);
+	Git.Describe -> id(Api(j = Obj([
+		{ key = "ok", value = Bool(true) },
+		{ key = "base", value = Str(DiffSides.s.base) },
+		{ key = "describe", value = Str(this) },
+		{ key = "project", value = DiffSides.s.project },
+		{ key = "diff", value = Placed(diff = Diff, old = Both.old, new = Both.new) }
+	])));
+}
+
+// Serves GET /api/diff/gallery?dir=..: every pair of programs in dir,
+// `<case>.old.sys.txt` and `<case>.new.sys.txt` (with
+// `<case>.<side>.leaf.rs.txt` as the file leaf.rs, where there is one),
+// each diffed, with its texts, the new side's document and the marks, for
+// the gallery page (/diff-gallery?dir=..).
+proc GalleryRoute(req: HttpRequest): HttpResponse {
+	// Names the cases among a directory's files: those with a
+	// `.old.sys.txt`, sorted.
+	func Cases(names: []string): []string = "ide_leaf.rs:gallery_cases";
+	GalleryRoute -> Session.Base(n = 0);
+	Session.Base -> ResolvePath(s = { base = this, p = Param(q = GalleryRoute.req.query, key = "dir") });
+	ResolvePath switch {
+		Ok(dir) -> Files.List(dir = dir),
+		Err(e) -> id(ApiErr(msg = e.msg))
+	};
+	Files.List -> GalleryCases(s = { dir = UnwrapR2(r = ResolvePath), names = Cases(names = this), i = 0, acc = [] });
+	GalleryCases -> id(Api(j = Obj([{ key = "ok", value = Bool(true) }, { key = "cases", value = Arr(this) }])));
+}
+
+// Diffs each case of the gallery in turn: its texts, the new side's
+// document and the marks.
+proc GalleryCases(s: { dir: string, names: []string, i: int, acc: []Json }): []Json {
+	// The leaves of a case's side: leaf.rs, if it has one.
+	func LeafMap(text: string): map[string]string = "ide_leaf.rs:leaf_map";
+	GalleryCases switch {
+		(this.s.i == this.s.names.len) -> id(this.s.acc),
+		else -> Files.ReadAll(paths = JoinAll(dir = this.s.dir, paths = [this.s.names[this.s.i] + ".old.sys.txt", this.s.names[this.s.i] + ".new.sys.txt", this.s.names[this.s.i] + ".old.leaf.rs.txt", this.s.names[this.s.i] + ".new.leaf.rs.txt"]))
+	};
+	Files.ReadAll -> DiffSources(s = {
+		old = { paths = [GalleryCases.s.names[GalleryCases.s.i] + ".sys"], srcs = [this[0]], leaves = LeafMap(text = this[2]) },
+		new = { paths = [GalleryCases.s.names[GalleryCases.s.i] + ".sys"], srcs = [this[1]], leaves = LeafMap(text = this[3]) }
+	});
+	DiffSources -> GalleryCases(s = { ..GalleryCases.s, i = GalleryCases.s.i + 1, acc = GalleryCases.s.acc + [Obj([
+		{ key = "name", value = Str(GalleryCases.s.names[GalleryCases.s.i]) },
+		{ key = "old", value = Str(Files.ReadAll[0]) },
+		{ key = "new", value = Str(Files.ReadAll[1]) },
+		{ key = "oldLeaf", value = Str(Files.ReadAll[2]) },
+		{ key = "newLeaf", value = Str(Files.ReadAll[3]) },
+		{ key = "result", value = this }
+	])] });
+}
+
+// Checks a side for a diff, or gets it kept from an earlier diff of the
+// same files.
+proc KeptSide(s: { paths: []string, srcs: []string }): DiffSide {
+	KeptSide -> Sides.Get(key = CheckKey(srcs = this.s.paths + this.s.srcs));
+	Sides.Get switch {
+		Some(side) -> id(side),
+		else -> CheckSide(s = KeptSide.s)
+	};
+	CheckSide -> Sides.Put(key = CheckKey(srcs = KeptSide.s.paths + KeptSide.s.srcs), side = this);
+	Sides.Put -> id(CheckSide);
+}

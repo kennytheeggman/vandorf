@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Outer.Outer",
               "type": 3,
               "label": "Outer",
               "sublabel": "()"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "Outer.Inner",
               "type": 1,
               "label": "Outer.Inner",
               "sig": "(): int"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "Outer.Outer|0|Outer.Inner",
           "type": 0,
           "source": [
             0,
@@ -42,6 +45,7 @@
         {
           "nodes": [
             {
+              "id": "Outer.Inner.Inner",
               "type": 3,
               "label": "Inner",
               "sublabel": "()"
@@ -51,6 +55,7 @@
         {
           "nodes": [
             {
+              "id": "Outer.Inner.A",
               "type": 0,
               "label": "A",
               "sig": "(): int"
@@ -60,6 +65,7 @@
       ],
       "edges": [
         {
+          "id": "Outer.Inner.Inner|0|Outer.Inner.A",
           "type": 0,
           "source": [
             0,

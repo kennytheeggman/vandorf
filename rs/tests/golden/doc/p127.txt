@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Tool.Tool",
               "type": 3,
               "label": "Tool",
               "sublabel": "(args: []string)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "Tool.A",
               "type": 0,
               "label": "A",
               "sig": "(args: []string): string"
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "Tool.Tool|0|Tool.A",
           "type": 0,
           "source": [
             0,

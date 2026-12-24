@@ -1,0 +1,8 @@
+// A node renamed: a removal and an addition, not a modified node.
+proc Name(n: int): int {
+	func Parse(n: int): int;
+	func Check(n: int): int;
+	Name -> Parse(n = this.n);
+	Parse -> Check(n = this);
+	Check -> id(this);
+}

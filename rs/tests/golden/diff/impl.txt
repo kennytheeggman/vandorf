@@ -1,0 +1,78 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "touched": 1
+    },
+    "nodes": {
+      "added": 0,
+      "modified": 0,
+      "removed": 0
+    },
+    "edges": {
+      "added": 0,
+      "removed": 0
+    },
+    "outside": 1
+  },
+  "procs": {
+    "Twice": {
+      "status": "touched",
+      "changes": [
+        {
+          "kind": "badge",
+          "mark": "changed",
+          "id": "Double",
+          "text": "~ implementation of Double"
+        }
+      ],
+      "badges": [
+        {
+          "id": "Double",
+          "kind": "impl",
+          "text": "~ implementation of Double",
+          "impls": [
+            "leaf.rs:double"
+          ]
+        }
+      ]
+    }
+  },
+  "outside": [
+    {
+      "kind": "impl",
+      "name": "leaf.rs:double",
+      "mark": "changed",
+      "text": [
+        "@@ -1,4 +1,4 @@",
+        "-/// Doubles.",
+        "+/// Doubles, saturating.",
+        " pub fn double(x: i64) -> Result<i64, String> {",
+        "-    Ok(x * 2)",
+        "+    Ok(x.saturating_mul(2))",
+        " }"
+      ],
+      "func": "Double"
+    }
+  ],
+  "changes": [
+    {
+      "kind": "badge",
+      "mark": "changed",
+      "id": "Double",
+      "text": "~ implementation of Double",
+      "proc": "Twice"
+    },
+    {
+      "kind": "outside",
+      "mark": "changed",
+      "outside": 0,
+      "text": "~ impl leaf.rs:double"
+    }
+  ]
+}

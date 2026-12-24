@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "()"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.S",
               "type": 0,
               "label": "S",
               "sig": "(): map[string]{ x: int }"
@@ -23,6 +25,7 @@
         {
           "nodes": [
             {
+              "id": "P.T",
               "type": 0,
               "label": "T",
               "sig": "(k: string, x: int): int"
@@ -32,6 +35,7 @@
         {
           "nodes": [
             {
+              "id": "P.C",
               "type": 0,
               "label": "C",
               "sig": "(l: []int): int"
@@ -41,6 +45,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.S",
           "type": 0,
           "source": [
             0,
@@ -54,6 +59,7 @@
           "call": "S()"
         },
         {
+          "id": "P.S|2|P.T",
           "type": 2,
           "source": [
             1,
@@ -68,6 +74,7 @@
           "args": "k = this, x = S[this].x"
         },
         {
+          "id": "P.T|4|P.C",
           "type": 4,
           "source": [
             2,

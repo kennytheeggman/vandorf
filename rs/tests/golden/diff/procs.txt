@@ -1,0 +1,258 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "added": 2,
+      "changed": 2,
+      "removed": 2
+    },
+    "nodes": {
+      "added": 2,
+      "modified": 0,
+      "removed": 1
+    },
+    "edges": {
+      "added": 2,
+      "removed": 0
+    },
+    "outside": 2
+  },
+  "procs": {
+    "Assist": {
+      "status": "added",
+      "nodes": {
+        "Assist.Assist": {
+          "mark": "added"
+        },
+        "Assist.Go": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Assist.Assist|0|Assist.Go": {
+          "mark": "added"
+        }
+      },
+      "near": [],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "proc",
+          "mark": "added",
+          "id": "Assist.Assist",
+          "text": "+ Assist"
+        }
+      ]
+    },
+    "Fresh": {
+      "status": "added",
+      "nodes": {
+        "Fresh.Fresh": {
+          "mark": "added"
+        },
+        "Fresh.Go": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Fresh.Fresh|0|Fresh.Go": {
+          "mark": "added"
+        }
+      },
+      "near": [],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "proc",
+          "mark": "added",
+          "id": "Fresh.Fresh",
+          "text": "+ Fresh"
+        }
+      ]
+    },
+    "Helper": {
+      "status": "removed",
+      "nodes": 2,
+      "text": [
+        "@@ -1,4 +1,0 @@",
+        "-proc Helper(n: int): int {",
+        "-\tfunc Go(n: int): int;",
+        "-\tHelper -> Go(n = this.n);",
+        "-}"
+      ]
+    },
+    "Main": {
+      "status": "changed",
+      "nodes": {
+        "Assist": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Main.Main|0|Assist": {
+          "mark": "added"
+        }
+      },
+      "near": [
+        "Main.Main"
+      ],
+      "removed": [],
+      "tombstones": [
+        {
+          "anchor": "Main.Main",
+          "text": "−1 node",
+          "nodes": [
+            {
+              "id": "Helper",
+              "type": 1,
+              "label": "Helper",
+              "sig": "(n: int): int"
+            }
+          ],
+          "edges": []
+        }
+      ],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "tombstone",
+          "mark": "removed",
+          "id": "Main.Main",
+          "text": "−1 node"
+        },
+        {
+          "kind": "node",
+          "mark": "added",
+          "id": "Assist",
+          "text": "+ Assist"
+        }
+      ]
+    },
+    "Old": {
+      "status": "removed",
+      "nodes": 2,
+      "text": [
+        "@@ -1,4 +1,0 @@",
+        "-proc Old(n: int): int {",
+        "-\tfunc Go(n: int): int;",
+        "-\tOld -> Go(n = this.n);",
+        "-}"
+      ]
+    },
+    "Outer.Inner": {
+      "status": "changed",
+      "nodes": {
+        "Outer.Inner.Then": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Outer.Inner.Go|0|Outer.Inner.Then": {
+          "mark": "added"
+        }
+      },
+      "near": [
+        "Outer.Inner.Go"
+      ],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "added",
+          "id": "Outer.Inner.Then",
+          "text": "+ Then"
+        }
+      ]
+    }
+  },
+  "outside": [
+    {
+      "kind": "proc",
+      "name": "Helper",
+      "mark": "removed",
+      "text": [
+        "@@ -1,4 +1,0 @@",
+        "-proc Helper(n: int): int {",
+        "-\tfunc Go(n: int): int;",
+        "-\tHelper -> Go(n = this.n);",
+        "-}"
+      ],
+      "proc": "Helper"
+    },
+    {
+      "kind": "proc",
+      "name": "Old",
+      "mark": "removed",
+      "text": [
+        "@@ -1,4 +1,0 @@",
+        "-proc Old(n: int): int {",
+        "-\tfunc Go(n: int): int;",
+        "-\tOld -> Go(n = this.n);",
+        "-}"
+      ],
+      "proc": "Old"
+    }
+  ],
+  "changes": [
+    {
+      "kind": "tombstone",
+      "mark": "removed",
+      "id": "Main.Main",
+      "text": "−1 node",
+      "proc": "Main"
+    },
+    {
+      "kind": "node",
+      "mark": "added",
+      "id": "Assist",
+      "text": "+ Assist",
+      "proc": "Main"
+    },
+    {
+      "kind": "proc",
+      "mark": "added",
+      "id": "Assist.Assist",
+      "text": "+ Assist",
+      "proc": "Assist"
+    },
+    {
+      "kind": "node",
+      "mark": "added",
+      "id": "Outer.Inner.Then",
+      "text": "+ Then",
+      "proc": "Outer.Inner"
+    },
+    {
+      "kind": "proc",
+      "mark": "added",
+      "id": "Fresh.Fresh",
+      "text": "+ Fresh",
+      "proc": "Fresh"
+    },
+    {
+      "kind": "outside",
+      "mark": "removed",
+      "outside": 0,
+      "text": "− proc Helper",
+      "proc": "Helper"
+    },
+    {
+      "kind": "outside",
+      "mark": "removed",
+      "outside": 1,
+      "text": "− proc Old",
+      "proc": "Old"
+    }
+  ]
+}

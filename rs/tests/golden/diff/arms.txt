@@ -1,0 +1,119 @@
+{
+  "old": {
+    "checks": true
+  },
+  "new": {
+    "checks": true
+  },
+  "counts": {
+    "procs": {
+      "changed": 1
+    },
+    "nodes": {
+      "added": 1,
+      "modified": 2,
+      "removed": 0
+    },
+    "edges": {
+      "added": 1,
+      "removed": 0
+    },
+    "outside": 0
+  },
+  "procs": {
+    "Area": {
+      "status": "changed",
+      "nodes": {
+        "Area.Get": {
+          "mark": "modified",
+          "was": {
+            "arms": [
+              "Circle(r)"
+            ]
+          }
+        },
+        "Area.Get→id": {
+          "mark": "modified",
+          "was": {
+            "args": [
+              {
+                "from": "Get",
+                "args": "0"
+              }
+            ]
+          }
+        },
+        "Area.Get→id#2": {
+          "mark": "added"
+        }
+      },
+      "edges": {
+        "Area.Get|1|Area.Get→id": {
+          "mark": "changed",
+          "was": {
+            "args": "0"
+          }
+        },
+        "Area.Get|1|Area.Get→id#2": {
+          "mark": "added"
+        },
+        "Area.Get|1|Area.Round": {
+          "mark": "changed",
+          "was": {
+            "label": "Circle(r)"
+          }
+        }
+      },
+      "near": [
+        "Area.Round"
+      ],
+      "removed": [],
+      "tombstones": [],
+      "regions": {},
+      "changes": [
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Area.Get",
+          "text": "~ Get"
+        },
+        {
+          "kind": "node",
+          "mark": "modified",
+          "id": "Area.Get→id",
+          "text": "~ id"
+        },
+        {
+          "kind": "node",
+          "mark": "added",
+          "id": "Area.Get→id#2",
+          "text": "+ id"
+        }
+      ]
+    }
+  },
+  "outside": [],
+  "changes": [
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Area.Get",
+      "text": "~ Get",
+      "proc": "Area"
+    },
+    {
+      "kind": "node",
+      "mark": "modified",
+      "id": "Area.Get→id",
+      "text": "~ id",
+      "proc": "Area"
+    },
+    {
+      "kind": "node",
+      "mark": "added",
+      "id": "Area.Get→id#2",
+      "text": "+ id",
+      "proc": "Area"
+    }
+  ]
+}

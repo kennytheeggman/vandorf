@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Count.Count",
               "type": 3,
               "label": "Count",
               "sublabel": "(n: int, acc: int)",
@@ -15,6 +16,7 @@
         {
           "nodes": [
             {
+              "id": "Count.Count→id",
               "type": 0,
               "label": "id"
             }
@@ -23,6 +25,7 @@
       ],
       "edges": [
         {
+          "id": "Count.Count|1|Count.Count→id",
           "type": 1,
           "source": [
             0,
@@ -38,6 +41,7 @@
           "args": "this.acc"
         },
         {
+          "id": "Count.Count|1|Count.Count",
           "type": 1,
           "source": [
             0,
@@ -59,6 +63,7 @@
         {
           "nodes": [
             {
+              "id": "Fib.Fib",
               "type": 3,
               "label": "Fib",
               "sublabel": "(n: int)"
@@ -68,10 +73,12 @@
         {
           "nodes": [
             {
+              "id": "Fib.Fib→id",
               "type": 0,
               "label": "id"
             },
             {
+              "id": "Fib.A",
               "type": 1,
               "label": "A",
               "sublabel": "instance of Fib",
@@ -82,6 +89,7 @@
         {
           "nodes": [
             {
+              "id": "Fib.B",
               "type": 1,
               "label": "B",
               "sublabel": "instance of Fib",
@@ -92,6 +100,7 @@
         {
           "nodes": [
             {
+              "id": "Fib.Add",
               "type": 0,
               "label": "Add",
               "sig": "(a: int, b: int): int"
@@ -101,6 +110,7 @@
       ],
       "edges": [
         {
+          "id": "Fib.Fib|1|Fib.Fib→id",
           "type": 1,
           "source": [
             0,
@@ -116,6 +126,7 @@
           "args": "this.n"
         },
         {
+          "id": "Fib.Fib|1|Fib.A",
           "type": 1,
           "source": [
             0,
@@ -131,6 +142,7 @@
           "args": "n = this.n - 1"
         },
         {
+          "id": "Fib.A|0|Fib.B",
           "type": 0,
           "source": [
             1,
@@ -145,6 +157,7 @@
           "args": "n = Fib.n - 2"
         },
         {
+          "id": "Fib.B|0|Fib.Add",
           "type": 0,
           "source": [
             2,

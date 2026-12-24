@@ -226,3 +226,135 @@ fn lists_the_files_that_arent_sys() {
     assert!(others.contains(&"Cargo.toml") && others.contains(&"src/lib.rs") && others.contains(&"tests/ide.rs"), "{others:?}");
     assert!(!others.iter().any(|p| p.starts_with("target/") || p.ends_with(".sys")), "{others:?}");
 }
+
+#[test]
+fn names_the_base_a_diff_compares_with() {
+    // A revision resolves to its commit; one that could be read as an
+    // option is no revision, so there's no base.
+    let head = req("GET", "/api/base", &[("rev", "HEAD")], &[], "");
+    assert_eq!(head.status, 200);
+    let base = head.body.split(r#""base":""#).nth(1).and_then(|r| r.split('"').next()).unwrap_or("");
+    assert!(base.len() == 40 && base.bytes().all(|b| b.is_ascii_hexdigit()), "{}", head.body);
+    let opt = req("GET", "/api/base", &[("rev", "--all")], &[], "");
+    assert!(opt.body.contains(r#""base":"""#), "{}", opt.body);
+    let d = req("POST", "/api/diff", &[], &[], r#"{"path": "x.sys", "source": "", "base": "--all"}"#);
+    assert!(d.body.contains(r#""nobase":true"#) && d.body.contains(r#""ok":false"#), "{}", d.body);
+    assert!(req("POST", "/api/diff", &[], &[], "{}").body.contains(r#"provide \"path\""#));
+}
+
+/// Each change outside the diagrams says where the IDE opens it: a type at
+/// its declaration in the new text, a removed one where it was.
+#[test]
+fn places_a_diffs_changes_outside_the_diagrams() {
+    // A file outside a project, diffed alone against its commit.
+    let path = "tests/corpus/diff/types.new.sys.txt";
+    let old = std::fs::read_to_string(path).unwrap();
+    let gone = old.lines().position(|l| l.starts_with("type Ids")).unwrap();
+    let mut lines: Vec<&str> = old.lines().filter(|l| !l.starts_with("type Ids") && !l.starts_with("proc P(")).collect();
+    lines.truncate(gone + 2);
+    lines.extend(["", "// Added.", "type Added = int;"]);
+    let body = serde_json::json!({ "path": path, "source": lines.join("\n"), "base": "HEAD" }).to_string();
+    let d: serde_json::Value = serde_json::from_str(&req("POST", "/api/diff", &[], &[], &body).body).unwrap();
+    let at = |name: &str| {
+        let all = d["diff"]["outside"].as_array().unwrap_or_else(|| panic!("{d}"));
+        let o = all.iter().find(|o| o["name"] == name).unwrap_or_else(|| panic!("{name}: {d}"));
+        assert_eq!(o["at"]["path"], "types.new.sys.txt", "{o}");
+        o["at"]["line"].as_u64().unwrap() as usize
+    };
+    assert_eq!(at("Ids"), gone);
+    assert_eq!(at("Added"), lines.len() - 1);
+}
+
+#[test]
+fn reads_a_file_at_the_base() {
+    // The source directory is this repository's rs/, so HEAD's files there
+    // are the base's.
+    let get = |path: &str| {
+        let r = req("GET", "/api/base/file", &[("path", path), ("rev", "HEAD")], &[], "");
+        (r.status, serde_json::from_str::<serde_json::Value>(&r.body).unwrap())
+    };
+    let git = std::process::Command::new("git").args(["show", "HEAD:./src/lib.rs"]).output().unwrap();
+    let (status, old) = get("src/lib.rs");
+    assert_eq!(status, 200);
+    assert!(old["ok"] == true && old["exists"] == true && old["here"] == true, "{old}");
+    assert_eq!(old["source"].as_str().unwrap().as_bytes(), git.stdout);
+    // One added since: in the working tree, not at the base.
+    let (dir, rel) = workspace("ide-base-file");
+    std::fs::write(dir.join("new.txt"), "a\n").unwrap();
+    let (_, new) = get(&format!("{rel}/new.txt"));
+    assert!(new["ok"] == true && new["exists"] == false && new["here"] == true && new["source"] == "", "{new}");
+    // In neither.
+    let (_, none) = get("src/no-such-file.rs");
+    assert!(none["ok"] == true && none["exists"] == false && none["here"] == false, "{none}");
+    // Nothing outside the source directory, though it's in the repository,
+    // there now or not.
+    for out in ["../vandorf.toml", "../no-such-file", "src/../../vandorf.toml", "/etc/no-such-file"] {
+        assert_eq!(get(out).0, 400, "{out}");
+    }
+    assert!(req("GET", "/api/base/file", &[], &[], "").body.contains("missing ?path="));
+    let opt = req("GET", "/api/base/file", &[("path", "src/lib.rs"), ("rev", "--all")], &[], "");
+    assert!(opt.body.contains(r#""nobase":true"#), "{}", opt.body);
+}
+
+#[test]
+fn lists_the_files_changed_since_the_base() {
+    let (dir, _) = workspace("ide-base-changes");
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(ok.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+    };
+    let write = |p: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(p).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(p), text).unwrap();
+    };
+    git(&["init", "-q"]);
+    for p in ["in/same.txt", "in/committed.rs", "in/edited.md", "in/gone.txt", "in/untracked.txt", "out.txt"] {
+        write(p, "a\n");
+    }
+    write(".gitignore", "*.log\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    git(&["tag", "base"]);
+    // Committed since, edited, deleted, new, no longer tracked, ignored; and
+    // one outside the directory.
+    write("in/committed.rs", "b\n");
+    git(&["commit", "-qam", "more"]);
+    write("in/edited.md", "b\n");
+    write("in/new \u{e9}.txt", "b\n");
+    write("in/x.log", "b\n");
+    write("out.txt", "b\n");
+    std::fs::remove_file(dir.join("in/gone.txt")).unwrap();
+    git(&["rm", "-q", "--cached", "in/untracked.txt"]);
+    // An IDE of its own there: this one serves the crate's directory.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let addr = format!("127.0.0.1:{port}");
+    let mut ide = std::process::Command::new(env!("CARGO_BIN_EXE_ide")).args(["--addr", &addr]).current_dir(dir.join("in")).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let mut res = String::new();
+    for _ in 0..100 {
+        use std::io::{Read, Write};
+        if let Ok(mut c) = std::net::TcpStream::connect(&addr) {
+            write!(c, "GET /api/base/changes?rev=base HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").unwrap();
+            let _ = c.read_to_string(&mut res);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = ide.kill();
+    let _ = ide.wait();
+    let json: serde_json::Value = serde_json::from_str(res.split_once("\r\n\r\n").unwrap_or_default().1).unwrap_or_else(|e| panic!("{e}: {res}"));
+    let want = [("committed.rs", "changed"), ("edited.md", "changed"), ("gone.txt", "deleted"), ("new \u{e9}.txt", "added"), ("untracked.txt", "changed")];
+    assert_eq!(json["files"], serde_json::json!(want.map(|(path, status)| serde_json::json!({ "path": path, "status": status }))));
+    // The route, on this repository.
+    let r = req("GET", "/api/base/changes", &[("rev", "HEAD")], &[], "");
+    assert!(r.status == 200 && r.body.contains(r#""files":["#), "{}", r.body);
+}
+
+#[test]
+fn diffs_the_gallerys_pairs() {
+    let g = req("GET", "/api/diff/gallery", &[("dir", "tests/corpus/diff")], &[], "");
+    assert_eq!(g.status, 200);
+    let cases = std::fs::read_dir("tests/corpus/diff").unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".old.sys.txt")).count();
+    assert!(cases > 0 && g.body.matches(r#""name":"#).count() >= cases, "{}", &g.body[..200.min(g.body.len())]);
+    assert!(g.body.contains(r#""name":"rewire""#) && g.body.contains(r#""diff":{"#), "{}", &g.body[..200.min(g.body.len())]);
+    assert_eq!(req("GET", "/api/diff/gallery", &[("dir", "../..")], &[], "").status, 400);
+}

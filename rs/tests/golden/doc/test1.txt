@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "Bar.Bar",
               "type": 3,
               "label": "Bar",
               "sublabel": "(a: int, b: string)"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "Bar.Start",
               "type": 0,
               "label": "Start",
               "sig": "(a: int, b: string): string"
@@ -23,6 +25,7 @@
         {
           "nodes": [
             {
+              "id": "Bar.Loop",
               "type": 0,
               "label": "Loop",
               "sig": "(s: string): int"
@@ -32,6 +35,7 @@
         {
           "nodes": [
             {
+              "id": "ForEach",
               "type": 1,
               "label": "ForEach",
               "sig": "(i: int): int"
@@ -41,11 +45,13 @@
         {
           "nodes": [
             {
+              "id": "Bar.Branch1",
               "type": 0,
               "label": "Branch1",
               "sig": "(i: int): string"
             },
             {
+              "id": "Bar.Branch2Begin",
               "type": 0,
               "label": "Branch2Begin",
               "sig": "(i: int): string"
@@ -55,6 +61,7 @@
         {
           "nodes": [
             {
+              "id": "Foo.Call",
               "type": 0,
               "label": "Foo.Call",
               "interface": "Foo",
@@ -65,6 +72,7 @@
         {
           "nodes": [
             {
+              "id": "Bar.Branch2End",
               "type": 0,
               "label": "Branch2End",
               "sig": "(i: int): void"
@@ -74,6 +82,7 @@
         {
           "nodes": [
             {
+              "id": "Bar.End",
               "type": 0,
               "label": "End",
               "sig": "(r: enum { I(string), S, B({ i: int }) }): string"
@@ -83,6 +92,7 @@
       ],
       "edges": [
         {
+          "id": "Bar.Bar|0|Bar.Start",
           "type": 0,
           "source": [
             0,
@@ -97,6 +107,7 @@
           "args": "a = this.a, b = this.b"
         },
         {
+          "id": "Bar.Start|0|Bar.Loop",
           "type": 0,
           "source": [
             1,
@@ -111,6 +122,7 @@
           "args": "s = this"
         },
         {
+          "id": "Bar.Loop|1|Bar.Loop",
           "type": 1,
           "source": [
             2,
@@ -126,6 +138,7 @@
           "args": "s = Start"
         },
         {
+          "id": "Bar.Loop|1|ForEach",
           "type": 1,
           "source": [
             2,
@@ -141,6 +154,7 @@
           "args": "i = this"
         },
         {
+          "id": "ForEach|1|Bar.Branch1",
           "type": 1,
           "source": [
             3,
@@ -156,6 +170,7 @@
           "args": "i = this"
         },
         {
+          "id": "ForEach|1|Bar.Branch2Begin",
           "type": 1,
           "source": [
             3,
@@ -171,6 +186,7 @@
           "args": "i = this"
         },
         {
+          "id": "Bar.Branch1|0|Bar.End",
           "type": 0,
           "source": [
             4,
@@ -185,6 +201,7 @@
           "args": "r = I(this)"
         },
         {
+          "id": "Bar.Branch2Begin|0|Foo.Call",
           "type": 0,
           "source": [
             4,
@@ -199,6 +216,7 @@
           "args": "s = this"
         },
         {
+          "id": "Foo.Call|0|Bar.Branch2End",
           "type": 0,
           "source": [
             5,
@@ -213,6 +231,7 @@
           "args": "i = this"
         },
         {
+          "id": "Bar.Branch2End|0|Bar.End",
           "type": 0,
           "source": [
             6,
@@ -233,6 +252,7 @@
         {
           "nodes": [
             {
+              "id": "ForEach.ForEach",
               "type": 3,
               "label": "ForEach",
               "sublabel": "(i: int)"
@@ -242,6 +262,7 @@
         {
           "nodes": [
             {
+              "id": "ForEach.Start",
               "type": 0,
               "label": "Start",
               "sig": "(i: int): { l: []int, s: string }"
@@ -251,6 +272,7 @@
         {
           "nodes": [
             {
+              "id": "ForEach.Process",
               "type": 0,
               "label": "Process",
               "sig": "(i: int, l: []int): int"
@@ -260,6 +282,7 @@
         {
           "nodes": [
             {
+              "id": "ForEach.Collect",
               "type": 0,
               "label": "Collect",
               "sig": "(l: []int): int"
@@ -269,6 +292,7 @@
       ],
       "edges": [
         {
+          "id": "ForEach.ForEach|0|ForEach.Start",
           "type": 0,
           "source": [
             0,
@@ -283,6 +307,7 @@
           "args": "i = this.i"
         },
         {
+          "id": "ForEach.Start|2|ForEach.Process",
           "type": 2,
           "source": [
             1,
@@ -297,6 +322,7 @@
           "args": "i = this, l = Start.l"
         },
         {
+          "id": "ForEach.Process|4|ForEach.Collect",
           "type": 4,
           "source": [
             2,

@@ -43,6 +43,30 @@ h3{ font-size:13px; margin:0; font-weight:600; display:flex; align-items:center;
 .loc{ font-size:11.5px; color:var(--accent); cursor:pointer; font-weight:400 }
 .edoc{ font-size:12px; color:var(--mut); font-weight:400; margin-top:2px }
 .loc:hover{ text-decoration:underline }
+/* With the diff on (#55): an entry point whose proc changed, marked as the
+   explorer marks it. */
+:root{ --dx-add:#16a34a; --dx-mod:#d97706 }
+:root[data-theme="dark"]{ --dx-add:#4ade80; --dx-mod:#fbbf24 }
+.eref .dx{ font:700 12px/1 var(--mono) }
+/* The Diff toggle, shared with every tab; shown when there's a base. */
+#bDiff{ display:none; font:700 15px/1 var(--mono) }
+body.has-base #bDiff{ display:inline-flex }
+/* Collapse all: each entry point on a line of its own (its doc and the
+   backends' lines go); with the diff on, the unchanged ones only, dimmed,
+   so the changed ones stand out. Expand all brings it all back. */
+.otool{ display:inline-flex } body.manifest .otool{ display:none }
+body.collapsed:not(.dx-on) .edoc, body.collapsed:not(.dx-on) .detail{ display:none }
+body.collapsed.dx-on .ent.same{ opacity:.4 }
+body.collapsed.dx-on .ent.same .edoc, body.collapsed.dx-on .ent.same .detail{ display:none }
+/* A bin, collapsed: its name and its proc on one line. */
+.cards{ align-items:start }
+body.collapsed:not(.dx-on) .card.ent, body.collapsed.dx-on .card.ent.same{ display:flex; align-items:center; gap:10px }
+body.collapsed:not(.dx-on) .card.ent h3, body.collapsed.dx-on .card.ent.same h3{ margin:0 }
+body.collapsed:not(.dx-on) .card.ent .kv, body.collapsed.dx-on .card.ent.same .kv{ margin-top:0 }
+body.collapsed:not(.dx-on) .card.ent .kv > .k, body.collapsed.dx-on .card.ent.same .kv > .k{ display:none }
+#bDiff.on{ background:var(--accent); color:var(--accent-ink) }
+.eref.dx-added .dx{ color:var(--dx-add) } .eref.dx-changed .dx, .eref.dx-touched .dx, .eref.dx-unchecked .dx{ color:var(--dx-mod) }
+.eref.dx-changed .nm, .eref.dx-touched .nm, .eref.dx-unchecked .nm{ color:var(--dx-mod) } .eref.dx-added .nm{ color:var(--dx-add) }
 
 table{ border-collapse:collapse; width:100%; margin-top:8px; font-size:12.5px }
 td{ padding:5px 8px; border-top:1px solid var(--line); vertical-align:middle }
@@ -81,6 +105,9 @@ td.a{ width:1%; color:var(--mut) }
   <span class="crumb" id="crumb"></span>
   <span class="sp"></span>
   <span class="mtool mstat" id="mStat"></span>
+  <button class="icon otool" id="bExpand" title="Expand all entry points"><svg viewBox="0 0 16 16"><path d="M4 6l4-4 4 4M4 10l4 4 4-4"/></svg></button>
+  <button class="icon otool" id="bCollapse" title="Collapse all entry points (with the diff on: dim the unchanged ones)"><svg viewBox="0 0 16 16"><path d="M4 2l4 4 4-4M4 14l4-4 4 4"/></svg></button>
+  <button class="icon" id="bDiff" aria-label="Diff" title="Diff: what this node changed against its parent, as marks on the entry points and in the explorer">±</button>
   <button class="icon" id="bRefresh" title="Reload"><svg viewBox="0 0 16 16"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.3v3.4H9.8"/></svg></button>
 </div>
 <div id="main">
@@ -102,6 +129,11 @@ document.addEventListener('pointerdown', focusTab, true);
 var TOKEN = '__VANDORF_TOKEN__';
 var dir = new URLSearchParams(location.search).get('dir') || '';
 var P = null;
+// The diff (#55): on, against base, and the status of each proc that changed
+// (by qualified name), or null.
+var DX = { on: false, base: '', describe: '', procs: null, seq: 0 };
+var DX_SIGN = { added: '+', changed: '~', touched: '~', unchecked: '!' };
+var DX_TIP = { added: 'added', changed: 'its diagram changed', touched: 'a func it shows changed its implementation', unchecked: 'doesn\u2019t check on a side' };
 
 function setMode(m){
   $('mOverview').classList.toggle('on', m === 'overview'); $('mManifest').classList.toggle('on', m === 'manifest');
@@ -179,7 +211,7 @@ $('bRefresh').onclick = function(){
 function load(){
   fetch('/api/project?dir=' + encodeURIComponent(dir)).then(function(r){ return r.json(); }).then(function(p){
     if (!p.ok){ broken(p.error); return; }
-    P = p; render();
+    P = p; render(); loadDiff();
     up({ type: 'ide-status', text: 'Project ' + p.name, cls: '' });
   }).catch(function(e){ $('overview').innerHTML = '<div class="msg bad">Cannot load the project: ' + esc(e) + '</div>'; });
 }
@@ -201,15 +233,21 @@ function broken(error){
 
 function val(v, dflt){ return v != null && v !== '' ? '<code>' + esc(v) + '</code>' : '<span class="dflt">' + esc(dflt) + '</span>'; }
 function procRef(name, at){
+  var dx = DX.procs && DX.procs[name], sign = dx ? '<span class="dx" title="Changed against the base: ' + esc(DX_TIP[dx] || dx) + '">' + (DX_SIGN[dx] || '~') + '</span>' : '';
   if (!at) return '<span class="eref missing" title="No top-level proc ' + esc(name) + ' in the project"><span class="badge proc entry">P</span><span class="nm">' + esc(name) + '</span> <span class="tag">missing</span></span>';
-  return '<a class="eref" data-proc="' + esc(name) + '" data-path="' + esc(at.path) + '" title="' + esc((at.doc ? at.doc + '\n\n' : '') + 'Open the diagram (Ctrl/⌘+click: new tab)') + '">' +
-    '<span class="badge proc entry">P</span><span class="nm">' + esc(name) + '</span></a>' +
+  return '<a class="eref' + (dx ? ' dx-' + esc(dx) : '') + '" data-proc="' + esc(name) + '" data-path="' + esc(at.path) + '" title="' + esc((at.doc ? at.doc + '\n\n' : '') + 'Open the diagram (Ctrl/⌘+click: new tab)') + '">' +
+    '<span class="badge proc entry">P</span><span class="nm">' + esc(name) + '</span>' + sign + '</a>' +
     ' <span class="loc" data-path="' + esc(at.path) + '" data-line="' + at.line + '">' + esc(at.path.split('/').pop() + ':' + (at.line + 1)) + '</span>' +
     (at.doc ? '<div class="edoc">' + esc(at.doc.split('\n')[0]) + '</div>' : '');
 }
 
+// An entry point's classes: ent, and same with the diff on if its proc
+// didn't change.
+function ent(name){ return 'ent' + (DX.procs && !DX.procs[name] ? ' same' : ''); }
+function detail(k, v){ return '<span class="k detail">' + k + '</span><span class="detail">' + v + '</span>'; }
 function render(){
   var p = P, h = [];
+  document.body.classList.toggle('dx-on', !!DX.procs);
   $('crumb').textContent = p.manifest;
   showManifest(p.text);
   h.push('<div class="wrap">');
@@ -226,11 +264,11 @@ function render(){
   if (p.bins.length){
     h.push('<div class="cards">');
     p.bins.forEach(function(b){
-      h.push('<div class="card"><h3><span class="tag">bin</span>' + esc(b.name) + '</h3>' +
+      h.push('<div class="card ' + ent(b.entry) + '"><h3><span class="tag">bin</span>' + esc(b.name) + '</h3>' +
         '<div class="kv"><span class="k">runs</span><span>' + procRef(b.entry, b.at) + '</span>' +
-        (b.go ? '<span class="k">Go</span><span><code>' + esc(b.go) + '</code></span>' : '') +
-        (b.rust ? '<span class="k">Rust</span><span><code>src/' + esc(b.rust) + '</code></span>' : '') +
-        (!b.go && !b.rust ? '<span class="k">built</span><span class="dflt">no backend configured</span>' : '') +
+        (b.go ? detail('Go', '<code>' + esc(b.go) + '</code>') : '') +
+        (b.rust ? detail('Rust', '<code>src/' + esc(b.rust) + '</code>') : '') +
+        (!b.go && !b.rust ? '<span class="k detail">built</span><span class="dflt detail">no backend configured</span>' : '') +
         '</div></div>');
     });
     h.push('</div>');
@@ -241,21 +279,21 @@ function render(){
       '<div class="kv">' +
       // How the command line starts it: the executable serves, on --addr
       // if given; with a cli, a command (not a flag) runs that proc instead.
-      '<span class="k">command</span><span><code title="Serves on ' + esc(s.addr) + ' unless given --addr">' +
+      '<span class="k detail">command</span><span class="detail"><code title="Serves on ' + esc(s.addr) + ' unless given --addr">' +
         esc(s.exe) + ' [--addr host:port]</code></span>' +
-      (s.cli ? '<span class="k">commands</span><span><code title="A first argument that is a command, -h or --help runs the proc instead of serving">' +
+      (s.cli ? '<span class="k ' + ent(s.cli) + '">commands</span><span class="' + ent(s.cli) + '"><code title="A first argument that is a command, -h or --help runs the proc instead of serving">' +
         esc(s.exe) + ' &lt;command&gt; [args&hellip;]</code> &rarr; ' + procRef(s.cli, s.cli_at) + '</span>' : '') +
-      (s.go ? '<span class="k">Go</span><span><code>' + esc(s.go) + '</code></span>' : '') +
-      (s.rust ? '<span class="k">Rust</span><span><code>src/' + esc(s.rust) + '</code></span>' : '') +
-      (!s.go && !s.rust ? '<span class="k">built</span><span class="dflt">no backend configured</span>' : '') +
+      (s.go ? detail('Go', '<code>' + esc(s.go) + '</code>') : '') +
+      (s.rust ? detail('Rust', '<code>src/' + esc(s.rust) + '</code>') : '') +
+      (!s.go && !s.rust ? '<span class="k detail">built</span><span class="dflt detail">no backend configured</span>' : '') +
       '</div>');
     var rows = s.routes.map(function(r){
-      return '<tr><td class="m"><span class="method ' + esc(r.method) + '">' + esc(r.method || '*') + '</span></td>' +
+      return '<tr class="' + ent(r.proc) + '"><td class="m"><span class="method ' + esc(r.method) + '">' + esc(r.method || '*') + '</span></td>' +
         '<td class="p">' + esc(r.path) + '</td><td class="a">→</td><td>' + procRef(r.proc, r.at) +
         (r.raw ? ' <span class="tag" title="The proc takes the request and returns the response">raw</span>'
                : ' <span class="tag" title="Parameters and result as JSON">json</span>') + '</td></tr>';
     }).concat(s.statics.map(function(f){
-      return '<tr><td class="m"><span class="method GET">GET</span></td><td class="p">' + esc(f.path) + '</td><td class="a">→</td>' +
+      return '<tr class="ent' + (DX.procs ? ' same' : '') + '"><td class="m"><span class="method GET">GET</span></td><td class="p">' + esc(f.path) + '</td><td class="a">→</td>' +
         '<td><code>' + esc(f.file) + '</code> <span class="tag" title="Served as it is, embedded in the executable">static</span></td></tr>';
     }));
     if (rows.length) h.push('<table>' + rows.join('') + '</table>');
@@ -287,6 +325,51 @@ function render(){
   $('overview').innerHTML = h.join('');
 }
 
+// Asks for the diff of the project's working tree against the base (any of
+// its files names the project), and marks the entry points with it.
+function loadDiff(){
+  var my = ++DX.seq, file = P && P.files && P.files.filter(function(f){ return /\.sys$/.test(f); })[0];
+  document.body.classList.toggle('has-base', !!DX.base);
+  $('bDiff').classList.toggle('on', DX.on && !!DX.base);
+  if (!DX.on || !DX.base || !file){
+    if (DX.procs){ DX.procs = null; if (P && P.bins) render(); }
+    if (DX.on) up({ type: 'ide-diff', procs: null, loading: !P || !DX.base, error: P && !file ? 'no sources to diff' : null });
+    return;
+  }
+  up({ type: 'ide-diff', procs: null, loading: true });
+  fetch('/api/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: file, base: DX.base }) }).then(function(r){ return r.json(); }).then(function(res){
+    if (my !== DX.seq) return;
+    var procs = {};
+    if (res.ok && res.diff) Object.keys(res.diff.procs || {}).forEach(function(q){ procs[q] = res.diff.procs[q].status; });
+    DX.procs = res.ok ? procs : null;
+    if (P && P.bins) render();
+    announce(res);
+  }).catch(function(e){ if (my === DX.seq) up({ type: 'ide-diff', procs: null, error: 'diff failed: ' + e }); });
+}
+
+// The diff, for the explorer's marks and stepper, as a diagram's tab tells
+// it (viewer.html's announceDiff).
+function announce(res){
+  if (!res.ok || !res.diff){ up({ type: 'ide-diff', procs: null, error: res.error || 'no diff' }); return; }
+  var d = res.diff;
+  up({ type: 'ide-diff', procs: DX.procs, describe: res.describe || DX.describe || DX.base.slice(0, 10), oldChecks: !!(d.old && d.old.checks),
+    changes: d.changes || [], outside: d.outside || [] });
+}
+// Collapse all, kept across reloads; see the CSS for what it does.
+function setCollapsed(on){
+  document.body.classList.toggle('collapsed', on);
+  try { localStorage.setItem('vandorf.ide.project.collapsed', on ? '1' : '0'); } catch (e) {}
+}
+try { if (localStorage.getItem('vandorf.ide.project.collapsed') === '1') document.body.classList.add('collapsed'); } catch (e) {}
+$('bExpand').onclick = function(){ setCollapsed(false); };
+$('bCollapse').onclick = function(){ setCollapsed(true); };
+$('bDiff').onclick = function(){
+  DX.on = !DX.on;
+  up({ type: 'ide-diff-toggle', on: DX.on });
+  loadDiff();
+};
+
 $('overview').addEventListener('click', function(e){
   var a = e.target.closest('a.eref');
   if (a){ up({ type: 'ide-open', path: a.dataset.path, proc: a.dataset.proc, mode: 'diagram', newTab: e.ctrlKey || e.metaKey }); return; }
@@ -302,6 +385,9 @@ window.addEventListener('message', function(e){
   if (m.type === 'vandorf-theme') document.documentElement.setAttribute('data-theme', m.theme);
   if (m.type === 'ide-activate' && P && P.name) up({ type: 'ide-status', text: 'Project ' + P.name, cls: '' });
   if (m.type === 'ide-refresh') load();
+  if (m.type === 'ide-diff-on'){ DX.on = !!m.on; loadDiff(); }
+  if (m.type === 'ide-base'){ DX.base = m.base || ''; DX.describe = m.describe || ''; loadDiff(); }
+  if ((m.type === 'ide-activate' || m.type === 'ide-diff-ask') && P && P.bins) loadDiff();
 });
 up({ type: 'project-ready' });
 load();

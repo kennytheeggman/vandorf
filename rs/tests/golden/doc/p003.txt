@@ -5,6 +5,7 @@
         {
           "nodes": [
             {
+              "id": "P.P",
               "type": 3,
               "label": "P",
               "sublabel": "()"
@@ -14,6 +15,7 @@
         {
           "nodes": [
             {
+              "id": "P.A",
               "type": 0,
               "label": "A",
               "sig": "(): []int"
@@ -23,6 +25,7 @@
         {
           "nodes": [
             {
+              "id": "P.B",
               "type": 0,
               "label": "B",
               "sig": "(i: int): int"
@@ -32,6 +35,7 @@
         {
           "nodes": [
             {
+              "id": "P.C",
               "type": 0,
               "label": "C",
               "sig": "(i: int): int"
@@ -41,6 +45,7 @@
         {
           "nodes": [
             {
+              "id": "P.D",
               "type": 0,
               "label": "D",
               "sig": "(l: []int): int"
@@ -50,6 +55,7 @@
       ],
       "edges": [
         {
+          "id": "P.P|0|P.A",
           "type": 0,
           "source": [
             0,
@@ -63,6 +69,7 @@
           "call": "A()"
         },
         {
+          "id": "P.A|2|P.B",
           "type": 2,
           "source": [
             1,
@@ -77,6 +84,7 @@
           "args": "i = this"
         },
         {
+          "id": "P.B|3|P.C",
           "type": 3,
           "source": [
             2,
@@ -91,6 +99,7 @@
           "args": "i = this"
         },
         {
+          "id": "P.C|4|P.D",
           "type": 4,
           "source": [
             3,

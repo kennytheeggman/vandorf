@@ -43,6 +43,37 @@ interface Files {
 	// leaves out hidden directories, target and node_modules; it doesn't follow
 	// a symlink to a directory.
 	func WalkOther(base: string): []string = "ide_io.rs:walk_other";
+	// Lists the names of the files in dir, sorted; none if it isn't a
+	// directory.
+	func List(dir: string): []string = "ide_io.rs:list_dir";
+	// Reads each of the files at paths; "" for one that can't be read.
+	func ReadAll(paths: []string): []string = "ide_io.rs:read_all";
+}
+
+// A file that differs from the base. status: "added", "changed" or
+// "deleted".
+type FileChange = { path: string, status: string };
+
+// The git repository the IDE's files are in, for diffs (#55): a worktree's
+// base, and files at a commit. Each runs git in dir.
+interface Git {
+	// Finds the commit refs/worktree/base names in dir's worktree: what grove
+	// sets an idea's, or a viewed pull request's, parent to; "" if it isn't
+	// set, or dir isn't in a git worktree.
+	func Base(dir: string): string = "ide_io.rs:git_base";
+	// Finds the commit rev names, as its full id; "" if it names none.
+	func Resolve(dir: string, rev: string): string = "ide_io.rs:git_resolve";
+	// Describes a commit in a line: its short id and subject.
+	func Describe(dir: string, rev: string): string = "ide_io.rs:git_describe";
+	// Lists the files under dir at commit rev, relative to dir, sorted.
+	func Files(dir: string, rev: string): []string = "ide_io.rs:git_files";
+	// Lists the files under dir that differ between commit rev and the
+	// working tree, untracked ones too (not ignored ones), relative to dir,
+	// sorted. A rename is a deletion and an addition.
+	func Changed(dir: string, rev: string): []FileChange = "ide_io.rs:git_changed";
+	// Reads each of the files at paths, relative to dir, at commit rev; ""
+	// for one that isn't there.
+	func ShowAll(dir: string, rev: string, paths: []string): []string = "ide_io.rs:git_show_all";
 }
 
 interface Term {
@@ -86,6 +117,18 @@ interface Checks {
 	// Keeps a check, dropping the least recently used past eight, and wakes the
 	// requests waiting for it.
 	func Put(key: string, c: UnitCheck): bool = "ide_io.rs:check_put";
+}
+
+// A side of a diff, checked, if one is kept.
+type MaybeSide = enum { None, Some(DiffSide) };
+
+// Sides of diffs kept by the sources they were checked from, so a diff
+// against a base that hasn't moved checks the base once.
+interface Sides {
+	// Gets the side kept for key, if there is one.
+	func Get(key: string): MaybeSide = "ide_io.rs:side_get";
+	// Keeps a side, dropping the least recently used past four.
+	func Put(key: string, side: DiffSide): bool = "ide_io.rs:side_put";
 }
 
 // Parses a file, returning a failure as a value, its message and where it
