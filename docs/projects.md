@@ -111,7 +111,7 @@ Each backend emits two artifacts:
 - **types**: a named type for every struct and enum shape. Structurally equal
   types share one name, taken from their typedef or from where the shape
   first appears (e.g. `ForEachStartOut`, `MainStartOut`). Depends on
-  nothing.
+  nothing but the files of the program's [native types](native-types.md).
 - **code**: one state machine per proc. Depends on the types and the
   implementations.
 
@@ -151,7 +151,9 @@ func Start(i: int): { l: []int, s: string } = go: "../go/app/impl.go:Range", rus
 Paths are relative to the `.sys` file naming them; each backend resolves
 them against its output directory.
 
-- **Go**: a file in the code package is called directly; one elsewhere is
+- **Go**: the module needs `go 1.22` or later in its `go.mod`. With an older
+  one, generated code compiles, but the branches of a `spawn` mix up their
+  arguments. A file in the code package is called directly; one elsewhere is
   imported (its path from `go.mod`, or `module`).
   `func Range(ctx context.Context, i int) (types.ForEachStartOut, error)`;
   void funcs return just `error`.
@@ -198,6 +200,11 @@ error: Read is implemented by fn read in rs/src/impls.rs, whose signature doesn'
   = found: fn read(path: Str) -> Result<Str, String>
 ```
 
+A [native type](native-types.md) may be written as itself or by its typedef's
+name (`*sql.DB` or `types.Conn`), and a Rust parameter of one is `&T`. Its own
+reference is checked too: a missing file or type is a warning, and so is having
+none for a language, where generated code gets a placeholder.
+
 Each mismatch is an error, and the build stops with all of a language's.
 So a func's declaration, its signature and its doc, is a complete spec of
 its implementation: whoever writes it can work from that alone, and
@@ -209,7 +216,8 @@ A bin (`[bin.<name>]`) runs a top-level proc, `Main` by default (an error if
 there is none). Its parameters are either `int`, `float`, `bool` or
 `string`, taken from the command line in declared order (`usage: demo <a:
 int> <b: string>`), or a single `[]string`, which gets the arguments as they
-are. The result is printed.
+are. The result is printed. It can't be or hold a
+[native type](native-types.md), and neither can the parameters.
 
 - **Go**: a `package main` importing the code package
   (`<go.out>/../cmd/<name>`).
@@ -235,6 +243,7 @@ only the request and the result cross as JSON.
   `{"Tag": payload}`.
 - Results are 200 and JSON. A request that doesn't decode is a 400, a proc
   that fails a 500, both with `{"error": ".."}`.
+- Neither can be or hold a [native type](native-types.md), except in `ctx`.
 
 **Raw routes** (`raw`) hand the proc the request and send back what it
 returns, for anything that isn't JSON in and out. The proc takes one
@@ -250,8 +259,9 @@ manifest, embedded in the executable.
 parameters, once before it listens; if it fails, the server exits without
 listening. Its result is the server's context: every route and raw proc must
 take a parameter `ctx` of exactly its type, which the server fills (a
-request's `ctx` is ignored). The context is read-only; state that changes
-between requests belongs behind an interface.
+request's `ctx` is ignored). Each request gets a copy, so state that changes
+between requests belongs in a [native type](native-types.md) that's a handle,
+such as a connection pool, or behind an interface.
 
 **Commands**: a server with `cli` is a command line too. When its first
 argument is a command rather than a flag (or is `-h` or `--help`), it runs

@@ -284,6 +284,19 @@ goes: `func F(): R<[]Tok>`.
 - Write `> =`, not `>=`, before an `=`.
 - Funcs and procs aren't generic.
 
+### Native types
+
+`type Queue = go: "../go/queue/queue.go:chan int", rust: "../rs/src/queue.rs:Queue";`
+names a type written in each language, as a func names its implementations.
+It can go wherever an ordinary value can, except in a map's keys, but only
+funcs look inside it: it has no literals, fields or operators.
+
+vandorf copies one whenever it passes it on, the way the language copies that
+type, and adds nothing. So name a handle, such as a Go channel or pointer, or a
+Rust type around an `Arc`, unless the value never changes. See
+[Native types](native-types.md) for what vandorf promises, what's up to you,
+and a complete example.
+
 ## Values and expressions
 
 Arguments, conditions and `id(..)` take expressions:

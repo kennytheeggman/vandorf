@@ -1,7 +1,5 @@
 # Native types
 
-> **Not built yet.** This is the agreed contract.
-
 A native type is a typedef that names a type written in each backend's
 language, the way a func names its implementations:
 
@@ -136,7 +134,9 @@ func Count(ctx context.Context, conn *sql.DB, table string) (int, error)
   protects nothing.
 - **A type of your own needs a package that doesn't import the generated
   types.** They import your type's package, and Go doesn't allow a cycle. The
-  leaves can live elsewhere, and vcc's error explains this. It doesn't concern
+  leaves can live elsewhere, and vcc's error explains this. vcc looks in the
+  files your references name; an import in another file of the package gives
+  Go's own error, `import cycle not allowed`. None of this concerns
   built-in and library types, such as `chan int`.
 - **When another branch fails, `ctx` is cancelled.** A leaf that waits must
   watch `ctx.Done()`. A detached branch's `ctx` isn't cancelled.
