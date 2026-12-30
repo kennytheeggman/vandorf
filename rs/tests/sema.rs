@@ -300,6 +300,39 @@ const TYPEDEF_CASES: &[&str] = &[
     "type M<K> = { m: map[K]int }; type A = M<float>;",
     "type Id<T> = T; type A = Id<Id<int>>; type B = Id<A>;",
     "type T = enum { Leaf(int), Node({ kids: []T, m: map[string]T }) };",
+    // Native types: named by the typedef, never looked inside.
+    "type Q = go: \"q.go:chan int\", rust: \"q.rs:Q\"; type P = Q; type S = { q: Q, ps: []P }; type R<T> = { x: T }; type X = R<Q>; type Y = R<[]P>;",
+    "type Q = go: \"q.go:chan int\", go: \"q.go:chan bool\";",
+    "type Q<T> = go: \"q.go:chan T\"; type A = Q<int>;",
+    "type Q = go: \"q.go:chan int\"; type M = map[Q]int;",
+    "type Q = go: \"q.go:chan int\"; type Q = int;",
+    "type Q = go: \"q.go:chan int\"; type A = Q<int>;",
+];
+
+/// What a native type refuses: edges in a proc given a Queue as q, with a
+/// func Get that returns one.
+const NATIVE_CASES: &[&str] = &[
+    "P -> id(this.q.len);",
+    "P -> id(this.q.size);",
+    "P -> id(this.q[0]);",
+    "P -> id(this.q + this.q);",
+    "P switch { (this.q == this.q) -> id(1), else -> id(2) };",
+    "P -> id(-this.q);",
+    "P -> id(this.q) as X; X for each (this) -> id(1);",
+    "P -> Take(q = 1);",
+    "P -> Take(q = \"x\");",
+    "P -> Take(q = { a = 1 });",
+    "P -> Take(q = [this.q]);",
+    "P -> Take(q = this.other);",
+    "P -> Take(q = this.alias);",
+    "P -> Take(q = { ..this.q, a = 1 });",
+    "P -> id(this.q) as X; X switch { Some(_) -> id(1), else -> id(2) };",
+    "P -> id(this.q) as X; X switch { { a = _ } -> id(1), else -> id(2) };",
+    "P -> id({ q = this.q }) as X; X switch { { q = { a = _ } } -> id(1) };",
+    "P -> id(this.q) as X; X switch { q -> Take(q = q) };",
+    "P -> id({ q = this.q }) as X; X switch { { q = Closed() } -> id(1), _ -> id(2) };",
+    "P -> id(\"a\" in this.q);",
+    "P -> Get(); Get -> id(this);",
 ];
 
 const DECL_CASES: &[&str] = &[
@@ -361,7 +394,7 @@ fn golden_sources(name: &str) -> Vec<String> {
 
 #[test]
 fn shows_and_accepts_types() {
-    for name in ["examples-demo", "test1"] {
+    for name in ["examples-demo", "test1", "native"] {
         let srcs = golden_sources(name);
         let srcs: Vec<&str> = srcs.iter().map(|s| s.as_str()).collect();
         common::check("types", name, &vcc_type_checks(&common::analyze(&srcs).unwrap().types));
@@ -428,6 +461,12 @@ fn analyzes_programs() {
     }
     for (i, src) in DECL_CASES.iter().enumerate() {
         check_analysis(&format!("decl-c{i:02}"), src);
+    }
+    for (i, edges) in NATIVE_CASES.iter().enumerate() {
+        check_analysis(&format!("native-c{i:02}"), &format!(
+            "type Queue = go: \"q.go:chan int\"; type Other = go: \"q.go:chan int\"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int {{ func Take(q: Queue): int; func Get(): Queue; {edges} }}"
+        ));
     }
     for (i, edges) in SPAWN_CASES.iter().enumerate() {
         check_analysis(&format!("spawn-c{i:02}"), &format!(

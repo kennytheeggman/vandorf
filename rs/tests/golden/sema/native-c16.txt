@@ -1,0 +1,4 @@
+type Queue = go: "q.go:chan int"; type Other = go: "q.go:chan int"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int { func Take(q: Queue): int; func Get(): Queue; P -> id({ q = this.q }) as X; X switch { { q = { a = _ } } -> id(1) }; }
+---
+error: this matches a Queue, which isn't a struct @244..253

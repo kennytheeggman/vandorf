@@ -102,6 +102,7 @@ fn push_def(mut cx: TyCx, name: Str, ident: Str, span: Span) -> TyCx {
             ty: Type::Prim("void".into()),
             recursive: false,
             doc: "".into(),
+            imps: List::default(),
         }]
         .into(),
     );
@@ -110,17 +111,21 @@ fn push_def(mut cx: TyCx, name: Str, ident: Str, span: Span) -> TyCx {
 }
 
 /// Gives each typedef the doc of its declaration (an instance, its
-/// generic's).
+/// generic's), and a native type its references.
 pub fn type_docs(types: List<TypeDef>, decls: List<TypeDecl>) -> Result<List<TypeDef>, String> {
     Ok(types
         .iter()
         .map(|t| {
             let base = t.name.split('<').next().unwrap_or("");
-            let doc = decls
-                .iter()
-                .find(|d| &*d.name.name == base)
-                .map_or_else(|| "".into(), |d| d.doc.clone());
-            TypeDef { doc, ..t.clone() }
+            let decl = decls.iter().find(|d| &*d.name.name == base);
+            TypeDef {
+                doc: decl.map_or_else(|| "".into(), |d| d.doc.clone()),
+                imps: match decl.map(|d| &*d.ty.kind) {
+                    Some(TypeKind::Native(n)) => n.imps.clone(),
+                    _ => List::default(),
+                },
+                ..t.clone()
+            }
         })
         .collect())
 }
@@ -210,6 +215,10 @@ pub fn has_int(seen: List<i64>, x: i64) -> Result<bool, String> {
 
 pub fn has_str(xs: List<Str>, x: Str) -> Result<bool, String> {
     Ok(xs.contains(&x))
+}
+
+pub fn is_native(t: Type) -> Result<bool, String> {
+    Ok(matches!(t, Type::Native(_)))
 }
 
 pub fn is_struct_or_enum(t: Type) -> Result<bool, String> {
@@ -313,7 +322,7 @@ pub fn inst_args(k: TypeKind) -> Result<List<TypeExpr>, String> {
 /// value, a struct's or enum's member types (what NamedIn looks inside).
 pub fn parts(t: Type) -> Result<List<Type>, String> {
     Ok(match t {
-        Type::Prim(_) | Type::Named(_) => List::default(),
+        Type::Prim(_) | Type::Named(_) | Type::Native(_) => List::default(),
         Type::Array(e) => vec![(*e).clone()].into(),
         Type::Map(m) => vec![(*m.key).clone(), (*m.value).clone()].into(),
         Type::Struct(ms) | Type::Enum(ms) => ms.iter().map(|m| m.ty.clone()).collect(),
@@ -589,6 +598,18 @@ pub fn members_of(t: Type) -> Result<List<Member>, String> {
         Type::Struct(ms) | Type::Enum(ms) => ms,
         _ => List::default(),
     })
+}
+
+/// Says that a type, unfolded in t, has no field called name; shown is how the
+/// type is written.
+pub fn no_field(t: Type, shown: Str, name: Str) -> Result<Str, String> {
+    Ok(match t {
+        Type::Native(_) => {
+            format!("{shown} is a native type, so it has no fields; only funcs look inside it")
+        }
+        _ => format!("{shown} has no field {name}"),
+    }
+    .into())
 }
 
 pub fn elem_of(t: Type) -> Result<Type, String> {

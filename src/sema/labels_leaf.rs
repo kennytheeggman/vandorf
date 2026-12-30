@@ -144,6 +144,77 @@ pub fn resolve_refs(
     }
 }
 
+/// Says which language each reference of the native type called shown is in:
+/// as resolve_refs, but an extension never says it.
+fn resolve_native(shown: &str, refs: &[Reference], langs: &[Str]) -> Resolved {
+    if langs.len() == 1 {
+        let start = Span {
+            at: 0,
+            end: 0,
+            file: 0,
+        };
+        return resolve_refs("type", shown, &start, refs, langs, "");
+    }
+    let bare = refs.iter().find(|r| matches!(r.label, OptIdent::None));
+    let error = bare.filter(|_| !langs.is_empty()).map(|r| Diag {
+        msg: format!(
+            "{shown} doesn't say which language this type is in, and the project has {}: label it, like {}: {:?}",
+            language_tables(langs),
+            by_extension(&r.file).unwrap_or(&langs[0]),
+            format!("{}:..", r.file),
+        )
+        .into(),
+        span: r.span.clone(),
+    });
+    Resolved {
+        langs: refs
+            .iter()
+            .map(|r| match &r.label {
+                OptIdent::Some(l) => l.name.clone(),
+                OptIdent::None => "".into(),
+            })
+            .collect(),
+        error,
+        notice: None,
+    }
+}
+
+fn references(imps: &[ImplRef]) -> Vec<Reference> {
+    imps.iter()
+        .map(|i| Reference {
+            label: i.label.clone(),
+            file: i.file.clone(),
+            span: i.span.clone(),
+        })
+        .collect()
+}
+
+fn written_labels(refs: &[Reference]) -> Vec<Ident> {
+    refs.iter()
+        .filter_map(|r| match &r.label {
+            OptIdent::Some(l) => Some(l.clone()),
+            OptIdent::None => None,
+        })
+        .collect()
+}
+
+/// The references, each in the language of the same index.
+fn in_langs(imps: &[ImplRef], langs: Vec<Str>) -> List<ImplRef> {
+    imps.iter()
+        .zip(langs)
+        .map(|(i, lang)| ImplRef { lang, ..i.clone() })
+        .collect()
+}
+
+/// The languages as vandorf.toml's tables: `[go] and [rust]`.
+fn language_tables(langs: &[Str]) -> String {
+    langs
+        .iter()
+        .map(|l| format!("[{l}]"))
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
 /// The declaration with each reference labeled, to write instead. One whose
 /// extension was already taken is left out; one whose extension says nothing
 /// is labeled `<language>`.
@@ -207,11 +278,7 @@ fn unknown_labels(labels: &[Ident], langs: &[Str]) -> Vec<Notice> {
     for l in labels.iter().filter(|l| !langs.contains(&l.name)) {
         uses.entry(&l.name).or_insert((l, 0)).1 += 1;
     }
-    let have = langs
-        .iter()
-        .map(|l| format!("[{l}]"))
-        .collect::<Vec<_>>()
-        .join(" and ");
+    let have = language_tables(langs);
     uses.into_iter()
         .map(|(name, (first, n))| Notice {
             level: "note".into(),
@@ -229,7 +296,8 @@ fn unknown_labels(labels: &[Ident], langs: &[Str]) -> Vec<Notice> {
         .collect()
 }
 
-/// Says which language each implementation in prog is in (ImplRef.lang), for
+/// Says which language each implementation in prog, and each native type's
+/// type, is in (ImplRef.lang), for
 /// a project with the languages langs. A label says it. Without one:
 ///
 /// - with one language, it's in that one, and an error if the declaration has
@@ -238,6 +306,9 @@ fn unknown_labels(labels: &[Ident], langs: &[Str]) -> Vec<Notice> {
 ///   warning that shows the declaration to write;
 /// - with none (no project, or one that builds nothing), the extension says,
 ///   and there's no more to tell.
+///
+/// A native type's extensions never say it: without a label, it's an error with
+/// several languages, and in none with none.
 ///
 /// A label that's none of langs is fine, since projects can share a file, but
 /// noted. srcs: the program's files' texts, to show declarations.
@@ -253,38 +324,31 @@ pub fn resolve_labels(
         if f.imps.is_empty() {
             continue;
         }
-        let refs: Vec<Reference> = f
-            .imps
-            .iter()
-            .map(|i| Reference {
-                label: i.label.clone(),
-                file: i.file.clone(),
-                span: i.span.clone(),
-            })
-            .collect();
-        labels.extend(refs.iter().filter_map(|r| match &r.label {
-            OptIdent::Some(l) => Some(l.clone()),
-            OptIdent::None => None,
-        }));
+        let refs = references(&f.imps);
+        labels.extend(written_labels(&refs));
         let src = srcs.get(n.span.file as usize).map_or("", |s| &**s);
         let shown = super::sema_leaf::qual_name(n.clone())?;
         let r = resolve_refs("func", &shown, &n.span, &refs, &langs, src);
         errors.extend(r.error);
         notices.extend(r.notice);
         let mut f = f.clone();
-        f.imps = f
-            .imps
-            .iter()
-            .zip(r.langs)
-            .map(|(i, lang)| ImplRef { lang, ..i.clone() })
-            .collect();
+        f.imps = in_langs(&f.imps, r.langs);
         n.kind = NodeKind::Func(f);
+    }
+    let mut types = prog.types.to_vec();
+    for t in types.iter_mut().filter(|t| !t.imps.is_empty()) {
+        let refs = references(&t.imps);
+        labels.extend(written_labels(&refs));
+        let r = resolve_native(&t.name, &refs, &langs);
+        errors.extend(r.error);
+        t.imps = in_langs(&t.imps, r.langs);
     }
     if !langs.is_empty() {
         notices.extend(unknown_labels(&labels, &langs));
     }
     let mut prog = prog;
     prog.nodes = nodes.into();
+    prog.types = types.into();
     Ok(LabeledProgram {
         prog,
         errors: errors.into(),

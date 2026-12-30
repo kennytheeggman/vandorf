@@ -349,5 +349,5 @@ proc Declare(file: File): Cx {
 }
 
 // Gives each typedef the doc of its declaration (an instance, its
-// generic's).
+// generic's), and a native type its references.
 func TypeDocs(types: []TypeDef, decls: []TypeDecl): []TypeDef = "sema_leaf.rs:type_docs";

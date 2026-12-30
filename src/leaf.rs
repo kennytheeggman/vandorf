@@ -547,6 +547,33 @@ fn impl_of(r: &NativeRef) -> Result<ImplRef, String> {
     })
 }
 
+/// Whether a reference to native code starts at pos.
+pub fn starts_native_ref(toks: List<Tok>, pos: i64) -> Result<bool, String> {
+    let (t, next) = (get(&toks, pos), get(&toks, pos + 1));
+    Ok(&*t.kind == "str" || (&*t.kind == "ident" && &*next.kind == "sym" && &*next.text == ":"))
+}
+
+/// Splits each reference's "file:type" at its first `:`, as the type may
+/// have more of them, keeping its label; fails at the first where one side
+/// is missing.
+pub fn native_types_of(refs: List<NativeRef>) -> Result<List<ImplRef>, String> {
+    refs.iter()
+        .map(|r| match r.text.split_once(':') {
+            Some((file, ty)) if !file.trim().is_empty() && !ty.trim().is_empty() => Ok(ImplRef {
+                label: r.label.clone(),
+                lang: "".into(),
+                file: file.into(),
+                function: ty.trim().into(),
+                span: r.span.clone(),
+            }),
+            _ => Err(format!(
+                "{}:{}: expected \"file:type\", found {:?}",
+                r.span.at, r.span.end, &*r.text
+            )),
+        })
+        .collect()
+}
+
 /// Whether t is an operator of precedence `level`: `||` at 0, `&&` at 1,
 /// comparisons and `in` at 2, `+ -` at 3, `* / %` at 4.
 pub fn op_at(t: Tok, level: i64) -> Result<bool, String> {

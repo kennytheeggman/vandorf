@@ -171,11 +171,14 @@ proc Symbols(s: { base: string, unit: Unit, prog: Program }): Json {
 // Lists each typedef as a symbol: its definition shown, whether it's
 // recursive, and its doc.
 proc TypeSymbols(s: { types: []TypeDef, i: int, acc: []JsonField }): []JsonField {
+	// Shows a typedef's type: as written, or a native type's references, as in
+	// `go: "db.go:*sql.DB"`.
+	func ShowDef(t: TypeDef): string = "../doc/doc_leaf.rs:show_def";
 	TypeSymbols switch {
 		(this.s.i == this.s.types.len) -> id(this.s.acc),
-		else -> ShowType(t = this.s.types[this.s.i].ty)
+		else -> ShowDef(t = this.s.types[this.s.i])
 	};
-	ShowType -> TypeSymbols(s = { ..TypeSymbols.s, i = TypeSymbols.s.i + 1, acc = TypeSymbols.s.acc + [{ key = TypeSymbols.s.types[TypeSymbols.s.i].name, value = Obj([{ key = "def", value = Str(this) }, { key = "recursive", value = Bool(TypeSymbols.s.types[TypeSymbols.s.i].recursive) }, { key = "doc", value = Str(TypeSymbols.s.types[TypeSymbols.s.i].doc) }]) }] });
+	ShowDef -> TypeSymbols(s = { ..TypeSymbols.s, i = TypeSymbols.s.i + 1, acc = TypeSymbols.s.acc + [{ key = TypeSymbols.s.types[TypeSymbols.s.i].name, value = Obj([{ key = "def", value = Str(this) }, { key = "recursive", value = Bool(TypeSymbols.s.types[TypeSymbols.s.i].recursive) }, { key = "doc", value = Str(TypeSymbols.s.types[TypeSymbols.s.i].doc) }]) }] });
 }
 
 // Lists each func and proc as a symbol by its qualified name: its kind, doc,
@@ -259,8 +262,9 @@ proc GoPreview(s: { unit: Unit, prog: Program }): Json {
 	GoPreview -> id(this.s.unit.project) as P;
 	P switch {
 		Some(p) -> id(p.manifest.go) as G,
-		else -> GoPreviewJson(s = { prog = GoPreview.s.prog, package = "app", import_base = Some("example.com/app"), types_dir = "types", mains = NominalGoMains(prog = GoPreview.s.prog), servers = [] }) as Nominal
+		else -> NativeSources(s = { files = GoNativeFiles(prog = GoPreview.s.prog), dir = GoPreview.s.unit.root, i = 0, acc = [:] }) as NominalSources
 	};
+	NominalSources -> GoPreviewJson(s = { prog = GoPreview.s.prog, package = "app", import_base = Some("example.com/app"), types_dir = "types", mains = NominalGoMains(prog = GoPreview.s.prog), servers = [], sources = this }) as Nominal;
 	G switch {
 		Some(g) -> FindUp(s = { dir = JoinP(a = GoPreview.s.unit.root, b = g.out), marker = "go.mod" }),
 		else -> id(Obj([{ key = "ok", value = Bool(false) }, { key = "error", value = Str("not configured in vandorf.toml") }]))
@@ -270,13 +274,16 @@ proc GoPreview(s: { unit: Unit, prog: Program }): Json {
 		else -> Fs.Read(path = JoinP(a = this, b = "go.mod"))
 	};
 	Fs.Read -> id(GoImportBase(g = UnwrapG(g = G), root = FindUp, gomod = this, out = JoinP(a = GoPreview.s.unit.root, b = UnwrapG(g = G).out))) as Base;
-	Base -> GoPreviewJson(s = {
-		prog = RebaseImpls(prog = GoPreview.s.prog, dirs = Dirs(root = GoPreview.s.unit.root, paths = GoPreview.s.unit.names), out = JoinP(a = GoPreview.s.unit.root, b = UnwrapG(g = G).out)),
+	Base -> id(RebaseImpls(prog = GoPreview.s.prog, dirs = Dirs(root = GoPreview.s.unit.root, paths = GoPreview.s.unit.names), out = JoinP(a = GoPreview.s.unit.root, b = UnwrapG(g = G).out))) as Rebased;
+	Rebased -> NativeSources(s = { files = GoNativeFiles(prog = this), dir = JoinP(a = GoPreview.s.unit.root, b = UnwrapG(g = G).out), i = 0, acc = [:] }) as Sources;
+	Sources -> GoPreviewJson(s = {
+		prog = Rebased,
 		package = GoPackage(g = UnwrapG(g = G), out = JoinP(a = GoPreview.s.unit.root, b = UnwrapG(g = G).out)),
-		import_base = this,
+		import_base = Base,
 		types_dir = UnwrapOr(m = UnwrapG(g = G).types_dir, d = "types"),
 		mains = GoMainSpecs(c = { project = UnwrapPr(p = P), prog = GoPreview.s.prog, notices = [] }, g = UnwrapG(g = G), names = UnwrapPr(p = P).manifest.bins.keys),
-		servers = []
+		servers = [],
+		sources = this
 	}) as Configured;
 }
 

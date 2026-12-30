@@ -1,0 +1,4 @@
+type Queue = go: "q.go:chan int"; type Other = go: "q.go:chan int"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int { func Take(q: Queue): int; func Get(): Queue; P switch { (this.q == this.q) -> id(1), else -> id(2) }; }
+---
+error: condition: == needs two operands of the same type (int, float, string, bool), found Queue and Queue @209..225

@@ -31,18 +31,38 @@ proc PItems(toks: []Tok, pos: int, acc: File): R<File> {
 }
 
 // Parses a typedef after its `type`: its name, any type parameters, and the
-// type it names, up to its `;`.
+// type it names, up to its `;`: a type, or a native one's references.
 //
-//   typedef := 'type' IDENT params '=' type ';'
+//   typedef := 'type' IDENT params '=' (type | nativeref (',' nativeref)*) ';'
 proc PTypeDecl(toks: []Tok, pos: int): R<TypeDecl> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
 	PTypeDecl -> At(toks = this.toks, pos = this.pos);
 	At -> NeedIdent(toks = this.toks, pos = this.pos, what = "the type's name");
 	NeedIdent -> PParams(toks = this.toks, pos = this.pos);
 	PParams -> Expect(toks = At.toks, pos = this.pos, text = "=", what = "= after the type's name") as Eq;
-	Eq -> PType(toks = this.toks, pos = this.pos);
-	PType -> Expect(toks = At.toks, pos = this.pos, text = ";", what = "; after the type") as Semi;
-	Semi -> id({ x = { name = MkIdent(t = NeedIdent.tok), params = PParams.x, ty = PType.x, doc = At.prev.doc }, pos = this.pos });
+	Eq -> PTypeBody(toks = this.toks, pos = this.pos, name = MkIdent(t = NeedIdent.tok));
+	PTypeBody -> Expect(toks = At.toks, pos = this.pos, text = ";", what = "; after the type") as Semi;
+	Semi -> id({ x = { name = MkIdent(t = NeedIdent.tok), params = PParams.x, ty = PTypeBody.x, doc = At.prev.doc }, pos = this.pos });
+}
+
+// Parses what the typedef `name` stands for, after its `=`: a native type if
+// a string, or a language's name and a `:`, comes next; any other type
+// otherwise.
+proc PTypeBody(toks: []Tok, pos: int, name: Ident): R<TypeExpr> {
+	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
+	// Whether a reference to native code starts at pos.
+	func StartsRef(toks: []Tok, pos: int): bool = "leaf.rs:starts_native_ref";
+	// Splits each reference's "file:type" at its first `:`, as the type may
+	// have more of them, keeping its label; fails at the first where one side
+	// is missing.
+	func TypesOf(refs: []NativeRef): []ImplRef = "leaf.rs:native_types_of";
+	PTypeBody -> At(toks = this.toks, pos = this.pos);
+	At switch {
+		(StartsRef(toks = this.toks, pos = this.pos)) -> PNativeRefs(toks = this.toks, pos = this.pos, what = "\"file:type\""),
+		else -> PType(toks = this.toks, pos = this.pos)
+	};
+	PNativeRefs -> At(toks = At.toks, pos = this.pos) as After;
+	After -> id({ x = { kind = Native({ name = PTypeBody.name, imps = TypesOf(refs = PNativeRefs.x) }), span = { at = At.tok.at, end = this.prev.end, file = At.tok.file } }, pos = this.pos });
 }
 
 // Parses a generic typedef's type parameters, if a `<` follows its name;

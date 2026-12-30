@@ -157,14 +157,15 @@ proc GoBuild(s: { c: Checked, g: GoTarget, names: []string, only: string, out: s
 		else -> Fs.Read(path = JoinP(a = this, b = "go.mod"))
 	};
 	Fs.Read -> id(GoImportBase(g = GoBuild.s.g, root = FindUp, gomod = this, out = GoBuild.s.out)) as Base;
-	Base switch {
+	Base -> NativeSources(s = { files = GoNativeFiles(prog = RebasedTo(c = GoBuild.s.c, out = GoBuild.s.out)), dir = GoBuild.s.out, i = 0, acc = [:] });
+	NativeSources switch {
 		(GoBuild.s.only == "") -> GoServerSpecs(s = { c = GoBuild.s.c, g = GoBuild.s.g, names = GoBuild.s.c.project.manifest.http.keys, i = 0, acc = [] }) as Specs,
 		else -> NoGoSpecs(n = 0)
 	};
 	Specs -> id(this) as GoSpecs;
 	NoGoSpecs -> id(this) as GoSpecs;
 	GoSpecs switch {
-		Ok(specs) -> GoGenerate(s = { prog = RebasedTo(c = GoBuild.s.c, out = GoBuild.s.out), package = GoPackage(g = GoBuild.s.g, out = GoBuild.s.out), import_base = Base, types_dir = UnwrapOr(m = GoBuild.s.g.types_dir, d = "types"), mains = GoMainSpecs(c = GoBuild.s.c, g = GoBuild.s.g, names = GoBuild.s.names), servers = specs }),
+		Ok(specs) -> GoGenerate(s = { prog = RebasedTo(c = GoBuild.s.c, out = GoBuild.s.out), package = GoPackage(g = GoBuild.s.g, out = GoBuild.s.out), import_base = Base, types_dir = UnwrapOr(m = GoBuild.s.g.types_dir, d = "types"), mains = GoMainSpecs(c = GoBuild.s.c, g = GoBuild.s.g, names = GoBuild.s.names), servers = specs, sources = NativeSources }),
 		Err(e) -> Fail(msg = e.msg) as SpecFailed
 	};
 	GoGenerate switch {
@@ -180,6 +181,20 @@ proc GoBuild(s: { c: Checked, g: GoTarget, names: []string, only: string, out: s
 }
 
 func UnwrapOr(m: MaybeStr, d: string): string = "cli_leaf.rs:unwrap_or";
+
+// Reads the files (relative to dir) that generating Go for native types
+// needs, by the paths given; leaves out those that don't exist.
+proc NativeSources(s: { files: []string, dir: string, i: int, acc: map[string]string }): map[string]string {
+	NativeSources switch {
+		(this.s.i == this.s.files.len) -> id(this.s.acc),
+		else -> Fs.IsFile(path = JoinP(a = this.s.dir, b = this.s.files[this.s.i]))
+	};
+	Fs.IsFile switch {
+		(this) -> Fs.Read(path = JoinP(a = NativeSources.s.dir, b = NativeSources.s.files[NativeSources.s.i])),
+		else -> NativeSources(s = { ..NativeSources.s, i = NativeSources.s.i + 1 })
+	};
+	Fs.Read -> NativeSources(s = { ..NativeSources.s, i = NativeSources.s.i + 1, acc = NativeSources.s.acc + [NativeSources.s.files[NativeSources.s.i]: this] });
+}
 
 // Gathers each Go server's spec from its [http.*]: its raw routes and routes
 // (failing on one that's in both, or isn't a method and a path), its setup,
@@ -298,8 +313,10 @@ proc Commands(s: { what: string, cmds: []string, dir: string, i: int }): string 
 }
 
 // An implementation to check, at path (absolute), against the declaration
-// naming it: keyword is what defines the function (fn, func); missing and
-// undefined, the warnings when path or the function doesn't exist. qual,
+// naming it: keyword is what defines the function (fn, func), or type for a
+// native type (function: its name, or "" for one its file needn't define);
+// missing and undefined, the warnings when path or the function doesn't
+// exist. qual,
 // sig and doc are the declaration's name, the implementation's expected
 // signature and the declaration's doc comment; shown is path as messages
 // show it; decl_path, decl_text, at and end place the declaration, for
@@ -309,9 +326,9 @@ type ImplCheck = {
 	qual: string, shown: string, sig: string, doc: string,
 	decl_path: string, decl_text: string, at: int, end: int
 };
-// Lists a check for each func implemented in Rust: its file (absolute), its
-// function, the warnings to print if the file is missing or doesn't define
-// it, and its declaration's signature and doc.
+// Lists a check for each native type, then for each func implemented in
+// Rust: its file (absolute), its function, the warnings to print if the file
+// is missing or doesn't define it, and its declaration's signature and doc.
 func ImplChecks(prog: Program, t: Table, module_dir: MaybeStr, out: string, root: string, paths: []string, srcs: []string): []ImplCheck = "cli_leaf.rs:impl_checks";
 
 // Checks each implementation against its declaration. A missing file or
@@ -321,7 +338,7 @@ func ImplChecks(prog: Program, t: Table, module_dir: MaybeStr, out: string, root
 // the code.
 proc ImplWarnings(s: { checks: []ImplCheck, t: Table, i: int, errors: []string }): bool {
 	// Whether src defines `fn function` (or a generic `fn function<` / `func
-	// Function[T any](`); keyword is fn or func.
+	// Function[T any](`), or a type; keyword is fn, func or type.
 	func Defines(src: string, function: string, keyword: string): bool = "cli_leaf.rs:defines_fn";
 	// Compares an implementation src defines with its declaration: an error for
 	// a signature that doesn't match, and one for a doc comment that doesn't.

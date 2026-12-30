@@ -21,6 +21,14 @@ fn programs() -> Vec<(String, v::Program)> {
     out
 }
 
+/// The Go files the native types of a program name.
+fn sources(name: &str) -> v::Map<v::Str, v::Str> {
+    if name != "native" {
+        return v::Map::default();
+    }
+    [("../db/db.go", "package db\n\nimport \"database/sql\"\n"), ("../queue/queue.go", "package queue\n")].map(|(f, t)| (v::Str::from(f), v::Str::from(t))).into_iter().collect()
+}
+
 /// Top-level procs' names, in source order.
 fn top_procs(p: &v::Program) -> Vec<String> {
     p.top.iter().map(|&n| p.nodes[n as usize].qual.last().unwrap().to_string()).collect()
@@ -37,6 +45,7 @@ fn v_tyref(r: &v::TyRef) -> String {
         v::TyRef::Array(e) => format!("[]{}", v_tyref(e)),
         v::TyRef::Map(m) => format!("map[{}]{}", v_tyref(&m.key), v_tyref(&m.value)),
         v::TyRef::Named(i) => format!("#{i}"),
+        v::TyRef::Native(i) => format!("native {i}"),
     }
 }
 
@@ -49,6 +58,10 @@ fn v_table(t: &v::Table) -> Vec<String> {
         };
         let ms: Vec<String> = ms.iter().map(|m| format!("{}{}: {}", m.name, if t.boxed.contains_key(&v::Str::from(format!("{i}:{}", m.name))) { "*" } else { "" }, v_tyref(&m.r))).collect();
         out.push(format!("#{i} {} {kind} {{ {} }} ({})", n.name, ms.join(", "), n.origin));
+    }
+    for (i, n) in t.natives.iter().enumerate() {
+        let imps: Vec<String> = n.imps.iter().map(|i| format!("{}: {}:{}", i.lang, i.file, i.function)).collect();
+        out.push(format!("native {i} {} = {}", n.name, imps.join(", ")));
     }
     for a in t.aliases.iter() {
         out.push(format!("alias {} = {}", a.name, v_tyref(&a.r)));
@@ -79,7 +92,7 @@ fn generates_rust_types() {
             continue;
         }
         let table = vcc::vcc::run_build_table(prog.clone()).unwrap();
-        common::check("gen-rust-types", name, &vcc::vcc::run_rust_typegen(table).unwrap().to_string());
+        common::check("gen-rust-types", name, &vcc::vcc::run_rust_typegen(table, v::List::default()).unwrap().to_string());
     }
 }
 
@@ -201,6 +214,7 @@ fn generates_go() {
                     types_dir: types_dir.as_str().into(),
                     mains: ms.iter().map(|(n, e, p)| v::GoMainSpec { name: n.as_str().into(), entry: e.as_str().into(), path: p.as_str().into() }).collect(),
                     servers: v::List::default(),
+                    sources: sources(name),
                 })
                 .unwrap(),
             );
@@ -251,6 +265,7 @@ fn generates_go_servers() {
                     types_dir: "types".into(),
                     mains: v::List::default(),
                     servers: vec![server("web-api", "../cmd/web-api", true), server("plain", "../cmd/plain", false)].into(),
+                    sources: sources(name),
                 })
                 .unwrap(),
             );
@@ -302,6 +317,7 @@ fn generates_cli_mains() {
             types_dir: "types".into(),
             mains: v::List::default(),
             servers: vec![v::GoServerSpec { name: "web".into(), addr: "127.0.0.1:9".into(), setup: "".into(), cli: cli.into(), routes, raw: v::List::default(), statics: v::List::default(), path: "cmd/web".into() }].into(),
+            sources: v::Map::default(),
         })
         .unwrap();
         golden += &match go_text(go) {

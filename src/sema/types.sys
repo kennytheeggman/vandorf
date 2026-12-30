@@ -9,12 +9,16 @@ type Type = enum {
 	Map({ key: Type, value: Type }),
 	Struct([]Member),
 	Enum([]Member),
-	Named({ id: int, name: string })
+	Named({ id: int, name: string }),
+	// A native type, by its typedef's name: the user's own, which nothing
+	// here looks inside. Only a typedef's type is one; others name it.
+	Native(string)
 };
 // A struct field or an enum variant (void for no payload).
 type Member = { name: string, ty: Type };
-// doc: the typedef's doc comment (an instance's is its generic's).
-type TypeDef = { name: string, ident: string, ty: Type, recursive: bool, doc: string };
+// doc: the typedef's doc comment (an instance's is its generic's). imps: a
+// native type's type in each language; none for any other.
+type TypeDef = { name: string, ident: string, ty: Type, recursive: bool, doc: string, imps: []ImplRef };
 type MaybeType = enum { None, Some(Type) };
 
 type Pair = { x: int, y: int };
@@ -48,7 +52,8 @@ proc ShowType(t: Type): string {
 		{ t = Array(e) } -> ShowType(t = e) as Elem,
 		{ t = Map(m) } -> ShowMap(s = m),
 		{ t = Struct(ms) } -> ShowMembers(s = { ms = ms, variants = false, i = 0, acc = "" }) as Fields,
-		{ t = Enum(ms) } -> ShowMembers(s = { ms = ms, variants = true, i = 0, acc = "" }) as Variants
+		{ t = Enum(ms) } -> ShowMembers(s = { ms = ms, variants = true, i = 0, acc = "" }) as Variants,
+		{ t = Native(name) } -> id(name)
 	};
 	Elem -> id("[]" + this);
 	Fields -> id("{ " + this + " }");
@@ -84,7 +89,7 @@ type AcceptsIn = { a: Type, b: Type, defs: []TypeDef, assumed: []Pair };
 
 // Decides whether a value of type b may go where type a is expected: the
 // same primitives, arrays and maps of accepted types, structs with the same
-// fields, or an enum with at least b's variants. Typedef names are unfolded
+// fields, an enum with at least b's variants, or the same native type. Typedef names are unfolded
 // to their structures, a pair of names already being compared is assumed to
 // match, so recursive types end.
 proc Accepts(s: AcceptsIn): bool {
@@ -109,12 +114,13 @@ func NewPair(o: OptPair): []Pair = "sema_leaf.rs:new_pair";
 
 // Decides Accepts for two unfolded types, by their shapes: primitives must
 // be the same, arrays' elements and maps' keys and values accepted, structs
-// must have the same fields, and an enum must have every variant of the one
-// it accepts.
+// must have the same fields, an enum must have every variant of the one it
+// accepts, and a native type is only the same as itself.
 proc AcceptsShapes(s: AcceptsIn): bool {
 	AcceptsShapes -> id({ a = this.s.a, b = this.s.b }) as Both;
 	Both switch {
 		{ a = Prim(x), b = Prim(y) } -> id(x == y),
+		{ a = Native(x), b = Native(y) } -> id(x == y),
 		{ a = Array(x), b = Array(y) } -> Accepts(s = { a = x, b = y, defs = AcceptsShapes.s.defs, assumed = AcceptsShapes.s.assumed }) as Elems,
 		{ a = Map(x), b = Map(y) } -> AcceptsMap(s = { a = x, b = y, defs = AcceptsShapes.s.defs, assumed = AcceptsShapes.s.assumed }),
 		{ a = Struct(x), b = Struct(y) } -> switch {

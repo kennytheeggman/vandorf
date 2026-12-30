@@ -1,0 +1,3 @@
+type Q = go: "q.go:chan int"; type Q = int; proc P(): int { func X(): int; P -> X(); }
+---
+error: duplicate type Q @35..36

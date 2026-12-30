@@ -16,15 +16,19 @@ func ProcHeader(nodes: []NodeDecl, pid: int, paths: []string, srcs: []string): s
 func GraphText(header: string, grid: Json): string = "graph_leaf.rs:graph_text";
 // The items of xs after the first.
 func Tail(xs: []string): []string = "graph_leaf.rs:tail";
+// The native types the graphs mention, a line each before them: `type Queue =
+// go: "queue.go:chan int"`; the graphs alone if they mention none.
+func WithNativeTypes(types: []TypeDef, graphs: []string): []string = "graph_leaf.rs:with_native_types";
 
-// The graphs of a project's procs (ProcsNamed) as text, a blank line apart.
+// The graphs of a project's procs (ProcsNamed) as text, a blank line apart,
+// after the native types they mention.
 proc GraphOfProcs(s: { c: Checked, names: []string }): Res<string> {
 	GraphOfProcs -> ProcsNamed(nodes = this.s.c.prog.nodes, names = this.s.names);
 	ProcsNamed switch {
 		Ok(pids) -> GraphEach(s = { c = GraphOfProcs.s.c, procs = pids, i = 0, acc = [] }),
 		Err(e) -> id(Err(e))
 	};
-	GraphEach -> id(Ok(Join(parts = this, sep = "\n\n")));
+	GraphEach -> id(Ok(Join(parts = WithNativeTypes(types = GraphOfProcs.s.c.prog.types, graphs = this), sep = "\n\n")));
 }
 
 // Lays out and writes each proc in turn.

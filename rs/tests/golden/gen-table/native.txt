@@ -1,0 +1,27 @@
+#0 Work struct { queue: native 1, db: native 0, left: int } (typedef Work)
+#1 Got enum { Closed: void, Opened: native 0, Many: #2 } (typedef Got)
+#2 GotMany struct { conns: []native 0, n: int } (typedef Got)
+#3 Tree enum { Leaf: native 0, Node*: #4 } (typedef Tree)
+#4 TreeNode struct { name: string, kids: []#3, only*: #5 } (typedef Tree)
+#5 MaybeTree enum { None: void, Some*: #3 } (typedef MaybeTree)
+#6 Plain struct { n: int, xs: []int } (typedef Plain)
+#7 RConn struct { x: native 0, pos: int } (typedef R<Conn>)
+#8 PlacesArgs struct { path: string } (parameters of Places)
+#9 GatherArgs struct { work: #0, more: []native 0, named: map[string]native 0 } (parameters of Gather)
+#10 PickArgs struct { got: #1, spare: native 0 } (parameters of Pick)
+#11 FanArgs struct { conns: []native 0, queue: native 1 } (parameters of Fan)
+#12 FanTotalArgs struct { xs: []int } (parameters of Fan.Total)
+#13 FanBothArgs struct { a: native 0, b: native 0 } (parameters of Fan.Both)
+#14 WrapArgs struct { conn: native 0 } (parameters of Wrap)
+#15 WrapHoldArgs struct { tree: #3, conn: native 0 } (parameters of Wrap.Hold)
+#16 RestOut struct { conn: native 0, replica: native 2 } (return of Rest)
+#17 RestArgs struct { work: #0, replica: native 2, table: native 3 } (parameters of Rest)
+#18 HiArgs struct { name: string } (parameters of Hi)
+#19 FanTotalJoined struct { A: native 0, Pick: native 0 } (joined branches of Fan.Total's spawn)
+native 0 Conn = go: ../db/db.go:*sql.DB, rust: db.rs:Conn
+native 1 Queue = go: ../queue/queue.go:chan int, rust: ../native/queue.rs:Queue
+native 2 Replica = go: ../db/db.go:*sql.DB, rust: db.rs:Conn
+native 3 Table = go: ../db/db.go:map[string]*sql.DB, rust: db.rs:Table
+alias Db = native 0
+alias Conns = []native 0
+alias Named = map[string]native 0

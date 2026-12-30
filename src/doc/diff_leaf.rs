@@ -567,10 +567,24 @@ pub fn label_side(side: DiffSide, langs: List<Str>) -> Result<DiffSide, String> 
     })
 }
 
-/// Lists the implementation files a side's funcs name, by path relative to
-/// the project, sorted, each once.
+/// The files a side's funcs and native types name, by path relative to the
+/// project.
+fn native_files(side: &DiffSide) -> BTreeSet<String> {
+    let types = side.prog.types.iter().flat_map(|t| t.imps.iter());
+    impls(side)
+        .into_iter()
+        .map(|(_, p, ..)| p)
+        .chain(types.filter_map(|im| {
+            let sys = side.paths.get(im.span.file as usize)?;
+            Some(leaf_path(sys, &im.file))
+        }))
+        .collect()
+}
+
+/// Lists the implementation files a side's funcs and native types name, by
+/// path relative to the project, sorted, each once.
 pub fn leaf_paths(side: DiffSide) -> Result<List<Str>, String> {
-    let set: BTreeSet<String> = impls(&side).into_iter().map(|(_, p, ..)| p).collect();
+    let set = native_files(&side);
     Ok(set.iter().map(|p| Str::from(p.as_str())).collect())
 }
 
@@ -1483,17 +1497,12 @@ pub fn assemble(old: DiffSide, new: DiffSide, procs: List<JsonField>) -> Result<
         }
         // An implementation file that changed outside the functions funcs
         // name.
-        let paths: BTreeSet<String> = impls(&old)
-            .into_iter()
-            .chain(impls(&new))
-            .map(|(_, p, ..)| p)
-            .collect();
-        for p in paths {
-            let (a, b) = (leaf(&old, &p), leaf(&new, &p));
-            if a != b && !covered.contains(&p) {
+        for p in native_files(&old).union(&native_files(&new)) {
+            let (a, b) = (leaf(&old, p), leaf(&new, p));
+            if a != b && !covered.contains(p) {
                 out.push(outside(
                     "leaf",
-                    &p,
+                    p,
                     if a.is_empty() {
                         "added"
                     } else if b.is_empty() {

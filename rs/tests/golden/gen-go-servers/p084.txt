@@ -7,7 +7,7 @@ package app
 import (
 	"context"
 	"fmt"
-	go "go"
+	go2 "go"
 	"example.com/app/types"
 )
 
@@ -42,7 +42,7 @@ func RunB(ctx context.Context) (int, error) {
 			pc = pcB_BQ
 			continue
 		case pcB_BQ:
-			this, err := go.Q(ctx)
+			this, err := go2.Q(ctx)
 			if err != nil {
 				return zero, fmt.Errorf("B.Q: %w", err)
 			}

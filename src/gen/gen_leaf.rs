@@ -47,6 +47,7 @@ pub fn unique(t: Table, hint: Str, typedef: Str) -> Result<Str, String> {
     let taken = |n: &str| {
         t.types.iter().any(|x| &*x.name == n)
             || t.aliases.iter().any(|a| &*a.name == n)
+            || t.natives.iter().any(|a| &*a.name == n)
             || (t.reserved.contains_key(n) && &*typedef != n)
     };
     let mut name = hint.to_string();
@@ -65,6 +66,7 @@ fn prim_key(p: &str) -> String {
 fn key(ty: &Type, defs: &[TypeDef]) -> String {
     match ty {
         Type::Prim(p) => prim_key(p),
+        Type::Native(name) => format!("native:{name}"),
         Type::Array(e) => format!("[]{}", key(e, defs)),
         Type::Map(m) => format!("map[{}]{}", key(&m.key, defs), key(&m.value, defs)),
         Type::Named(n) if defs[n.id as usize].recursive => format!("#{}", n.id),
@@ -92,10 +94,303 @@ pub fn shape_key(t: Type, defs: List<TypeDef>) -> Result<Str, String> {
     Ok(key(&t, &defs).into())
 }
 
+/// Lists the native types, in the typedefs' order.
+pub fn natives(types: List<TypeDef>) -> Result<List<NativeType>, String> {
+    Ok(types
+        .iter()
+        .filter(|d| matches!(d.ty, Type::Native(_)))
+        .map(|d| NativeType {
+            name: cap(&d.ident).into(),
+            typedef: d.name.clone(),
+            imps: d.imps.clone(),
+        })
+        .collect())
+}
+
+/// Finds the native type of the typedef called name.
+pub fn native_ref(natives: List<NativeType>, name: Str) -> Result<TyRef, String> {
+    natives
+        .iter()
+        .position(|n| n.typedef == name)
+        .map(|i| TyRef::Native(i as i64))
+        .ok_or_else(|| format!("unregistered native type {name}"))
+}
+
+/// Whether a value of r can hold a native value, at any depth. held: the same
+/// for each type in the table.
+fn holds(r: &TyRef, held: &[bool]) -> bool {
+    match r {
+        TyRef::Prim(_) => false,
+        TyRef::Native(_) => true,
+        TyRef::Array(e) => holds(e, held),
+        TyRef::Map(m) => holds(&m.key, held) || holds(&m.value, held),
+        TyRef::Named(i) => held.get(*i as usize).copied().unwrap_or(false),
+    }
+}
+
+/// The same for a type as sema has it.
+fn can_hold(t: &Table, held: &[bool], ty: &Type) -> bool {
+    !t.natives.is_empty() && get(t.clone(), ty.clone()).is_ok_and(|r| holds(&r, held))
+}
+
+/// Whether a value of type i can hold a native value, at any depth.
+pub fn holds_native(t: Table, i: i64) -> Result<bool, String> {
+    Ok(natives_inside(&t)[i as usize])
+}
+
+/// The native type a value of ty can hold and where, as in `holds the native
+/// type Queue (in .queue)`, if it can: the first, depth first.
+pub(crate) fn native_held(defs: &[TypeDef], ty: &Type) -> Option<String> {
+    fn find(
+        defs: &[TypeDef],
+        ty: &Type,
+        at: &str,
+        seen: &mut Vec<i64>,
+    ) -> Option<(String, String)> {
+        match ty {
+            Type::Prim(_) => None,
+            Type::Native(name) => Some((name.to_string(), at.to_string())),
+            Type::Named(n) => {
+                if seen.contains(&n.id) {
+                    return None;
+                }
+                seen.push(n.id);
+                find(defs, &defs[n.id as usize].ty, at, seen)
+            }
+            Type::Array(e) => find(defs, e, &format!("{at}[]"), seen),
+            Type::Map(m) => find(defs, &m.value, &format!("{at}[]"), seen),
+            Type::Struct(ms) | Type::Enum(ms) => ms
+                .iter()
+                .find_map(|m| find(defs, &m.ty, &format!("{at}.{}", m.name), seen)),
+        }
+    }
+    let (name, at) = find(defs, ty, "", &mut vec![])?;
+    Some(if at.is_empty() {
+        format!("is the native type {name}")
+    } else if at == "[]" {
+        format!("holds the native type {name} (in its elements)")
+    } else {
+        format!("holds the native type {name} (in {at})")
+    })
+}
+
+/// Why a route can't run its proc, if it's for the native types in what the
+/// proc takes or returns, which JSON can't hold. ctx, with a setup, isn't
+/// the request's. A proc that doesn't exist, or a raw route's, has its own
+/// error.
+pub(crate) fn native_in_route(
+    prog: &Program,
+    server: &str,
+    setup: bool,
+    proc: &str,
+) -> Option<String> {
+    let nodes = &prog.nodes;
+    let pid = prog.top.iter().copied().find(|&p| {
+        nodes[p as usize].qual.last().is_some_and(|q| &**q == proc)
+            && matches!(nodes[p as usize].kind, NodeKind::Proc(_))
+    })?;
+    let what = params_of(nodes, pid)
+        .iter()
+        .filter(|m| !(setup && &*m.name == "ctx"))
+        .find_map(|m| {
+            Some(format!(
+                "parameter {} {}",
+                m.name,
+                native_held(&prog.types, &m.ty)?
+            ))
+        })
+        .or_else(|| {
+            Some(format!(
+                "result {}",
+                native_held(&prog.types, &ret_of(nodes, pid))?
+            ))
+        })?;
+    Some(format!(
+        "http server {server} runs proc {proc}, but {proc}'s {what}, which can't be JSON"
+    ))
+}
+
+/// Finds the first route that can't run its proc because of a native type,
+/// and says why.
+pub fn native_routes(prog: Program, servers: List<ServerSpec>) -> Result<MaybeStr, String> {
+    let e = servers.iter().find_map(|s| {
+        s.routes
+            .iter()
+            .find_map(|r| native_in_route(&prog, &s.name, !s.setup.is_empty(), &r.proc))
+    });
+    Ok(e.map_or(MaybeStr::None, |e| MaybeStr::Some(e.into())))
+}
+
+/// Writes type i's derives.
+pub fn rust_derives(t: Table, i: i64) -> Result<Line, String> {
+    Ok(Line::L(
+        if natives_inside(&t)[i as usize] {
+            "#[derive(Clone)]"
+        } else {
+            "#[derive(Debug, Clone, PartialEq)]"
+        }
+        .into(),
+    ))
+}
+
+/// Writes type i's Debug, for one that can hold a native value: a native
+/// field prints as <native>. Nothing for others, which derive it.
+pub fn rust_debug_impl(t: Table, i: i64) -> Result<List<Line>, String> {
+    if !natives_inside(&t)[i as usize] {
+        return Ok(List::default());
+    }
+    let n = &t.types[i as usize];
+    // A field of another generated type prints itself; an array or map of
+    // native values can't.
+    let field = |m: &RefMember, x: String| {
+        if holds(&m.r, &[]) {
+            "&format_args!(\"<native>\")".to_string()
+        } else {
+            x
+        }
+    };
+    let mut out = vec![
+        format!("impl std::fmt::Debug for {} {{", n.name),
+        "fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {".into(),
+    ];
+    match &n.shape {
+        Shape::Struct(ms) => {
+            out.push(format!("f.debug_struct({})", q(&n.name)));
+            for m in ms.iter() {
+                let x = field(m, format!("&self.{}", rust_ident_of(&m.name)));
+                out.push(format!(".field({}, {x})", q(&m.name)));
+            }
+            out.push(".finish()".into());
+        }
+        Shape::Enum(ms) => {
+            out.push("match self {".into());
+            for m in ms.iter() {
+                let v = rust_ident_of(&m.name);
+                if is_void_ref(m.r.clone())? {
+                    out.push(format!("Self::{v} => f.write_str({}),", q(&m.name)));
+                    continue;
+                }
+                let x = field(m, "x".into());
+                let bind = if x == "x" { "x" } else { "_" };
+                out.push(format!(
+                    "Self::{v}({bind}) => f.debug_tuple({}).field({x}).finish(),",
+                    q(&m.name)
+                ));
+            }
+            out.push("}".into());
+        }
+    }
+    out.extend(["}".into(), "}".into(), "".into()]);
+    Ok(out.into_iter().map(|l| Line::L(l.into())).collect())
+}
+
+/// Finds the native type's own type in the language lang, if it has one.
+pub fn native_in(n: NativeType, lang: Str) -> Result<MaybeImpl, String> {
+    Ok(n.imps
+        .iter()
+        .find(|i| i.lang == lang)
+        .map_or(MaybeImpl::None, |i| MaybeImpl::Some(i.clone())))
+}
+
+/// Checks that a native type's Rust type is a name; otherwise the error says
+/// to write an alias.
+pub fn rust_type_not_a_name(n: NativeType, imp: ImplRef) -> Result<MaybeStr, String> {
+    let is_name = imp
+        .function
+        .chars()
+        .enumerate()
+        .all(|(i, c)| c == '_' || c.is_alphabetic() || (i > 0 && c.is_numeric()));
+    if is_name {
+        return Ok(MaybeStr::None);
+    }
+    let ty = &*imp.function;
+    // An alias can't be of itself.
+    let taken = ty
+        .split(|c: char| c != '_' && !c.is_alphanumeric())
+        .any(|w| *w == *n.name);
+    let alias = format!("{}{}", n.name, if taken { "Type" } else { "" });
+    Ok(MaybeStr::Some(
+        format!(
+            "{}'s Rust type must be the name of a pub type in {}, not {ty}: write an alias there, pub type {alias} = {ty};, and put {alias} in the reference instead",
+            n.name,
+            file_name(&imp.file),
+        )
+        .into(),
+    ))
+}
+
+/// A path's last part: for messages about files whose paths are relative to
+/// the generated code by now.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Writes each native type: an alias of the user's own, with a check that
+/// it's what generated code needs; or a placeholder if it has none in Rust.
+pub fn rust_native_lines(t: Table, paths: List<Str>) -> Result<List<Line>, String> {
+    let mut out: Vec<Line> = vec![];
+    for (i, n) in t.natives.iter().enumerate() {
+        let doc = rust_alias_doc(t.clone(), n.name.clone())?;
+        out.extend(doc.iter().cloned());
+        let name = &n.name;
+        let path = paths.get(i).map_or("", |p| &**p);
+        let lines = if path.is_empty() {
+            vec![
+                "///".to_string(),
+                format!("/// Stands in for {name}, which names no Rust type. Write one, and add"),
+                "/// `rust: \"file.rs:Name\"` to its declaration.".into(),
+                "#[derive(Clone)]".into(),
+                format!("pub struct {name};"),
+                "".into(),
+            ]
+        } else {
+            vec![
+                format!("pub type {name} = {path};"),
+                format!(
+                    "// An error here means that {name}'s type isn't Clone + Send + Sync + 'static."
+                ),
+                "// Generated code copies it by cloning it, and may use it on any thread.".into(),
+                "const _: () = {".into(),
+                "const fn native<T: Clone + Send + Sync + 'static>() {}".into(),
+                format!("native::<{name}>()"),
+                "};".into(),
+                "".into(),
+            ]
+        };
+        out.extend(lines.into_iter().map(|l| Line::L(l.into())));
+    }
+    Ok(out.into())
+}
+
+/// For each type in the table, whether a value of it can hold a native value,
+/// at any depth.
+pub(crate) fn natives_inside(t: &Table) -> Vec<bool> {
+    let mut held = vec![false; t.types.len()];
+    if t.natives.is_empty() {
+        return held;
+    }
+    // Types may refer to each other, so until nothing changes.
+    loop {
+        let next: Vec<bool> = t
+            .types
+            .iter()
+            .map(|n| {
+                let (Shape::Struct(ms) | Shape::Enum(ms)) = &n.shape;
+                ms.iter().any(|m| holds(&m.r, &held))
+            })
+            .collect();
+        if next == held {
+            return held;
+        }
+        held = next;
+    }
+}
+
 pub fn get(t: Table, ty: Type) -> Result<TyRef, String> {
     fn go(t: &Table, ty: &Type) -> Result<TyRef, String> {
         Ok(match ty {
             Type::Prim(p) => TyRef::Prim(p.clone()),
+            Type::Native(name) => native_ref(t.natives.clone(), name.clone())?,
             Type::Array(e) => TyRef::Array(std::sync::Arc::new(go(t, e)?)),
             Type::Map(m) => TyRef::Map(std::sync::Arc::new(TyRefMap {
                 key: std::sync::Arc::new(go(t, &m.key)?),
@@ -572,6 +867,7 @@ pub fn rust_render(t: Table, r: TyRef, qual: Str) -> Result<Str, String> {
             TyRef::Array(e) => format!("{q}List<{}>", go(t, e, q)),
             TyRef::Map(m) => format!("{q}Map<{}, {}>", go(t, &m.key, q), go(t, &m.value, q)),
             TyRef::Named(i) => format!("{q}{}", t.types[*i as usize].name),
+            TyRef::Native(i) => format!("{q}{}", t.natives[*i as usize].name),
         }
     }
     Ok(go(&t, &r, &qual).into())
@@ -1384,10 +1680,42 @@ pub fn sig_value(g: RGen, n: i64) -> Result<Str, String> {
     Ok(format!("let this = {} {{ {fields} }};", rtype(&g.table, &ty)?).into())
 }
 
-pub fn input_args(nodes: List<NodeDecl>, n: i64) -> Result<Str, String> {
-    Ok(params_of(&nodes, n)
+/// Borrows each value whose parameter is a native type: a func takes `&T`.
+pub fn borrowed(
+    defs: List<TypeDef>,
+    args: List<CallArg>,
+    values: List<Str>,
+) -> Result<List<Str>, String> {
+    Ok(args
         .iter()
-        .map(|p| format!("input.{}", rust_ident_of(&p.name)))
+        .zip(values.iter())
+        .map(|(a, v)| format!("{}{v}", borrow(&defs, &a.param)).into())
+        .collect())
+}
+
+/// `&` for a parameter whose own type is native, "" for any other.
+fn borrow(defs: &[TypeDef], param: &Type) -> &'static str {
+    match unfold(param, defs) {
+        Type::Native(_) => "&",
+        _ => "",
+    }
+}
+
+fn is_func(nodes: &List<NodeDecl>, n: i64) -> Result<bool, String> {
+    let base = base_of(nodes.clone(), n)?;
+    Ok(matches!(nodes[base as usize].kind, NodeKind::Func(_)))
+}
+
+/// Writes a node's arguments, its input's fields: a func's, borrowing the
+/// native ones; a proc's, moved.
+pub fn input_args(prog: Program, n: i64) -> Result<Str, String> {
+    let func = is_func(&prog.nodes, n)?;
+    Ok(params_of(&prog.nodes, n)
+        .iter()
+        .map(|p| {
+            let b = if func { borrow(&prog.types, &p.ty) } else { "" };
+            format!("{b}input.{}", rust_ident_of(&p.name))
+        })
         .collect::<Vec<_>>()
         .join(", ")
         .into())
@@ -1460,8 +1788,26 @@ pub fn spawn_arg_lines(
         .collect())
 }
 
-pub fn spawn_arg_vars(i: i64, args: List<CallArg>) -> Result<Str, String> {
-    let vars: Vec<String> = args.iter().map(|a| spawn_var(i, &a.name)).collect();
+/// Names those variables: borrowing the native ones, if the branch's node
+/// (target) is a func; a proc takes them by value.
+pub fn spawn_arg_vars(
+    prog: Program,
+    target: i64,
+    i: i64,
+    args: List<CallArg>,
+) -> Result<Str, String> {
+    let func = is_func(&prog.nodes, target)?;
+    let vars: Vec<String> = args
+        .iter()
+        .map(|a| {
+            let b = if func {
+                borrow(&prog.types, &a.param)
+            } else {
+                ""
+            };
+            format!("{b}{}", spawn_var(i, &a.name))
+        })
+        .collect();
     Ok(vars.join(", ").into())
 }
 
@@ -1565,10 +1911,21 @@ pub fn proc_prelude(g: RGen, pid: i64) -> Result<List<Line>, String> {
     let name = gn(nodes, pid);
     let (env, pc) = (format!("Env{name}"), format!("Pc{name}"));
     let order: Vec<i64> = gr.regions.iter().flat_map(|r| r.nodes.to_vec()).collect();
+    let held = natives_inside(&g.table);
+    let native = order.iter().any(|&n| {
+        can_hold(&g.table, &held, &ret_of(nodes, n))
+            || params_of(nodes, n)
+                .iter()
+                .any(|m| can_hold(&g.table, &held, &m.ty))
+    });
     let mut out: Vec<String> = vec![
         format!("// ---- proc {} ----", qn(nodes, pid)),
         "".into(),
-        "#[derive(Debug, Clone, Default)]".into(),
+        if native {
+            "#[derive(Clone, Default)]".into()
+        } else {
+            "#[derive(Debug, Clone, Default)]".into()
+        },
         format!("struct {env} {{"),
     ];
     for &n in &order {
@@ -1714,8 +2071,9 @@ fn signature(g: &RGen, n: i64, name: &str, types_path: &str) -> Result<String, S
         .iter()
         .map(|m| {
             Ok(format!(
-                "{}: {}",
+                "{}: {}{}",
                 rust_local(m.name.clone())?,
+                borrow(&g.prog.types, &m.ty),
                 rust_render(
                     g.table.clone(),
                     get(g.table.clone(), m.ty.clone())?,
@@ -1739,6 +2097,7 @@ fn signature(g: &RGen, n: i64, name: &str, types_path: &str) -> Result<String, S
 /// runtime, the input structs, the stubs and the coercion helpers.
 pub fn procs_file(g: RGen, body: Str) -> Result<Str, String> {
     let nodes = &g.prog.nodes;
+    let held = natives_inside(&g.table);
     let mut ls: Vec<Line> = vec![
         Line::L("// Code generated by vandorf. DO NOT EDIT.".into()),
         Line::L("#![allow(unused, non_snake_case, non_camel_case_types, unreachable_patterns, unreachable_code, clippy::all)]".into()),
@@ -1755,7 +2114,14 @@ pub fn procs_file(g: RGen, body: Str) -> Result<Str, String> {
             NodeKind::Func(_) | NodeKind::Id(_) | NodeKind::Sig(_)
         ) {
             ls.push(l(format!("/// Input of {}.", qn(nodes, id))));
-            ls.push(l("#[derive(Debug, Clone)]".into()));
+            let native = params_of(nodes, id)
+                .iter()
+                .any(|m| can_hold(&g.table, &held, &m.ty));
+            ls.push(l(if native {
+                "#[derive(Clone)]".into()
+            } else {
+                "#[derive(Debug, Clone)]".into()
+            }));
             ls.push(l(format!("struct {} {{", in_type(nodes.clone(), id)?)));
             for m in params_of(nodes, id).iter() {
                 ls.push(l(format!(
@@ -1804,7 +2170,10 @@ pub fn procs_file(g: RGen, body: Str) -> Result<Str, String> {
         ));
         let params: Vec<String> = params_of(nodes, n)
             .iter()
-            .map(|m| Ok(format!("_: {}", rtype(&g.table, &m.ty)?)))
+            .map(|m| {
+                let b = borrow(&g.prog.types, &m.ty);
+                Ok(format!("_: {b}{}", rtype(&g.table, &m.ty)?))
+            })
             .collect::<Result<_, String>>()?;
         ls.push(l(format!(
             "fn unimplemented_{}({}) -> Result<{}, Error> {{",
@@ -1866,6 +2235,12 @@ pub fn rust_main(
             match unfold(&m.ty, &prog.types) {
                 Type::Prim(p) if &**p != "void" => typed.push((m.name.to_string(), p.to_string())),
                 _ => {
+                    if let Some(h) = native_held(&prog.types, &m.ty) {
+                        return fail(format!(
+                            "{name} runs proc {entry}, but {entry}'s parameter {} {h}, which can't come from the command line",
+                            m.name
+                        ));
+                    }
                     let shown =
                         crate::vcc::run_show_type(m.ty.clone()).map_err(|e| e.to_string())?;
                     return fail(format!(
@@ -1875,6 +2250,11 @@ pub fn rust_main(
                 }
             }
         }
+    }
+    if let Some(h) = native_held(&prog.types, &ret_of(nodes, pid)) {
+        return fail(format!(
+            "{name} runs proc {entry}, but {entry}'s result {h}, which can't be printed"
+        ));
     }
     let usage = if argv {
         format!("usage: {name} <{}...>", params[0].name)
@@ -3125,8 +3505,9 @@ pub fn rust_signature(
             // As an implementation names them: generated code's renames
             // (`dim_`) are its own.
             Ok(format!(
-                "{}: {}",
+                "{}: {}{}",
                 rust_ident_of(&m.name),
+                borrow(&prog.types, &m.ty),
                 rust_render(
                     t.clone(),
                     get(t.clone(), m.ty.clone())?,
@@ -3163,14 +3544,6 @@ pub fn mountable_stem(file: Str) -> Result<bool, String> {
             .enumerate()
             .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
     Ok(valid && !["types", "procs", "http"].contains(&&*stem))
-}
-
-/// Finds the file of a func's Rust implementation, relative to the module.
-pub fn rs_impl_file(n: NodeDecl) -> Result<Str, String> {
-    match impl_in(n, "rust".into())? {
-        MaybeImpl::Some(i) => Ok(i.file),
-        MaybeImpl::None => Err("rs_impl_file: no Rust implementation".into()),
-    }
 }
 
 /// Writes mod.rs's lines mounting implementation files outside the crate's

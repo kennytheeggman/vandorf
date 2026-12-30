@@ -163,3 +163,27 @@ pub fn graph_text(header: Str, grid: Json) -> Result<Str, String> {
 pub fn tail(xs: List<Str>) -> Result<List<Str>, String> {
     Ok(xs.iter().skip(1).cloned().collect())
 }
+
+/// The native types the graphs mention, a line each before them: `type Queue =
+/// go: "queue.go:chan int"`; the graphs alone if they mention none.
+pub fn with_native_types(types: List<TypeDef>, graphs: List<Str>) -> Result<List<Str>, String> {
+    let words: std::collections::HashSet<&str> = graphs
+        .iter()
+        .flat_map(|g| g.split(|c: char| !c.is_alphanumeric() && c != '_'))
+        .collect();
+    let mut lines = vec![];
+    for t in types.iter() {
+        if !t.imps.is_empty() && words.contains(&*t.name) {
+            lines.push(format!(
+                "type {} = {}",
+                t.name,
+                super::doc_leaf::show_def(t.clone())?
+            ));
+        }
+    }
+    if lines.is_empty() {
+        return Ok(graphs);
+    }
+    let first: List<Str> = vec![Str::from(lines.join("\n"))].into();
+    Ok(first.concat(&graphs))
+}

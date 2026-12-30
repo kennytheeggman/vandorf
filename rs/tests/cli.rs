@@ -548,3 +548,166 @@ fn init_starts_a_project() {
     assert!(!ok && out.contains("too many arguments for init"), "{out}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Native types: a channel, one whose Go type has the typedef's name in it,
+/// and one named differently from its type.
+const NATIVE_SYS: &str = r#"type Queue = go: "../go/q/q.go:chan int", rust: "../rs/src/impls.rs:Queue";
+type Conn = go: "../go/q/q.go:**Conn", rust: "../rs/src/impls.rs:Conn";
+type Replica = go: "../go/q/q.go:Conn", rust: "../rs/src/impls.rs:Conn";
+type Conns = []Conn;
+func Make(n: int): Queue = go: "../go/q/q.go:Make", rust: "../rs/src/impls.rs:make";
+func Use(q: Queue, c: Conn, r: Replica, all: Conns): []Conn = go: "../go/q/q.go:Use", rust: "../rs/src/impls.rs:use_it";
+proc P(c: Conn, r: Replica): int {
+	func Todo(q: Queue): Conn;
+	P -> Make(n = 1);
+	Make -> Todo(q = this);
+	Todo -> Use(q = Make, c = this, r = P.r, all = [this]);
+	Use -> id(this.len);
+}
+"#;
+
+const NATIVE_RS: &str = "use crate::app::types;
+#[derive(Clone)]
+pub struct Queue;
+#[derive(Clone)]
+pub struct Conn;
+pub fn make(n: i64) -> Result<Queue, String> { Ok(Queue) }
+pub fn use_it(q: &Queue, c: &types::Conn, r: &Conn, all: types::Conns) -> Result<types::List<Conn>, String> { Ok(all) }
+";
+
+const NATIVE_GO: &str = "package q
+
+import \"context\"
+
+type Conn struct{}
+
+func Make(ctx context.Context, n int) (chan int, error) { return make(chan int, n), nil }
+func Use(ctx context.Context, q chan int, c **Conn, r Conn, all []**Conn) ([]**Conn, error) { return all, nil }
+";
+
+fn native_project(name: &str, sys: &str, rs: &str, go: &str) -> PathBuf {
+    let dir = impl_project(name, sys, rs, "package app\n");
+    std::fs::create_dir_all(dir.join("go/q")).unwrap();
+    std::fs::write(dir.join("go/q/q.go"), go).unwrap();
+    dir
+}
+
+/// What `vcc build` says of these, and whether it succeeds.
+fn build_native(name: &str, sys: &str, rs: &str, go: &str) -> (bool, String) {
+    let dir = native_project(name, sys, rs, go);
+    let got = vcc(&dir, &["build"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    got
+}
+
+fn change(s: &str, from: &str, to: &str) -> String {
+    assert!(s.contains(from), "no {from:?}");
+    s.replace(from, to)
+}
+
+#[test]
+fn checks_native_types_leaves() {
+    // As the language writes the type or by the typedef's name.
+    let by_name = change(&change(NATIVE_RS, "use crate::app::types;", "use crate::app::types::{self, *};"), "r: &Conn", "r: &Replica");
+    for (i, rs) in [NATIVE_RS, &by_name].into_iter().enumerate() {
+        let (ok, out) = build_native(&format!("native-ok{i}"), NATIVE_SYS, rs, NATIVE_GO);
+        assert!(ok && !out.contains("error") && !out.contains("warning"), "{out}");
+    }
+    for (i, (from, to, want)) in [
+        ("q: &Queue", "q: &mut Queue", "parameter 1 is `q: &mut Queue`, expected `q: &Queue`"),
+        ("q: &Queue", "q: Queue", "parameter 1 is `q: Queue`, expected `q: &Queue`"),
+        ("Result<Queue,", "Result<&Queue,", "it returns `Result<&Queue, _>`, expected `Result<Queue, _>`"),
+    ].into_iter().enumerate() {
+        let (ok, out) = build_native(&format!("native-rs{i}"), NATIVE_SYS, &change(NATIVE_RS, from, to), NATIVE_GO);
+        assert!(!ok && out.contains(want), "{out}");
+    }
+    for (i, (from, to, want)) in [
+        ("(chan int, error)", "(int, error)", "it returns `(int, error)`, expected `(chan int, error)`"),
+        ("c **Conn", "c *Conn", "parameter 2 is `c *Conn`, expected `c **Conn`"),
+        ("r Conn", "r **Conn", "parameter 3 is `r **Conn`, expected `r Conn`"),
+    ].into_iter().enumerate() {
+        let (ok, out) = build_native(&format!("native-go{i}"), NATIVE_SYS, NATIVE_RS, &change(NATIVE_GO, from, to));
+        assert!(!ok && out.contains(want), "{out}");
+    }
+}
+
+#[test]
+fn missing_native_types_are_warnings() {
+    for (i, (sys, rs, want)) in [
+        (NATIVE_SYS.to_string(), change(NATIVE_RS, "pub struct Queue;", "pub struct Other;"), "warning: native type Queue is Queue in rs/src/impls.rs, which does not define Queue\n --> sys/a.sys:1:"),
+        (change(NATIVE_SYS, "impls.rs:Queue", "none.rs:Queue"), NATIVE_RS.into(), "warning: native type Queue is Queue in rs/src/none.rs, which does not exist\n --> sys/a.sys:1:"),
+        (change(NATIVE_SYS, "q.go:chan int", "none.go:chan int"), NATIVE_RS.into(), "warning: native type Queue is chan int in go/q/none.go, which does not exist\n --> sys/a.sys:1:"),
+    ].into_iter().enumerate() {
+        let (ok, out) = build_native(&format!("native-missing{i}"), &sys, &rs, NATIVE_GO);
+        assert!(ok && out.contains(want) && out.matches("warning: native").count() == 1, "{out}");
+    }
+
+    // Without a reference for a language, it gets a placeholder.
+    let sys = "type Queue = LANG;\nproc P(q: Queue): Queue {\n\tfunc F(q: Queue): Queue;\n\tP -> F(this.q);\n}\n";
+    let sys = change(sys, "F(this.q)", "F(q = this.q)");
+    for (lang, reference, file, text) in [
+        ("Rust", "go: \"../go/q/q.go:chan int\"", "rs/src/app/types.rs", "pub struct Queue;"),
+        ("Go", "rust: \"../rs/src/impls.rs:Queue\"", "go/app/types/types_vandorf.go", "type Queue struct{}"),
+    ] {
+        let dir = native_project(&format!("native-none-{lang}"), &change(&sys, "LANG", reference), NATIVE_RS, NATIVE_GO);
+        let (ok, out) = vcc(&dir, &["build"]);
+        assert!(ok && out.contains(&format!("warning: native type Queue names no {lang} type, so generated code has a placeholder for it\n --> sys/a.sys:1:")), "{out}");
+        let types = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert!(types.contains(text), "{types}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn native_references_that_cannot_work() {
+    // Each needs its label, whatever the file's extension.
+    let (ok, out) = build_native("native-label", &change(NATIVE_SYS, "rust: \"../rs/src/impls.rs:Queue\"", "\"../rs/src/impls.rs:Queue\""), NATIVE_RS, NATIVE_GO);
+    assert!(!ok && out.contains("Queue doesn't say which language this type is in"), "{out}");
+
+    // Rust's is a name; the alias suggested isn't of itself.
+    let (ok, out) = build_native("native-name", &change(NATIVE_SYS, "impls.rs:Queue", "impls.rs:Vec<Queue>"), NATIVE_RS, NATIVE_GO);
+    assert!(!ok && out.contains("must be the name of a pub type in impls.rs, not Vec<Queue>: write an alias there, pub type QueueType = Vec<Queue>;"), "{out}");
+
+    // A package that imports the generated types, in any of the files vcc
+    // knows of it, can't have a type they need.
+    let sys = change(NATIVE_SYS, "proc P", "func Got(): Conns = go: \"../go/q/got.go:Got\", rust: \"../rs/src/impls.rs:got\";\nproc P");
+    let dir = native_project("native-cycle", &sys, NATIVE_RS, NATIVE_GO);
+    std::fs::write(dir.join("go/q/got.go"), "package q\n\nimport (\n\t\"context\"\n\n\t\"example.com/t/app/types\"\n)\n\nfunc Got(ctx context.Context) (types.Conns, error) { return nil, nil }\n").unwrap();
+    let (ok, out) = vcc(&dir, &["build"]);
+    assert!(!ok && out.contains("Conn's Go type is in q.go, whose package imports the generated types") && out.contains("move Conn to a package of its own"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn entry_points_refuse_native_values() {
+    let sys = change(NATIVE_SYS, "proc P(", "type Held = { conns: []Conn };\nproc Out(): Held {\n\tOut -> id({ conns = [] });\n}\nproc Setup(): Conn {\n\tfunc Dial(): Conn;\n\tSetup -> Dial();\n}\nproc Hi(ctx: Conn, name: string): string {\n\tHi -> id(this.name);\n}\nproc In(req: { body: Conn }): string {\n\tIn -> id(\"\");\n}\nproc P(");
+    for (i, (entry, want)) in [
+        ("[bin.b]\nentry = \"P\"\n", Some(["proc P", "parameter c", "native type Conn"])),
+        ("[bin.b]\nentry = \"Out\"\n", Some(["proc Out", "result", "native type Conn"])),
+        ("[http.h]\naddr = \":0\"\nroutes = { \"GET /\" = \"Out\" }\n", Some(["Out", "result", "native type Conn"])),
+        ("[http.h]\naddr = \":0\"\nroutes = { \"POST /\" = \"In\" }\n", Some(["In", "body", "native type Conn"])),
+        // What setup returns stays in the server.
+        ("[http.h]\naddr = \":0\"\nsetup = \"Setup\"\nroutes = { \"GET /\" = \"Hi\" }\n", None),
+    ].into_iter().enumerate() {
+        // Each language refuses them itself.
+        for (lang, table) in [("go", "[go]\nout = \"go/app\"\n"), ("rust", "[rust]\nout = \"rs/src/app\"\n")] {
+            let dir = native_project(&format!("native-entry{i}-{lang}"), &sys, NATIVE_RS, NATIVE_GO);
+            std::fs::write(dir.join("vandorf.toml"), format!("{MANIFEST}{table}{entry}")).unwrap();
+            let (ok, out) = vcc(&dir, &["build"]);
+            match want {
+                Some(want) => assert!(!ok && want.iter().all(|w| out.contains(w)), "{entry} {lang}: {out}"),
+                None => assert!(ok && !out.contains("error"), "{lang}: {out}"),
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn graphs_show_native_types() {
+    let dir = native_project("native-graph", NATIVE_SYS, NATIVE_RS, NATIVE_GO);
+    let (ok, out) = vcc(&dir, &["graph", "P"]);
+    assert!(ok && out.starts_with(NATIVE_SYS.split(";\ntype Conns").next().unwrap().replace(";\n", "\n").as_str()), "{out}");
+    assert!(out.contains("func Make(n: int): Queue"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

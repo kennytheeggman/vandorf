@@ -1,0 +1,6 @@
+type Q = go: "q.go:chan int", rust: "q.rs:Q"; type P = Q; type S = { q: Q, ps: []P }; type R<T> = { x: T }; type X = R<Q>; type Y = R<[]P>; proc P(): int { func X(): int; P -> X(); }
+---
+#0 edge #1: call #2() @176..177 text=""
+#0 spawned={}
+#0 region 0: parent=-1 entry=1 elem=void nodes=[1, 2] sink=-1
+#0 region_of={1: 0, 2: 0} opens={}

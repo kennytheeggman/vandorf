@@ -195,11 +195,29 @@ pub fn starts_with(text: Str, prefix: Str) -> Result<bool, String> {
     Ok(text.starts_with(&*prefix))
 }
 
-/// Rebases each func's implementation paths from the .sys file naming them
-/// onto `out`, the output directory (dirs[file id] is that file's directory),
+/// Rebases the paths each func and native type names from the .sys file naming
+/// them onto `out`, the output directory (dirs[file id] is that file's directory),
 /// so generated code can reach them.
 pub fn rebase_impls(prog: Program, dirs: List<Str>, out: Str) -> Result<Program, String> {
+    let rebase = |imps: &List<ImplRef>| -> List<ImplRef> {
+        imps.iter()
+            .map(|i| {
+                let mut i = i.clone();
+                let full = normalize(&Path::new(&*dirs[i.span.file as usize]).join(&*i.file));
+                i.file = relative(slash(&full).into(), out.clone()).unwrap();
+                i
+            })
+            .collect()
+    };
     let mut prog = prog;
+    prog.types = prog
+        .types
+        .iter()
+        .map(|t| TypeDef {
+            imps: rebase(&t.imps),
+            ..t.clone()
+        })
+        .collect();
     let nodes: Vec<NodeDecl> = prog
         .nodes
         .iter()
@@ -207,17 +225,7 @@ pub fn rebase_impls(prog: Program, dirs: List<Str>, out: Str) -> Result<Program,
             let mut n = n.clone();
             if let NodeKind::Func(f) = &n.kind {
                 let mut f = f.clone();
-                f.imps = f
-                    .imps
-                    .iter()
-                    .map(|i| {
-                        let mut i = i.clone();
-                        let full =
-                            normalize(&Path::new(&*dirs[i.span.file as usize]).join(&*i.file));
-                        i.file = relative(slash(&full).into(), out.clone()).unwrap();
-                        i
-                    })
-                    .collect();
+                f.imps = rebase(&f.imps);
                 n.kind = NodeKind::Func(f);
             }
             n
@@ -638,7 +646,8 @@ with the command-line arguments, and per [http.<name>] a server for each
 language (which takes --addr to listen elsewhere). A func names its
 implementation in each language by the language's table: `= go:
 \"file:function\", rust: \"file:function\"`, files relative to the .sys file; a
-project with one language can leave the label out. After generating a language,
+project with one language can leave the label out. A native type names its type
+in each language the same way. After generating a language,
 build runs that language's `post` commands; test runs each
 language's `test` commands. They run in the manifest's directory; the first
 that fails fails the command.
@@ -911,9 +920,9 @@ pub fn quiet(_s: Str) -> Result<(), String> {
     Ok(())
 }
 
-/// Lists a check for each func implemented in Rust: its file (absolute), its
-/// function, the warnings to print if the file is missing or doesn't define
-/// it, and its declaration's signature and doc.
+/// Lists a check for each native type, then for each func implemented in
+/// Rust: its file (absolute), its function, the warnings to print if the file
+/// is missing or doesn't define it, and its declaration's signature and doc.
 pub fn impl_checks(
     prog: Program,
     t: Table,
@@ -932,7 +941,7 @@ pub fn impl_checks(
         MaybeStr::None => "types".into(),
     };
     let out_dir = normalize(Path::new(&*out));
-    let mut checks = vec![];
+    let mut checks = native_checks(&t, "rust", &out, &root, &paths, &srcs)?;
     for (id, n) in prog.nodes.iter().enumerate() {
         let NodeKind::Func(_) = &n.kind else { continue };
         let MaybeImpl::Some(i) = super::gen_leaf::impl_in(n.clone(), "rust".into())? else {
@@ -1004,11 +1013,23 @@ fn expected_note(keyword: &str, doc: &str, sig: &str) -> String {
 }
 
 /// A signature as the check compares them: each parameter's name and type,
-/// and the result's types, with whitespace and package or module paths
-/// dropped (`types::List<types::Tok>` is `List<Tok>`).
+/// and the result's types, with package or module paths dropped and only the
+/// whitespace that separates words (`types::List<types::Tok>` is `List<Tok>`).
 struct Sig {
     params: Vec<(String, String)>,
     ret: Vec<String>,
+}
+
+/// What names in a signature's types stand for.
+struct Names {
+    /// Typedef aliases, by name.
+    aliases: std::collections::HashMap<String, String>,
+    /// Native types by their typedef's name, as the language writes them.
+    natives: std::collections::HashMap<String, String>,
+    /// Whether to write out a native type wherever its name is, not only
+    /// after `types` (`types.Conn`): elsewhere `Conn` can also be the user's
+    /// own type.
+    anywhere: bool,
 }
 
 /// Splits s at its commas outside brackets.
@@ -1054,55 +1075,54 @@ fn balanced(s: &str, open: char, close: char) -> Option<(&str, &str)> {
     None
 }
 
-/// A type with whitespace, `r#` and paths dropped, and each typedef alias
-/// (`aliases`: name to what it stands for) written out.
-fn norm_ty(t: &str, aliases: &std::collections::HashMap<String, String>) -> String {
+/// A type with `r#`, paths and needless whitespace dropped, and what each
+/// name stands for written out.
+fn norm_ty(t: &str, names: &Names) -> String {
     let mut out = String::new();
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut String, next: Option<char>| {
-        let w = std::mem::take(word);
-        match next {
-            // A path segment: `types::`, `types.`.
-            Some(':') | Some('.') => {}
-            _ => out.push_str(aliases.get(&w).map_or(&w, |a| a)),
-        }
-    };
     let cs: Vec<char> = t.chars().collect();
-    let mut i = 0;
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '#';
+    let (mut i, mut path) = (0, String::new());
     while i < cs.len() {
         let c = cs[i];
-        if c.is_alphanumeric() || c == '_' || c == '#' {
-            word.push(c);
-        } else if c.is_whitespace() {
-            // Dropped, but it ends a word.
-            if !word.is_empty() {
-                let next = cs[i..].iter().find(|c| !c.is_whitespace()).copied();
-                flush(&mut word, &mut out, next);
+        if is_word(c) {
+            let from = i;
+            while i < cs.len() && is_word(cs[i]) {
+                i += 1;
             }
+            let word: String = cs[from..i].iter().collect();
+            let word = word.strip_prefix("r#").unwrap_or(&word);
+            let mut next = i;
+            while next < cs.len() && cs[next].is_whitespace() {
+                next += 1;
+            }
+            let at = |n: usize| cs.get(next + n).copied();
+            // A path segment, `types::` or `types.`, but not Go's `...`.
+            if (at(0) == Some(':') && at(1) == Some(':'))
+                || (at(0) == Some('.') && at(1) != Some('.'))
+            {
+                i = next + if at(0) == Some(':') { 2 } else { 1 };
+                path = word.to_string();
+                continue;
+            }
+            if out.ends_with(|c: char| is_word(c)) || out.ends_with("chan<-") {
+                out.push(' ');
+            }
+            let native = names.anywhere || path == "types";
+            let shown = names
+                .natives
+                .get(word)
+                .filter(|_| native)
+                .or_else(|| names.aliases.get(word));
+            out.push_str(shown.map_or(word, |s| s));
         } else {
-            if !word.is_empty() {
-                flush(&mut word, &mut out, Some(c));
-            }
-            if c == ':' && cs.get(i + 1) == Some(&':') {
-                i += 2;
-                continue;
-            }
-            // Go's `...T`; any other `.` ends a package name.
-            if c == '.' && cs.get(i + 1) == Some(&'.') && cs.get(i + 2) == Some(&'.') {
-                out.push_str("...");
-                i += 3;
-                continue;
-            }
-            if c != '.' {
+            if !c.is_whitespace() {
                 out.push(c);
             }
+            i += 1;
         }
-        i += 1;
+        path.clear();
     }
-    if !word.is_empty() {
-        flush(&mut word, &mut out, None);
-    }
-    out.replace("r#", "")
+    out
 }
 
 /// Where `fn name` (keyword `fn`) or `func Name` (`func`) is defined in src:
@@ -1165,7 +1185,7 @@ fn doc_above(src: &str, line: usize, marker: &str) -> String {
 }
 
 /// A Rust signature, from `(params) -> Result<T, E>` (after the name).
-fn rust_sig(rest: &str, aliases: &std::collections::HashMap<String, String>) -> Option<Sig> {
+fn rust_sig(rest: &str, names: &Names) -> Option<Sig> {
     let mut rest = rest;
     if rest.starts_with('<') {
         rest = balanced(rest, '<', '>')?.1.trim_start();
@@ -1177,7 +1197,7 @@ fn rust_sig(rest: &str, aliases: &std::collections::HashMap<String, String>) -> 
         let name = name.trim().trim_start_matches("mut ").trim();
         params.push((
             name.trim_start_matches("r#").to_string(),
-            norm_ty(ty, aliases),
+            norm_ty(ty, names),
         ));
     }
     let after = after.trim_start();
@@ -1185,7 +1205,7 @@ fn rust_sig(rest: &str, aliases: &std::collections::HashMap<String, String>) -> 
         Some(r) => {
             let end = r.find(['{', ';']).unwrap_or(r.len());
             let r = r[..end].split(" where").next().unwrap_or("").trim();
-            norm_ty(r, aliases)
+            norm_ty(r, names)
         }
         None => "()".to_string(),
     };
@@ -1204,51 +1224,55 @@ fn rust_sig(rest: &str, aliases: &std::collections::HashMap<String, String>) -> 
 }
 
 /// A Go signature, from `(ctx context.Context, params) (T, error)`.
-fn go_sig(rest: &str, aliases: &std::collections::HashMap<String, String>) -> Option<Sig> {
+fn go_sig(rest: &str, names: &Names) -> Option<Sig> {
     let mut rest = rest;
     if rest.starts_with('[') {
         rest = balanced(rest, '[', ']')?.1;
     }
     let (ps, after) = balanced(rest, '(', ')')?;
-    // `a, b int` names two parameters of one type.
-    let parts = split_top(ps);
-    let named = parts.iter().any(|p| p.contains(' '));
-    let mut params: Vec<(String, String)> = vec![];
-    let mut pending = 0;
-    for p in parts {
-        match p.split_once(' ') {
-            Some((name, ty)) if named => {
-                let ty = norm_ty(ty, aliases);
-                for q in params.iter_mut().rev().take(pending) {
-                    q.1 = ty.clone();
-                }
-                pending = 0;
-                params.push((name.to_string(), ty));
-            }
-            _ if named => {
-                params.push((p.to_string(), String::new()));
-                pending += 1;
-            }
-            _ => params.push(("_".to_string(), norm_ty(&p, aliases))),
-        }
-    }
     let after = after.trim_start();
-    let end = after.find('{').unwrap_or(after.len());
-    let r = after[..end].trim();
-    let r = r
-        .strip_prefix('(')
-        .and_then(|r| r.strip_suffix(')'))
-        .unwrap_or(r);
-    let ret = split_top(r)
-        .iter()
-        .map(|x| {
-            let x = x.trim();
-            // A named result: `n int`.
-            let ty = x.rsplit_once(' ').map_or(x, |(_, t)| t);
-            norm_ty(ty, aliases)
-        })
-        .collect();
-    Some(Sig { params, ret })
+    let ret = match balanced(after, '(', ')') {
+        Some((r, _)) => r,
+        None => after[..after.find('{').unwrap_or(after.len())].trim(),
+    };
+    Some(Sig {
+        params: go_fields(ps, names),
+        ret: go_fields(ret, names).into_iter().map(|(_, t)| t).collect(),
+    })
+}
+
+/// A Go list of parameters or results: each one's name ("_" if they have
+/// none) and type. `a, b int` names two of one type.
+fn go_fields(list: &str, names: &Names) -> Vec<(String, String)> {
+    let parts = split_top(list);
+    // A name comes before a space, and so do words of a type (`chan int`).
+    let field = |p: &str| -> Option<(String, String)> {
+        let (name, ty) = p.split_once(char::is_whitespace)?;
+        let word = name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        (word && !["chan", "func", "map", "struct", "interface"].contains(&name))
+            .then(|| (name.to_string(), ty.trim().to_string()))
+    };
+    // They all have names or none has, and the last says a type either way.
+    if !parts.last().is_some_and(|p| field(p).is_some()) {
+        return parts
+            .iter()
+            .map(|p| ("_".to_string(), norm_ty(p, names)))
+            .collect();
+    }
+    let mut out: Vec<(String, String)> = vec![];
+    let mut ty = String::new();
+    for p in parts.iter().rev() {
+        let name = match field(p) {
+            Some((name, t)) => {
+                ty = norm_ty(&t, names);
+                name
+            }
+            None => p.clone(),
+        };
+        out.push((name, ty.clone()));
+    }
+    out.reverse();
+    out
 }
 
 /// An implementation's signature as written, on one line: from its name
@@ -1334,26 +1358,43 @@ fn sig_diff(keyword: &str, want: &Sig, got: &Sig) -> Option<String> {
 /// a signature that doesn't match, and one for a doc comment that doesn't.
 pub fn impl_mismatches(src: Str, c: ImplCheck, t: Table) -> Result<List<Str>, String> {
     let rust = &*c.keyword == "fn";
-    let aliases: std::collections::HashMap<String, String> = t
+    if &*c.keyword == "type" {
+        return Ok(List::default());
+    }
+    let lang = if rust { "rust" } else { "go" };
+    // Without aliases first, as writing them out needs the native types.
+    let mut names = Names {
+        aliases: Default::default(),
+        natives: Default::default(),
+        anywhere: false,
+    };
+    for n in t.natives.iter() {
+        if let Some(i) = n.imps.iter().find(|i| &*i.lang == lang) {
+            let own = norm_ty(&i.function, &names);
+            names.natives.insert(n.name.to_string(), own);
+        }
+    }
+    let aliases = t
         .aliases
         .iter()
         .map(|a| {
             let shown = if rust {
-                super::gen_leaf::rust_render(t.clone(), a.r.clone(), "".into())
+                super::gen_leaf::rust_render(t.clone(), a.r.clone(), "types::".into())
             } else {
-                super::go_leaf::go_render(t.clone(), a.r.clone(), "".into())
+                super::go_leaf::go_render(t.clone(), a.r.clone(), "types.".into())
             };
-            Ok((a.name.to_string(), norm_ty(&shown?, &Default::default())))
+            Ok((a.name.to_string(), norm_ty(&shown?, &names)))
         })
         .collect::<Result<_, String>>()?;
+    names.aliases = aliases;
     let Some((line, rest)) = find_def(&src, &c.keyword, &c.function) else {
         return Ok(List::default());
     };
-    let parse = |s: &str| {
+    let parse = |s: &str, names: &Names| {
         if rust {
-            rust_sig(s, &aliases)
+            rust_sig(s, names)
         } else {
-            go_sig(s, &aliases)
+            go_sig(s, names)
         }
     };
     let impl_name = format!("{} {} in {}", c.keyword, c.function, c.shown);
@@ -1374,7 +1415,36 @@ pub fn impl_mismatches(src: Str, c: ImplCheck, t: Table) -> Result<List<Str>, St
         .sig
         .split_once(&format!("{} {}", c.keyword, c.function))
         .map_or("", |(_, r)| r);
-    let (want, got) = (parse(want_rest), parse(rest));
+    // The implementation may write a native type as itself or by its
+    // typedef's name, and the two can share a name (`*Conn`, `types.Conn`).
+    // Without `types` before it, a name is taken for the user's own type,
+    // or, where that doesn't match, for the typedef's.
+    let want = parse(want_rest, &names);
+    let as_itself = parse(rest, &names);
+    names.anywhere = true;
+    let by_name = parse(rest, &names);
+    let got = match (&want, as_itself, by_name) {
+        (Some(w), Some(a), Some(b)) => {
+            let own = |i: usize| w.params.get(i).is_some_and(|w| w.1 == b.params[i].1);
+            let params = a.params.iter().enumerate().map(|(i, p)| {
+                if own(i) {
+                    b.params[i].clone()
+                } else {
+                    p.clone()
+                }
+            });
+            let ret = if w.ret == b.ret {
+                b.ret.clone()
+            } else {
+                a.ret.clone()
+            };
+            Some(Sig {
+                params: params.collect(),
+                ret,
+            })
+        }
+        (_, a, _) => a,
+    };
     let diff = match (&want, &got) {
         (Some(w), Some(g)) => sig_diff(&c.keyword, w, g),
         (_, None) => Some("its signature can't be read".to_string()),
@@ -1425,11 +1495,153 @@ pub fn impl_mismatches(src: Str, c: ImplCheck, t: Table) -> Result<List<Str>, St
 }
 
 /// Whether src defines `fn function` (or a generic `fn function<` / `func
-/// Function[T any](`); keyword is fn or func.
+/// Function[T any](`), or a type; keyword is fn, func or type.
 pub fn defines_fn(src: Str, function: Str, keyword: Str) -> Result<bool, String> {
+    if &*keyword == "type" {
+        return Ok(function.is_empty() || defines_type(&src, &function));
+    }
     Ok(["(", "<", "["]
         .iter()
         .any(|open| src.contains(&format!("{keyword} {function}{open}"))))
+}
+
+/// Whether src defines a type called name, or in Rust brings one in with
+/// `use`.
+fn defines_type(src: &str, name: &str) -> bool {
+    let words = |l: &str| -> Vec<String> {
+        l.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (mut using, mut group) = (false, false);
+    for l in src.lines() {
+        let l = l.trim();
+        if l.starts_with("//") {
+            continue;
+        }
+        let ws = words(l);
+        // A `use` goes on until its `;`, a Go `type (` until its `)`.
+        using |= l.starts_with("pub use ") || l.starts_with("pub(crate) use ");
+        if using && ws.iter().any(|w| w == name) {
+            return true;
+        }
+        using &= !l.contains(';');
+        if group && ws.first().is_some_and(|w| w == name) {
+            return true;
+        }
+        group = (group && !l.starts_with(')')) || l.starts_with("type (");
+        if ws
+            .windows(2)
+            .any(|w| ["struct", "enum", "union", "type"].contains(&&*w[0]) && w[1] == name)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Lists a check for each native type: that its file, relative to out,
+/// exists and defines it, or that it names one in the language lang.
+fn native_checks(
+    t: &Table,
+    lang: &str,
+    out: &str,
+    root: &Str,
+    paths: &[Str],
+    srcs: &[Str],
+) -> Result<Vec<ImplCheck>, String> {
+    let out_dir = normalize(Path::new(out));
+    let mut checks = vec![];
+    for n in t.natives.iter() {
+        let imp = n.imps.iter().find(|i| &*i.lang == lang);
+        let Some(at) = imp.or(n.imps.first()) else {
+            continue;
+        };
+        let f = at.span.file as usize;
+        let name = &n.typedef;
+        let warn = |msg: String, notes: Vec<Str>| -> Result<Str, String> {
+            snippet(
+                "warning".into(),
+                msg.into(),
+                paths.get(f).cloned().unwrap_or_else(|| "?".into()),
+                srcs.get(f).cloned().unwrap_or_default(),
+                at.span.at,
+                at.span.end,
+                notes.into(),
+            )
+        };
+        let check =
+            |path: Str, shown: Str, function: Str, missing: Str, undefined: Str| ImplCheck {
+                path,
+                function,
+                keyword: "type".into(),
+                missing,
+                undefined,
+                qual: name.clone(),
+                shown,
+                sig: "".into(),
+                doc: "".into(),
+                decl_path: "".into(),
+                decl_text: "".into(),
+                at: 0,
+                end: 0,
+            };
+        let shown_lang = if lang == "go" { "Go" } else { "Rust" };
+        let Some(imp) = imp else {
+            // No file: the warning is that it's missing.
+            let example = if lang == "go" {
+                "file.go:Type"
+            } else {
+                "file.rs:Name"
+            };
+            let missing = warn(
+                format!(
+                    "native type {name} names no {shown_lang} type, so generated code has a placeholder for it"
+                ),
+                vec![format!("write the type, and add {lang}: {example:?}").into()],
+            )?;
+            checks.push(check("".into(), "".into(), "".into(), missing, "".into()));
+            continue;
+        };
+        let path = normalize(&out_dir.join(&*imp.file));
+        let shown = relative(slash(&path).into(), root.clone())?;
+        // Go's own names in it; a built-in or library type has none.
+        let types: Vec<String> = if lang == "go" {
+            let own = super::go_leaf::go_own_types(&imp.function);
+            if own.is_empty() {
+                vec![String::new()]
+            } else {
+                own
+            }
+        } else {
+            vec![imp.function.to_string()]
+        };
+        for ty in types {
+            let missing = warn(
+                format!(
+                    "native type {name} is {} in {shown}, which does not exist",
+                    imp.function
+                ),
+                vec![],
+            )?;
+            let undefined = warn(
+                format!(
+                    "native type {name} is {} in {shown}, which does not define {ty}",
+                    imp.function
+                ),
+                vec![],
+            )?;
+            checks.push(check(
+                slash(&path).into(),
+                shown.clone(),
+                ty.as_str().into(),
+                missing,
+                undefined,
+            ));
+        }
+    }
+    Ok(checks)
 }
 
 /// Lists the languages a manifest configures, by their tables' names, which
@@ -1595,7 +1807,7 @@ pub fn go_impl_checks(
     let types_dir = unwrap_or(g.types_dir.clone(), "types".into())?;
     let setup = super::go_leaf::go_setup(package, import_base, types_dir)?;
     let out_dir = normalize(Path::new(&*out));
-    let mut checks = vec![];
+    let mut checks = native_checks(&t, "go", &out, &root, &paths, &srcs)?;
     for (id, n) in prog.nodes.iter().enumerate() {
         let NodeKind::Func(_) = &n.kind else { continue };
         let MaybeImpl::Some(i) = super::gen_leaf::impl_in(n.clone(), "go".into())? else {

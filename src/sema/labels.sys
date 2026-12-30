@@ -16,7 +16,8 @@ func ImplLabels(imps: []ImplRef): []OptIdent = "labels_leaf.rs:impl_labels";
 // A program with its languages resolved, and what was wrong or to be told.
 type LabeledProgram = { prog: Program, errors: []Diag, notices: []Notice };
 
-// Says which language each implementation in prog is in (ImplRef.lang), for
+// Says which language each implementation in prog, and each native type's
+// type, is in (ImplRef.lang), for
 // a project with the languages langs. A label says it. Without one:
 //
 // - with one language, it's in that one, and an error if the declaration has
@@ -25,6 +26,9 @@ type LabeledProgram = { prog: Program, errors: []Diag, notices: []Notice };
 //   warning that shows the declaration to write;
 // - with none (no project, or one that builds nothing), the extension says,
 //   and there's no more to tell.
+//
+// A native type's extensions never say it: without a label, it's an error with
+// several languages, and in none with none.
 //
 // A label that's none of langs is fine, since projects can share a file, but
 // noted. srcs: the program's files' texts, to show declarations.

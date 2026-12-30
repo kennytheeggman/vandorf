@@ -1,0 +1,3 @@
+type Q<T> = go: "q.go:chan T"; type A = Q<int>;
+---
+error: native type Q can't have type parameters: generic native types don't exist yet @5..6

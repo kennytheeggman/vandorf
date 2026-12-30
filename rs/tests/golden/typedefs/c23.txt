@@ -1,0 +1,9 @@
+type Q = go: "q.go:chan int", rust: "q.rs:Q"; type P = Q; type S = { q: Q, ps: []P }; type R<T> = { x: T }; type X = R<Q>; type Y = R<[]P>;
+---
+Q (Q) = Q
+P (P) = Q
+S (S) = { q: Q, ps: []P }
+X (X) = R<Q>
+Y (Y) = R<[]P>
+R<Q> (RQ) = { x: Q }
+R<[]P> (RPList) = { x: []P }

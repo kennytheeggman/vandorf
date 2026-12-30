@@ -321,6 +321,23 @@ pub fn is_unnamed_id(name: &str) -> bool {
         .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Shows a typedef's type: as written, or a native type's references, as in
+/// `go: "db.go:*sql.DB"`.
+pub fn show_def(t: TypeDef) -> Result<Str, String> {
+    if t.imps.is_empty() {
+        return Ok(show_ty(&t.ty).into());
+    }
+    let refs: Vec<String> = t
+        .imps
+        .iter()
+        .map(|i| match &i.label {
+            OptIdent::Some(l) => format!("{}: \"{}:{}\"", l.name, i.file, i.function),
+            OptIdent::None => format!("\"{}:{}\"", i.file, i.function),
+        })
+        .collect();
+    Ok(refs.join(", ").into())
+}
+
 /// A type as written.
 pub fn show_ty(t: &Type) -> String {
     let members = |ms: &List<Member>, variants: bool| {
@@ -340,6 +357,7 @@ pub fn show_ty(t: &Type) -> String {
         Type::Struct(ms) => format!("{{ {} }}", members(ms, false)),
         Type::Enum(ms) => format!("enum {{ {} }}", members(ms, true)),
         Type::Named(n) => n.name.to_string(),
+        Type::Native(name) => name.to_string(),
     }
 }
 

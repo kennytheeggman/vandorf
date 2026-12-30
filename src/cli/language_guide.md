@@ -516,6 +516,41 @@ proc P(n: int): Res<{ a: int }> {
 
 - In `type A = R<B> = ..` positions, write `> =`, not `>=`.
 
+#### Native types
+
+To pass a value of a Go or Rust type through a program, such as a channel or a
+database connection, name that type as a func names its implementation:
+
+```sys
+type Conn = go: "../go/db/db.go:*sql.DB", rust: "../rs/src/db.rs:Conn";
+func Open(path: string): Conn;
+func Count(conn: Conn, table: string): int;
+
+proc Total(path: string): int {
+	Total -> Open(path = this.path);
+	Open -> spawn {
+		Count(conn = this, table = "a") as A,
+		Count(conn = this, table = "b") as B
+	} join id(this.A + this.B);
+}
+```
+
+It goes wherever a value goes, except a map's keys and what a bin or route takes
+and gives. Only funcs look inside:
+
+```sys
+// error: Conn is a native type, so it has no fields
+type Conn = go: "../go/db/db.go:*sql.DB", rust: "../rs/src/db.rs:Conn";
+proc P(conn: Conn): int {
+	P -> id(this.conn.size);
+}
+```
+
+vandorf copies it as the language does, and adds no lock. Name a handle that's
+safe to use from several threads: in Go a channel or pointer, in Rust a `pub`
+type that's `Clone + Send + Sync`, with an `Arc` inside. Rust funcs take `&Conn`
+and return `Conn`.
+
 ### Values
 
 In arguments, conditions and `id(..)`:
@@ -872,8 +907,8 @@ proc Health(req: HttpRequest): HttpResponse {
 ```
 
 `setup` names a proc run once before serving, whose result every route takes as
-a parameter `ctx`. State that changes between requests belongs behind an
-interface.
+a parameter `ctx`. State that changes between requests belongs in a
+[native type](#native-types) or behind an interface.
 
 ### Testing
 
