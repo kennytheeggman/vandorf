@@ -19,7 +19,7 @@
               "id": "Bar.Start",
               "type": 0,
               "label": "Start",
-              "sublabel": "../go/app/impl.go:Repeat · ../rs/src/impls.rs:repeat",
+              "sublabel": "go: ../go/app/impl.go:Repeat · rust: ../rs/src/impls.rs:repeat",
               "sig": "(a: int, b: string): string"
             }
           ]
@@ -30,7 +30,7 @@
               "id": "Bar.Loop",
               "type": 0,
               "label": "Loop",
-              "sublabel": "../go/app/impl.go:Grow · ../rs/src/impls.rs:grow",
+              "sublabel": "go: ../go/app/impl.go:Grow · rust: ../rs/src/impls.rs:grow",
               "sig": "(s: string): int"
             }
           ]
@@ -59,7 +59,7 @@
               "id": "Bar.Branch2Begin",
               "type": 0,
               "label": "Branch2Begin",
-              "sublabel": "../go/app/impl.go:Describe · ../rs/src/impls.rs:describe",
+              "sublabel": "go: ../go/app/impl.go:Describe · rust: ../rs/src/impls.rs:describe",
               "sig": "(i: int): string"
             }
           ]
@@ -70,7 +70,7 @@
               "id": "Foo.Call",
               "type": 0,
               "label": "Foo.Call",
-              "sublabel": "../go/effects/foo.go:Call · ../rs/src/effects.rs:call",
+              "sublabel": "go: ../go/effects/foo.go:Call · rust: ../rs/src/effects.rs:call",
               "interface": "Foo",
               "sig": "(s: string): int",
               "doc": "Counts the characters of s. Implemented outside the generated\npackage/module."
@@ -83,7 +83,7 @@
               "id": "Bar.Branch2End",
               "type": 0,
               "label": "Branch2End",
-              "sublabel": "../go/app/impl.go:Log · ../rs/src/impls.rs:log",
+              "sublabel": "go: ../go/app/impl.go:Log · rust: ../rs/src/impls.rs:log",
               "sig": "(i: int): void"
             }
           ]
@@ -94,7 +94,7 @@
               "id": "Bar.End",
               "type": 0,
               "label": "End",
-              "sublabel": "../go/app/impl.go:Finish · ../rs/src/impls.rs:finish",
+              "sublabel": "go: ../go/app/impl.go:Finish · rust: ../rs/src/impls.rs:finish",
               "sig": "(r: Outcome): string"
             }
           ]
@@ -276,7 +276,7 @@
               "id": "Calc.Build",
               "type": 0,
               "label": "Build",
-              "sublabel": "../go/app/impl.go:Build · ../rs/src/impls.rs:build",
+              "sublabel": "go: ../go/app/impl.go:Build · rust: ../rs/src/impls.rs:build",
               "sig": "(base: int): Expr",
               "doc": "Builds the expression `base + 2`, of two literals."
             }
@@ -288,7 +288,7 @@
               "id": "Calc.Eval",
               "type": 0,
               "label": "Eval",
-              "sublabel": "../go/app/impl.go:Eval · ../rs/src/impls.rs:eval",
+              "sublabel": "go: ../go/app/impl.go:Eval · rust: ../rs/src/impls.rs:eval",
               "sig": "(e: Expr, scale: int): int"
             }
           ]
@@ -310,7 +310,7 @@
               "id": "Calc.Total",
               "type": 0,
               "label": "Total",
-              "sublabel": "../go/app/impl.go:Total · ../rs/src/impls.rs:total",
+              "sublabel": "go: ../go/app/impl.go:Total · rust: ../rs/src/impls.rs:total",
               "sig": "(xs: []int): int"
             }
           ]
@@ -398,7 +398,7 @@
               "id": "Classify.Look",
               "type": 0,
               "label": "Look",
-              "sublabel": "../go/app/impl.go:Look · ../rs/src/impls.rs:look",
+              "sublabel": "go: ../go/app/impl.go:Look · rust: ../rs/src/impls.rs:look",
               "sig": "(e: Expr): Expr"
             }
           ]
@@ -598,7 +598,7 @@
               "id": "ForEach.Start",
               "type": 0,
               "label": "Start",
-              "sublabel": "../go/app/impl.go:Range · ../rs/src/impls.rs:range",
+              "sublabel": "go: ../go/app/impl.go:Range · rust: ../rs/src/impls.rs:range",
               "sig": "(i: int): { l: []int, s: string }",
               "doc": "Lists 0..i-1, with i as a string."
             }
@@ -610,7 +610,7 @@
               "id": "ForEach.Process",
               "type": 0,
               "label": "Process",
-              "sublabel": "../go/app/impl.go:Square · ../rs/src/impls.rs:square",
+              "sublabel": "go: ../go/app/impl.go:Square · rust: ../rs/src/impls.rs:square",
               "sig": "(i: int, l: []int): int"
             }
           ]
@@ -621,7 +621,7 @@
               "id": "ForEach.Collect",
               "type": 0,
               "label": "Collect",
-              "sublabel": "../go/app/impl.go:Sum · ../rs/src/impls.rs:sum",
+              "sublabel": "go: ../go/app/impl.go:Sum · rust: ../rs/src/impls.rs:sum",
               "sig": "(l: []int): int"
             }
           ]
@@ -694,7 +694,7 @@
               "id": "Hello.Greet",
               "type": 0,
               "label": "Greet",
-              "sublabel": "../go/app/impl.go:Greet · ../rs/src/impls.rs:greet",
+              "sublabel": "go: ../go/app/impl.go:Greet · rust: ../rs/src/impls.rs:greet",
               "sig": "(name: string, times: int): string"
             }
           ]
@@ -737,7 +737,7 @@
               "id": "Main.Start",
               "type": 0,
               "label": "Start",
-              "sublabel": "../go/app/impl.go:Args · ../rs/src/impls.rs:args",
+              "sublabel": "go: ../go/app/impl.go:Args · rust: ../rs/src/impls.rs:args",
               "sig": "(a: int, b: string): { a: int, b: string }",
               "doc": "Passes Main's command-line arguments on to Bar, unchanged."
             }
@@ -807,7 +807,7 @@
               "id": "Measure.Shapes",
               "type": 0,
               "label": "Shapes",
-              "sublabel": "../go/app/impl.go:Shapes · ../rs/src/impls.rs:shapes",
+              "sublabel": "go: ../go/app/impl.go:Shapes · rust: ../rs/src/impls.rs:shapes",
               "sig": "(shapes: []Shape): []Shape"
             }
           ]
@@ -818,7 +818,7 @@
               "id": "Measure.Area",
               "type": 0,
               "label": "Area",
-              "sublabel": "../go/app/impl.go:Area · ../rs/src/impls.rs:area",
+              "sublabel": "go: ../go/app/impl.go:Area · rust: ../rs/src/impls.rs:area",
               "sig": "(s: Shape): Measured"
             }
           ]
@@ -829,7 +829,7 @@
               "id": "Measure.Step",
               "type": 0,
               "label": "Step",
-              "sublabel": "../go/app/impl.go:Step · ../rs/src/impls.rs:step",
+              "sublabel": "go: ../go/app/impl.go:Step · rust: ../rs/src/impls.rs:step",
               "sig": "(f: Fold): Fold"
             }
           ]
@@ -959,7 +959,7 @@
               "id": "Resolve.Declare",
               "type": 0,
               "label": "Declare",
-              "sublabel": "../go/app/impl.go:Declare · ../rs/src/impls.rs:declare",
+              "sublabel": "go: ../go/app/impl.go:Declare · rust: ../rs/src/impls.rs:declare",
               "sig": "(names: []string, query: string): { scope: Scope, query: string }",
               "doc": "Gives each name its index as a slot."
             }
@@ -971,7 +971,7 @@
               "id": "Resolve.Adjust",
               "type": 0,
               "label": "Adjust",
-              "sublabel": "../go/app/impl.go:Adjust · ../rs/src/impls.rs:adjust",
+              "sublabel": "go: ../go/app/impl.go:Adjust · rust: ../rs/src/impls.rs:adjust",
               "sig": "(scope: Scope, query: string): { scope: Scope, query: string }"
             }
           ]
@@ -982,14 +982,14 @@
               "id": "Resolve.Found",
               "type": 0,
               "label": "Found",
-              "sublabel": "../go/app/impl.go:Found · ../rs/src/impls.rs:found",
+              "sublabel": "go: ../go/app/impl.go:Found · rust: ../rs/src/impls.rs:found",
               "sig": "(name: string, slot: int, kind: string, total: int): string"
             },
             {
               "id": "Resolve.Missing",
               "type": 0,
               "label": "Missing",
-              "sublabel": "../go/app/impl.go:Missing · ../rs/src/impls.rs:missing",
+              "sublabel": "go: ../go/app/impl.go:Missing · rust: ../rs/src/impls.rs:missing",
               "sig": "(name: string, known: []string): string"
             }
           ]

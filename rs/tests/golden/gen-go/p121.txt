@@ -542,49 +542,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")
 }
 
-// unimplementedNoCtxD stands in for NoCtx.D, which names no .go implementation. Write
+// unimplementedNoCtxD stands in for NoCtx.D, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedNoCtxD(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("NoCtx.D is not implemented")
 }
 
-// unimplementedWrongCtxE stands in for WrongCtx.E, which names no .go implementation. Write
+// unimplementedWrongCtxE stands in for WrongCtx.E, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedWrongCtxE(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("WrongCtx.E is not implemented")
 }
 
-// unimplementedTakesF stands in for Takes.F, which names no .go implementation. Write
+// unimplementedTakesF stands in for Takes.F, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedTakesF(ctx context.Context, _ int) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Takes.F is not implemented")
@@ -1296,49 +1296,49 @@ import (
 	"errors"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (Ctx, error) {
 	var zero Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ Ctx, req Req) (PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ Ctx, _ Req) (PageOut, error) {
 	var zero PageOut
 	return zero, errors.New("Page.C is not implemented")
 }
 
-// unimplementedNoCtxD stands in for NoCtx.D, which names no .go implementation. Write
+// unimplementedNoCtxD stands in for NoCtx.D, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedNoCtxD(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("NoCtx.D is not implemented")
 }
 
-// unimplementedWrongCtxE stands in for WrongCtx.E, which names no .go implementation. Write
+// unimplementedWrongCtxE stands in for WrongCtx.E, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedWrongCtxE(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("WrongCtx.E is not implemented")
 }
 
-// unimplementedTakesF stands in for Takes.F, which names no .go implementation. Write
+// unimplementedTakesF stands in for Takes.F, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedTakesF(ctx context.Context, _ int) (Ctx, error) {
 	var zero Ctx
 	return zero, errors.New("Takes.F is not implemented")
@@ -2059,49 +2059,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")
 }
 
-// unimplementedNoCtxD stands in for NoCtx.D, which names no .go implementation. Write
+// unimplementedNoCtxD stands in for NoCtx.D, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedNoCtxD(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("NoCtx.D is not implemented")
 }
 
-// unimplementedWrongCtxE stands in for WrongCtx.E, which names no .go implementation. Write
+// unimplementedWrongCtxE stands in for WrongCtx.E, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedWrongCtxE(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("WrongCtx.E is not implemented")
 }
 
-// unimplementedTakesF stands in for Takes.F, which names no .go implementation. Write
+// unimplementedTakesF stands in for Takes.F, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedTakesF(ctx context.Context, _ int) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Takes.F is not implemented")
@@ -2856,49 +2856,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")
 }
 
-// unimplementedNoCtxD stands in for NoCtx.D, which names no .go implementation. Write
+// unimplementedNoCtxD stands in for NoCtx.D, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedNoCtxD(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("NoCtx.D is not implemented")
 }
 
-// unimplementedWrongCtxE stands in for WrongCtx.E, which names no .go implementation. Write
+// unimplementedWrongCtxE stands in for WrongCtx.E, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedWrongCtxE(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("WrongCtx.E is not implemented")
 }
 
-// unimplementedTakesF stands in for Takes.F, which names no .go implementation. Write
+// unimplementedTakesF stands in for Takes.F, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedTakesF(ctx context.Context, _ int) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Takes.F is not implemented")
@@ -3650,49 +3650,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")
 }
 
-// unimplementedNoCtxD stands in for NoCtx.D, which names no .go implementation. Write
+// unimplementedNoCtxD stands in for NoCtx.D, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedNoCtxD(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("NoCtx.D is not implemented")
 }
 
-// unimplementedWrongCtxE stands in for WrongCtx.E, which names no .go implementation. Write
+// unimplementedWrongCtxE stands in for WrongCtx.E, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedWrongCtxE(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("WrongCtx.E is not implemented")
 }
 
-// unimplementedTakesF stands in for Takes.F, which names no .go implementation. Write
+// unimplementedTakesF stands in for Takes.F, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedTakesF(ctx context.Context, _ int) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Takes.F is not implemented")
@@ -4444,49 +4444,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")
 }
 
-// unimplementedNoCtxD stands in for NoCtx.D, which names no .go implementation. Write
+// unimplementedNoCtxD stands in for NoCtx.D, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedNoCtxD(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("NoCtx.D is not implemented")
 }
 
-// unimplementedWrongCtxE stands in for WrongCtx.E, which names no .go implementation. Write
+// unimplementedWrongCtxE stands in for WrongCtx.E, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedWrongCtxE(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("WrongCtx.E is not implemented")
 }
 
-// unimplementedTakesF stands in for Takes.F, which names no .go implementation. Write
+// unimplementedTakesF stands in for Takes.F, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedTakesF(ctx context.Context, _ int) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Takes.F is not implemented")

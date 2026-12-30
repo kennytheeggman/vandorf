@@ -23,12 +23,13 @@ parents. `-C <dir>`, anywhere in a command, runs it as if started in `<dir>`:
 with the line and a caret under it.
 
 `vcc check --json` prints what it found as JSON on stdout instead, for tools
-and agents: `{"ok", "files", "procs", "errors"}`, each error `{"file",
+and agents: `{"ok", "files", "procs", "errors", "warnings"}`, each error `{"file",
 "line", "col", "endLine", "endCol", "at", "end", "message"}`. Lines and
 columns count from 1, in characters; the end is just past the span; `at` and
 `end` are byte offsets. When the project can't be loaded (no manifest, or a
 wrong one) `file` is `""` and there's only the message. It exits 1 if there
-are errors, as `vcc check` does.
+are errors, as `vcc check` does. A warning has the same fields, its `level`
+(`"warning"` or `"note"`) and its `notes`, the lines under it.
 
 `vcc graph` prints the graphs the diagram draws as text: for each proc, its
 signature and where it's declared, its nodes with their signatures and
@@ -39,10 +40,10 @@ marked `// loop`. A nested proc is named `Outer.Inner`:
 $ vcc graph Calc -C examples/demo
 proc Calc(base: int): int  // sys/calc.sys:7
 nodes:
-  func Build(base: int): Expr  // ../go/app/impl.go:Build, ../rs/src/impls.rs:build
-  func Eval(e: Expr, scale: int): int  // ../go/app/impl.go:Eval, ../rs/src/impls.rs:eval
+  func Build(base: int): Expr  // go: ../go/app/impl.go:Build, rust: ../rs/src/impls.rs:build
+  func Eval(e: Expr, scale: int): int  // go: ../go/app/impl.go:Eval, rust: ../rs/src/impls.rs:eval
   Twice = Eval(e: Expr, scale: int): int
-  func Total(xs: []int): int  // ../go/app/impl.go:Total, ../rs/src/impls.rs:total
+  func Total(xs: []int): int  // go: ../go/app/impl.go:Total, rust: ../rs/src/impls.rs:total
 edges:
   Calc -> Build(base = this.base)
   Build -> Eval(e = Add({ l = Neg(this), r = Lit(10) }), scale = 1)
@@ -130,12 +131,22 @@ Neither backend overwrites a file it didn't generate.
 
 ## Implementations
 
-A func names its implementation per backend; each backend uses the one with
-its file extension:
+A func names its implementation in each language by the language's table in
+`vandorf.toml`: `go:` for `[go]`, `rust:` for `[rust]`:
 
 ```
-func Start(i: int): { l: []int, s: string } = "../go/app/impl.go:Range", "../rs/src/impls.rs:range";
+func Start(i: int): { l: []int, s: string } = go: "../go/app/impl.go:Range", rust: "../rs/src/impls.rs:range";
 ```
+
+- A project that configures one language can leave the label out: the
+  reference is for that language. A file's extension decides nothing.
+- Two references for one language in a declaration are an error.
+- A label that's no language of the project is allowed, since projects that
+  build other languages can share a `.sys` file. `vcc check` notes each such
+  label once, in case it's a typo.
+- Until the next release, a project with several languages can still leave
+  labels out, and a reference then goes by its extension (`.go`, `.rs`), as it
+  did before labels. `vcc` warns, showing the declaration to write.
 
 Paths are relative to the `.sys` file naming them; each backend resolves
 them against its output directory.
@@ -179,7 +190,7 @@ generating each language and before its `post` commands compile it:
 error: Read is implemented by fn read in rs/src/impls.rs, whose signature doesn't match: it returns `Result<Str, _>`, expected `Result<ResString, _>`
  --> sys/io.sys:8:6
   |
-8 | func Read(path: string): Res<string> = "../go/app/impl.go:Read", "../rs/src/impls.rs:read";
+8 | func Read(path: string): Res<string> = go: "../go/app/impl.go:Read", rust: "../rs/src/impls.rs:read";
   |      ^^^^
   = expected:
     /// Reads the file at path.

@@ -45,9 +45,8 @@ func RefPath(t: Table, r: Ref): RefPathOut = "gen_leaf.rs:ref_path";
 func FloatLit(f: float): string = "gen_leaf.rs:float_lit";
 func InType(nodes: []NodeDecl, n: int): string = "gen_leaf.rs:in_type";
 func BaseOf(nodes: []NodeDecl, n: int): int = "gen_leaf.rs:base_of";
-// Finds the func's implementation in a `.rs` file (the one whose extension
-// is ext), if it names one.
-func RsImpl(n: NodeDecl, ext: string): MaybeImpl = "gen_leaf.rs:rs_impl";
+// Finds the func's implementation in the language lang, if it names one.
+func ImplIn(n: NodeDecl, lang: string): MaybeImpl = "gen_leaf.rs:impl_in";
 func JoinPath(base: string, rel: string): MaybeStr = "gen_leaf.rs:join_path";
 // Turns a file under the crate's src/ into its module path: `impls.rs` ->
 // `crate::impls`, `a/mod.rs` -> `crate::a`, `lib.rs` -> `crate`.
@@ -364,12 +363,12 @@ proc RArgs(s: { g: RGen, args: []CallArg, i: int, acc: []string }): Parts {
 	RValue -> RArgs(s = { g = this.g, args = RArgs.s.args, i = RArgs.s.i + 1, acc = RArgs.s.acc + [this.s] });
 }
 
-// Names the Rust function a func node calls: its .rs implementation, or a
-// stub if it names none. An implementation that can't be reached records the
+// Names the Rust function a func node calls: its Rust implementation, or
+// a stub if it names none. An implementation that can't be reached records the
 // generator's first error, and the call is "unresolved".
 proc RCallee(s: { g: RGen, n: int }): Emit {
-	RCallee -> RsImpl(n = this.s.g.prog.nodes[BaseOf(nodes = this.s.g.prog.nodes, n = this.s.n)], ext = "rs");
-	RsImpl switch {
+	RCallee -> ImplIn(n = this.s.g.prog.nodes[BaseOf(nodes = this.s.g.prog.nodes, n = this.s.n)], lang = "rust");
+	ImplIn switch {
 		Some(imp) -> RImplPath(s = { g = RCallee.s.g, n = BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n), imp = imp }),
 		else -> id({ g = { ..RCallee.s.g, stubs = RCallee.s.g.stubs + [BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n): true] }, s = "unimplemented_" + SnakeG(n = RCallee.s.g.prog.nodes[BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n)]) })
 	};
@@ -383,7 +382,7 @@ proc RCallee(s: { g: RGen, n: int }): Emit {
 	};
 }
 
-// Finds the file of a func's .rs implementation, relative to the module.
+// Finds the file of a func's Rust implementation, relative to the module.
 func RsImplFile(n: NodeDecl): string = "gen_leaf.rs:rs_impl_file";
 // Writes mod.rs's lines mounting implementation files outside the crate's
 // src/, each as a module by its path.

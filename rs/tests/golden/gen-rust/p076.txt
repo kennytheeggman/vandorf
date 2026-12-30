@@ -201,23 +201,23 @@ struct InPC {
     l: types::List<i64>,
 }
 
-/// Stands in for P.S, which names no .rs implementation. Write
+/// Stands in for P.S, which names no Rust implementation. Write
 /// `pub fn name() -> Result<types::Map<types::Str, types::PSOutValue>, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_s() -> Result<types::Map<types::Str, types::PSOutValue>, Error> {
     Err("P.S is not implemented".into())
 }
 
-/// Stands in for P.T, which names no .rs implementation. Write
+/// Stands in for P.T, which names no Rust implementation. Write
 /// `pub fn name(k: types::Str, x: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_t(_: types::Str, _: i64) -> Result<i64, Error> {
     Err("P.T is not implemented".into())
 }
 
-/// Stands in for P.C, which names no .rs implementation. Write
+/// Stands in for P.C, which names no Rust implementation. Write
 /// `pub fn name(l: types::List<i64>) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_c(_: types::List<i64>) -> Result<i64, Error> {
     Err("P.C is not implemented".into())
 }

@@ -314,30 +314,30 @@ struct InPageP {
     req: types::Req,
 }
 
-/// Stands in for Setup.S, which names no .rs implementation. Write
+/// Stands in for Setup.S, which names no Rust implementation. Write
 /// `pub fn name() -> Result<types::Ctx, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_setup_s() -> Result<types::Ctx, Error> {
     Err("Setup.S is not implemented".into())
 }
 
-/// Stands in for Hi.B, which names no .rs implementation. Write
+/// Stands in for Hi.B, which names no Rust implementation. Write
 /// `pub fn name(name: types::Str, ctx: types::Ctx) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_hi_b(_: types::Str, _: types::Ctx) -> Result<types::Str, Error> {
     Err("Hi.B is not implemented".into())
 }
 
-/// Stands in for Calc.C, which names no .rs implementation. Write
+/// Stands in for Calc.C, which names no Rust implementation. Write
 /// `pub fn name(n: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_calc_c(_: i64) -> Result<i64, Error> {
     Err("Calc.C is not implemented".into())
 }
 
-/// Stands in for Page.P, which names no .rs implementation. Write
+/// Stands in for Page.P, which names no Rust implementation. Write
 /// `pub fn name(ctx: types::Ctx, req: types::Req) -> Result<types::PageOut, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_page_p(_: types::Ctx, _: types::Req) -> Result<types::PageOut, Error> {
     Err("Page.P is not implemented".into())
 }

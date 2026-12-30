@@ -133,14 +133,14 @@ type Tok = { text: string };
 type Ids = []int;
 
 // Adds one.
-func Add(n: int): int = "../go/app/impl.go:Add", "../rs/src/impls.rs:add";
-func Read(path: string): Res<string> = "../go/app/impl.go:Read", "../rs/src/impls.rs:read";
-func At(r: { x: int, pos: int }): R<int> = "../go/app/impl.go:At", "../rs/src/impls.rs:at";
-func Toks(r: R<[]Tok>): int = "../go/app/impl.go:Toks", "../rs/src/impls.rs:toks";
+func Add(n: int): int = go: "../go/app/impl.go:Add", rust: "../rs/src/impls.rs:add";
+func Read(path: string): Res<string> = go: "../go/app/impl.go:Read", rust: "../rs/src/impls.rs:read";
+func At(r: { x: int, pos: int }): R<int> = go: "../go/app/impl.go:At", rust: "../rs/src/impls.rs:at";
+func Toks(r: R<[]Tok>): int = go: "../go/app/impl.go:Toks", rust: "../rs/src/impls.rs:toks";
 // Takes ids,
 // on two lines.
-func Use(ids: Ids, n: int) = "../go/app/impl.go:Use", "../rs/src/impls.rs:use_ids";
-func Pair(a: int, b: int): int = "../go/app/impl.go:Pair", "../rs/src/impls.rs:pair";
+func Use(ids: Ids, n: int) = go: "../go/app/impl.go:Use", rust: "../rs/src/impls.rs:use_ids";
+func Pair(a: int, b: int): int = go: "../go/app/impl.go:Pair", rust: "../rs/src/impls.rs:pair";
 
 proc Main(n: int): int {
 	Main -> Add(n = this.n);
@@ -332,6 +332,120 @@ fn missing_implementations_warn_with_their_doc() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A project of one .sys file, with these languages' tables.
+fn languages(name: &str, langs: &[&str], sys: &str) -> PathBuf {
+    let mut manifest = MANIFEST.to_string();
+    for l in langs {
+        manifest += match *l {
+            "go" => "[go]\nout = \"go/app\"\n",
+            _ => "[rust]\nout = \"rs/src/app\"\n",
+        };
+    }
+    project(name, &[("vandorf.toml", &manifest), ("sys/a.sys", sys), CRATE[0], CRATE[1], ("go/go.mod", "module example.com/t\n\ngo 1.22\n")])
+}
+
+#[test]
+fn one_language_needs_no_labels() {
+    // The reference is the project's language's, whatever its extension.
+    let sys = "proc P(): int { func F(): int = \"../rs/src/f.rs:f\"; func G(): int = \"../go/app/x.rs:G\"; P -> F(); F -> G(); }";
+    for (lang, out, calls, never) in [("rust", "rs/src/app/procs.rs", "f::f(", "unimplemented_"), ("go", "go/app/p_vandorf.go", "G(ctx", "unimplemented")] {
+        let sys = if lang == "go" { sys.replace("../rs/src/f.rs:f", "../go/app/f.txt:F") } else { sys.replace("../go/app/x.rs:G", "../rs/src/g.rs:g") };
+        let dir = languages(&format!("one-{lang}"), &[lang], &sys);
+        let (ok, text) = vcc(&dir, &["check"]);
+        assert!(ok && text.trim() == "ok: 1 files, 1 procs", "{text}");
+        let (ok, text) = vcc(&dir, &["build"]);
+        assert!(ok && !text.contains("doesn't say which language"), "{text}");
+        let code = std::fs::read_to_string(dir.join(out)).unwrap();
+        assert!(code.contains(calls) && !code.contains(never), "{code}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Two for the one language is an error, labeled or not.
+    for refs in ["\"a.go:F\", \"a.rs:f\"", "rust: \"a.rs:f\", \"b.rs:g\""] {
+        let dir = languages("one-two", &["rust"], &format!("func F(): int = {refs};\nproc P(): int {{ P -> F(); }}"));
+        let (ok, text) = vcc(&dir, &["check"]);
+        assert!(!ok && text.contains("F has 2 references for rust: one without a label is for the project's only language"), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    // Another language's, labeled, is no trouble.
+    let dir = languages("one-other", &["rust"], "func F(): int = go: \"a.go:F\", \"a.rs:f\";\nproc P(): int { P -> F(); }");
+    let (ok, text) = vcc(&dir, &["check"]);
+    assert!(ok && !text.contains("warning"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn labels_choose_the_language() {
+    // By label, not extension; the same label twice is an error.
+    let dir = languages("labels", &["go", "rust"], "func F(): int = rust: \"../rs/src/f.rs:f\", go: \"../go/app/f.rs:F\";\nproc P(): int { P -> F(); }");
+    let (ok, out) = vcc(&dir, &["build"]);
+    assert!(ok && !out.contains("doesn't say"), "{out}");
+    assert!(std::fs::read_to_string(dir.join("rs/src/app/procs.rs")).unwrap().contains("f::f("));
+    assert!(!dir.join("go/app/stubs_vandorf.go").exists());
+    std::fs::write(dir.join("sys/a.sys"), "func F(): int = go: \"a.go:F\", go: \"b.go:F\";\nproc P(): int { P -> F(); }").unwrap();
+    let (ok, out) = vcc(&dir, &["check"]);
+    assert!(!ok && out.contains("F has two references labeled go: write one for each language\n --> sys/a.sys:1:31"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn unknown_labels_are_noted() {
+    // Once for each label, by check alone, and it isn't an error.
+    let sys = "func F(): int = rust: \"a.rs:f\", go: \"a.go:F\", c: \"a.c:f\";\nfunc G(): int = rsut: \"a.rs:g\", c: \"a.c:g\";\nproc P(): int { P -> F(); F -> G(); }";
+    let dir = languages("unknown", &["go", "rust"], sys);
+    let (ok, out) = vcc(&dir, &["check"]);
+    assert!(ok && out.matches("note: ").count() == 2, "{out}");
+    for want in ["note: no language in vandorf.toml is called c: it has [go] and [rust]\n --> sys/a.sys:1:47", "2 references are labeled c", "is called rsut", "1 reference is labeled rsut"] {
+        assert!(out.contains(want), "missing {want:?} in\n{out}");
+    }
+    assert!(!vcc(&dir, &["build"]).1.contains("is called"));
+    // As data, too.
+    let (_, out) = vcc(&dir, &["check", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((&v["ok"], &v["warnings"][0]["level"], &v["warnings"][0]["line"], &v["warnings"][0]["col"]), (&true.into(), &"note".into(), &1.into(), &47.into()), "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // A project that builds nothing yet has nothing to compare with.
+    let dir = languages("unknown-none", &[], sys);
+    let (ok, out) = vcc(&dir, &["check"]);
+    assert!(ok && out.trim() == "ok: 1 files, 1 procs", "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn unlabeled_references_still_go_by_extension() {
+    // With several languages: what's generated is what labels give, with a
+    // warning that shows the declaration to write.
+    let old = IMPL_SYS.replace("go: \"", "\"").replace("rust: \"", "\"");
+    let dir = impl_project("transition", &old, IMPL_RS, IMPL_GO);
+    let (ok, out) = vcc(&dir, &["build"]);
+    assert!(ok && out.matches("warning: ").count() == 6, "{out}");
+    let files = ["rs/src/app/procs.rs", "rs/src/app/mod.rs", "go/app/main_vandorf.go", "go/app/runtime_vandorf.go"];
+    let read = |dir: &Path| files.map(|f| std::fs::read_to_string(dir.join(f)).unwrap());
+    let was = read(&dir);
+    let (ok, out) = vcc(&dir, &["check"]);
+    assert!(ok, "{out}");
+    let mut fixed = old.clone();
+    for (line, new) in old.lines().filter(|l| l.starts_with("func ")).zip(out.lines().filter_map(|l| l.trim().strip_prefix("= write: "))) {
+        fixed = fixed.replace(line, new);
+    }
+    assert_eq!(fixed, IMPL_SYS);
+    std::fs::write(dir.join("sys/a.sys"), fixed).unwrap();
+    let (ok, out) = vcc(&dir, &["build"]);
+    assert!(ok && !out.contains("warning") && read(&dir) == was, "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // What a declaration on several lines becomes, one reference of which is
+    // labeled, one whose extension says nothing, and one that was never used.
+    let sys = "proc P(): int {\n\tfunc F(): int =\n\t\tgo: \"a.go:F\",\n\t\t\"a.rs:f\",\n\t\t\"a.h:f\",\n\t\t\"b.rs:f\";\n\tP -> F();\n}";
+    let dir = languages("transition-lines", &["go", "rust"], sys);
+    let (ok, out) = vcc(&dir, &["check"]);
+    let want = "= write:\n    func F(): int =\n    \tgo: \"a.go:F\",\n    \trust: \"a.rs:f\",\n    \t<language>: \"a.h:f\";";
+    assert!(ok && out.contains(want), "{out}");
+    assert!(["\"a.h:f\"", "\"b.rs:f\""].iter().all(|r| out.contains(&format!("= not used by any language now: {r}"))), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn check_as_json() {
     let dir = project("json", &[("vandorf.toml", MANIFEST), ("sys/a.sys", "proc A(n: int): int {\n\tfunc F(n: int): int;\n\tA switch { (\"é\" == \"\") -> G(n = 1), else -> F(n = 2) };\n}\nproc B(): int { B -> H(); }\n")]);
@@ -353,7 +467,7 @@ fn check_as_json() {
     assert!(vcc(&dir, &["check"]).1.contains("sys/a.sys:3:28"));
 
     std::fs::write(dir.join("sys/a.sys"), "proc A(n: int): int { func F(n: int): int; A -> F(n = this.n); }").unwrap();
-    assert_eq!(run(&dir), (0, serde_json::json!({"ok": true, "files": 1, "procs": 1, "errors": []})));
+    assert_eq!(run(&dir), (0, serde_json::json!({"ok": true, "files": 1, "procs": 1, "errors": [], "warnings": []})));
     // A project that can't be loaded has an error with no place.
     std::fs::write(dir.join("vandorf.toml"), "[project]\n").unwrap();
     let (code, v) = run(&dir);
@@ -369,7 +483,7 @@ proc Outer(n: int): int {
 	Outer -> Inner(n = this.n);
 }
 proc A(xs: []int, k: bool): int {
-	func F(n: int): int = "a.go:F", "a.rs:f";
+	func F(n: int): int = go: "a.go:F", rust: "a.rs:f";
 	func L(s: string);
 	func S(xs: []int): int;
 	A -> spawn { F(n = 1), F(n = 2) as F2, detach L(s = "x") } join id(this.F + this.F2) as Sum;
@@ -383,7 +497,7 @@ proc A(xs: []int, k: bool): int {
     assert_eq!(out, "\
 proc A(xs: []int, k: bool): int  // sys/a.sys:6
 nodes:
-  func F(n: int): int  // a.go:F, a.rs:f
+  func F(n: int): int  // go: a.go:F, rust: a.rs:f
   F2 = F(n: int): int
   func L(s: string): void
   G = F(n: int): int

@@ -67,7 +67,8 @@ pub fn has(group: &str, case: &str) -> bool {
 }
 
 /// A program's sources, parsed and checked by vcc: the program, or the
-/// diagnostics' messages.
+/// diagnostics' messages. Its implementations' languages are its labels', or
+/// without them their files' extensions, as outside a project.
 pub fn analyze(srcs: &[&str]) -> Result<vcc::vcc::types::Program, Vec<String>> {
     use vcc::vcc::types as v;
     let mut all = v::File { types: Default::default(), interfaces: Default::default(), nodes: Default::default() };
@@ -75,7 +76,7 @@ pub fn analyze(srcs: &[&str]) -> Result<vcc::vcc::types::Program, Vec<String>> {
         let f = vcc::vcc::run_parse_file((*s).into(), i as i64).map_err(|e| vec![e.to_string()])?;
         all = v::File { types: all.types.concat(&f.types), interfaces: all.interfaces.concat(&f.interfaces), nodes: all.nodes.concat(&f.nodes) };
     }
-    let a = vcc::vcc::run_analyze(v::AnalyzeS { srcs: srcs.iter().map(|s| v::Str::from(*s)).collect(), file: all }).unwrap();
+    let a = vcc::vcc::run_analyze_for(v::AnalyzeForS { srcs: srcs.iter().map(|s| v::Str::from(*s)).collect(), file: all, langs: Default::default() }).unwrap();
     if a.errors.is_empty() { Ok(a.prog) } else { Err(a.errors.iter().map(|e| e.msg.to_string()).collect()) }
 }
 

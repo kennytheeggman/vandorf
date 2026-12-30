@@ -317,9 +317,9 @@ import (
 	"errors"
 )
 
-// unimplementedBQ stands in for B.Q, which names no .go implementation. Write
+// unimplementedBQ stands in for B.Q, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBQ(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("B.Q is not implemented")
@@ -660,9 +660,9 @@ import (
 	"errors"
 )
 
-// unimplementedBQ stands in for B.Q, which names no .go implementation. Write
+// unimplementedBQ stands in for B.Q, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBQ(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("B.Q is not implemented")
@@ -1006,9 +1006,9 @@ import (
 	"errors"
 )
 
-// unimplementedBQ stands in for B.Q, which names no .go implementation. Write
+// unimplementedBQ stands in for B.Q, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBQ(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("B.Q is not implemented")

@@ -2,8 +2,9 @@
 //! the procs' state machines, after src/codegen/go.rs.
 
 use super::gen_leaf::{
-    RAW_REQUEST, RAW_RESPONSE, base_of, checked_div, find_top, get, gname, join_path, live_after,
-    member_of, quote, raw_shape, read_nodes, refs_of, render_lines, rs_impl, show_shape, show_type,
+    RAW_REQUEST, RAW_RESPONSE, base_of, checked_div, find_top, get, gname, impl_in, join_path,
+    live_after, member_of, quote, raw_shape, read_nodes, refs_of, render_lines, show_shape,
+    show_type,
     ty_boxed,
 };
 use crate::vcc::types::*;
@@ -522,7 +523,7 @@ pub fn go_callee(g: GGen, n: i64) -> Result<GoCallee, String> {
         alias: "".into(),
         err: MaybeStr::Some(e.into()),
     };
-    let MaybeImpl::Some(imp) = rs_impl(nodes[n as usize].clone(), "go".into())? else {
+    let MaybeImpl::Some(imp) = impl_in(nodes[n as usize].clone(), "go".into())? else {
         return Ok(out(
             format!("unimplemented{}", gn(nodes, n)),
             n,
@@ -1001,7 +1002,7 @@ pub fn go_rest_files(g: GGen, package: Str, setup: GoSetup) -> Result<List<GoFil
             let qual = qn(nodes, n);
             let stub = format!("unimplemented{}", gn(nodes, n));
             w.push(format!(
-                "// {stub} stands in for {qual}, which names no .go implementation. Write"
+                "// {stub} stands in for {qual}, which names no Go implementation. Write"
             ));
             for d in super::gen_leaf::comment_lines("//", &nodes[n as usize].doc) {
                 if !nodes[n as usize].doc.is_empty() {
@@ -1012,7 +1013,7 @@ pub fn go_rest_files(g: GGen, package: Str, setup: GoSetup) -> Result<List<GoFil
                 "//\t{}",
                 signature(&g.prog, &g.table, &g.tq, n, "Name", true)
             ));
-            w.push("// and add `= \"file.go:Name\"` to its declaration.".into());
+            w.push("// and add `= go: \"file.go:Name\"` to its declaration.".into());
             w.push(format!(
                 "{} {{",
                 signature(&g.prog, &g.table, &g.tq, n, &stub, false)

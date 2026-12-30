@@ -208,9 +208,9 @@ struct InGreetRepeat {
 struct InMainMain {
 }
 
-/// Stands in for Greet.Repeat, which names no .rs implementation. Write
+/// Stands in for Greet.Repeat, which names no Rust implementation. Write
 /// `pub fn name(s: types::Str, n: i64) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_greet_repeat(_: types::Str, _: i64) -> Result<types::Str, Error> {
     Err("Greet.Repeat is not implemented".into())
 }

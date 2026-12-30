@@ -18,7 +18,7 @@
               "id": "P.A",
               "type": 0,
               "label": "A",
-              "sublabel": "a.go:A · ../impls/a.rs:a",
+              "sublabel": "go: a.go:A · rust: ../impls/a.rs:a",
               "sig": "(): { n: int }"
             }
           ]
@@ -29,7 +29,7 @@
               "id": "P.B",
               "type": 0,
               "label": "B",
-              "sublabel": "../other/b.go:B",
+              "sublabel": "go: ../other/b.go:B",
               "sig": "(i: int): int"
             }
           ]

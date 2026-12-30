@@ -20,6 +20,9 @@ type Project = { root: string, manifest: Manifest, paths: []string, srcs: []stri
 // its [go] and [rust] targets, its bins and its servers, with defaults
 // filled in; an error naming what's wrong otherwise.
 func ParseManifest(text: string): Res<Manifest> = "cli_leaf.rs:parse_manifest";
+// Lists the languages a manifest configures, by their tables' names, which
+// are what labels say.
+func Langs(m: Manifest): []string = "cli_leaf.rs:langs";
 // Joins a and b into one path, resolving `.` and `..` lexically; b may be
 // absolute, and then wins.
 func JoinP(a: string, b: string): string = "cli_leaf.rs:join";

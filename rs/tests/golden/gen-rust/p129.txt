@@ -156,9 +156,9 @@ struct InCalcA {
     l: types::List<i64>,
 }
 
-/// Stands in for Calc.A, which names no .rs implementation. Write
+/// Stands in for Calc.A, which names no Rust implementation. Write
 /// `pub fn name(l: types::List<i64>) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_calc_a(_: types::List<i64>) -> Result<i64, Error> {
     Err("Calc.A is not implemented".into())
 }

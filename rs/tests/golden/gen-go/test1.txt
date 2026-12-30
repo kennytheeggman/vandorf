@@ -590,80 +590,80 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedFooCall stands in for Foo.Call, which names no .go implementation. Write
+// unimplementedFooCall stands in for Foo.Call, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFooCall(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Foo.Call is not implemented")
 }
 
-// unimplementedForEachStart stands in for ForEach.Start, which names no .go implementation. Write
+// unimplementedForEachStart stands in for ForEach.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (types.ForEachStartOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachStart(ctx context.Context, _ int) (types.ForEachStartOut, error) {
 	var zero types.ForEachStartOut
 	return zero, errors.New("ForEach.Start is not implemented")
 }
 
-// unimplementedForEachProcess stands in for ForEach.Process, which names no .go implementation. Write
+// unimplementedForEachProcess stands in for ForEach.Process, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachProcess(ctx context.Context, _ int, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Process is not implemented")
 }
 
-// unimplementedForEachCollect stands in for ForEach.Collect, which names no .go implementation. Write
+// unimplementedForEachCollect stands in for ForEach.Collect, which names no Go implementation. Write
 //	func Name(ctx context.Context, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachCollect(ctx context.Context, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Collect is not implemented")
 }
 
-// unimplementedBarStart stands in for Bar.Start, which names no .go implementation. Write
+// unimplementedBarStart stands in for Bar.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarStart(ctx context.Context, _ int, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Start is not implemented")
 }
 
-// unimplementedBarLoop stands in for Bar.Loop, which names no .go implementation. Write
+// unimplementedBarLoop stands in for Bar.Loop, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarLoop(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Bar.Loop is not implemented")
 }
 
-// unimplementedBarBranch1 stands in for Bar.Branch1, which names no .go implementation. Write
+// unimplementedBarBranch1 stands in for Bar.Branch1, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch1(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch1 is not implemented")
 }
 
-// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no .go implementation. Write
+// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2Begin(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch2Begin is not implemented")
 }
 
-// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no .go implementation. Write
+// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) error
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2End(ctx context.Context, _ int) error {
 	return errors.New("Bar.Branch2End is not implemented")
 }
 
-// unimplementedBarEnd stands in for Bar.End, which names no .go implementation. Write
+// unimplementedBarEnd stands in for Bar.End, which names no Go implementation. Write
 //	func Name(ctx context.Context, r types.BarEndR) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarEnd(ctx context.Context, _ types.BarEndR) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.End is not implemented")
@@ -1287,80 +1287,80 @@ import (
 	"errors"
 )
 
-// unimplementedFooCall stands in for Foo.Call, which names no .go implementation. Write
+// unimplementedFooCall stands in for Foo.Call, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFooCall(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Foo.Call is not implemented")
 }
 
-// unimplementedForEachStart stands in for ForEach.Start, which names no .go implementation. Write
+// unimplementedForEachStart stands in for ForEach.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (ForEachStartOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachStart(ctx context.Context, _ int) (ForEachStartOut, error) {
 	var zero ForEachStartOut
 	return zero, errors.New("ForEach.Start is not implemented")
 }
 
-// unimplementedForEachProcess stands in for ForEach.Process, which names no .go implementation. Write
+// unimplementedForEachProcess stands in for ForEach.Process, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachProcess(ctx context.Context, _ int, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Process is not implemented")
 }
 
-// unimplementedForEachCollect stands in for ForEach.Collect, which names no .go implementation. Write
+// unimplementedForEachCollect stands in for ForEach.Collect, which names no Go implementation. Write
 //	func Name(ctx context.Context, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachCollect(ctx context.Context, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Collect is not implemented")
 }
 
-// unimplementedBarStart stands in for Bar.Start, which names no .go implementation. Write
+// unimplementedBarStart stands in for Bar.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarStart(ctx context.Context, _ int, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Start is not implemented")
 }
 
-// unimplementedBarLoop stands in for Bar.Loop, which names no .go implementation. Write
+// unimplementedBarLoop stands in for Bar.Loop, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarLoop(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Bar.Loop is not implemented")
 }
 
-// unimplementedBarBranch1 stands in for Bar.Branch1, which names no .go implementation. Write
+// unimplementedBarBranch1 stands in for Bar.Branch1, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch1(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch1 is not implemented")
 }
 
-// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no .go implementation. Write
+// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2Begin(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch2Begin is not implemented")
 }
 
-// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no .go implementation. Write
+// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) error
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2End(ctx context.Context, _ int) error {
 	return errors.New("Bar.Branch2End is not implemented")
 }
 
-// unimplementedBarEnd stands in for Bar.End, which names no .go implementation. Write
+// unimplementedBarEnd stands in for Bar.End, which names no Go implementation. Write
 //	func Name(ctx context.Context, r BarEndR) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarEnd(ctx context.Context, _ BarEndR) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.End is not implemented")
@@ -1993,80 +1993,80 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedFooCall stands in for Foo.Call, which names no .go implementation. Write
+// unimplementedFooCall stands in for Foo.Call, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFooCall(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Foo.Call is not implemented")
 }
 
-// unimplementedForEachStart stands in for ForEach.Start, which names no .go implementation. Write
+// unimplementedForEachStart stands in for ForEach.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (types.ForEachStartOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachStart(ctx context.Context, _ int) (types.ForEachStartOut, error) {
 	var zero types.ForEachStartOut
 	return zero, errors.New("ForEach.Start is not implemented")
 }
 
-// unimplementedForEachProcess stands in for ForEach.Process, which names no .go implementation. Write
+// unimplementedForEachProcess stands in for ForEach.Process, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachProcess(ctx context.Context, _ int, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Process is not implemented")
 }
 
-// unimplementedForEachCollect stands in for ForEach.Collect, which names no .go implementation. Write
+// unimplementedForEachCollect stands in for ForEach.Collect, which names no Go implementation. Write
 //	func Name(ctx context.Context, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachCollect(ctx context.Context, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Collect is not implemented")
 }
 
-// unimplementedBarStart stands in for Bar.Start, which names no .go implementation. Write
+// unimplementedBarStart stands in for Bar.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarStart(ctx context.Context, _ int, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Start is not implemented")
 }
 
-// unimplementedBarLoop stands in for Bar.Loop, which names no .go implementation. Write
+// unimplementedBarLoop stands in for Bar.Loop, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarLoop(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Bar.Loop is not implemented")
 }
 
-// unimplementedBarBranch1 stands in for Bar.Branch1, which names no .go implementation. Write
+// unimplementedBarBranch1 stands in for Bar.Branch1, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch1(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch1 is not implemented")
 }
 
-// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no .go implementation. Write
+// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2Begin(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch2Begin is not implemented")
 }
 
-// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no .go implementation. Write
+// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) error
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2End(ctx context.Context, _ int) error {
 	return errors.New("Bar.Branch2End is not implemented")
 }
 
-// unimplementedBarEnd stands in for Bar.End, which names no .go implementation. Write
+// unimplementedBarEnd stands in for Bar.End, which names no Go implementation. Write
 //	func Name(ctx context.Context, r types.BarEndR) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarEnd(ctx context.Context, _ types.BarEndR) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.End is not implemented")
@@ -2733,80 +2733,80 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedFooCall stands in for Foo.Call, which names no .go implementation. Write
+// unimplementedFooCall stands in for Foo.Call, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFooCall(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Foo.Call is not implemented")
 }
 
-// unimplementedForEachStart stands in for ForEach.Start, which names no .go implementation. Write
+// unimplementedForEachStart stands in for ForEach.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (types.ForEachStartOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachStart(ctx context.Context, _ int) (types.ForEachStartOut, error) {
 	var zero types.ForEachStartOut
 	return zero, errors.New("ForEach.Start is not implemented")
 }
 
-// unimplementedForEachProcess stands in for ForEach.Process, which names no .go implementation. Write
+// unimplementedForEachProcess stands in for ForEach.Process, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachProcess(ctx context.Context, _ int, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Process is not implemented")
 }
 
-// unimplementedForEachCollect stands in for ForEach.Collect, which names no .go implementation. Write
+// unimplementedForEachCollect stands in for ForEach.Collect, which names no Go implementation. Write
 //	func Name(ctx context.Context, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedForEachCollect(ctx context.Context, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("ForEach.Collect is not implemented")
 }
 
-// unimplementedBarStart stands in for Bar.Start, which names no .go implementation. Write
+// unimplementedBarStart stands in for Bar.Start, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarStart(ctx context.Context, _ int, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Start is not implemented")
 }
 
-// unimplementedBarLoop stands in for Bar.Loop, which names no .go implementation. Write
+// unimplementedBarLoop stands in for Bar.Loop, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarLoop(ctx context.Context, _ string) (int, error) {
 	var zero int
 	return zero, errors.New("Bar.Loop is not implemented")
 }
 
-// unimplementedBarBranch1 stands in for Bar.Branch1, which names no .go implementation. Write
+// unimplementedBarBranch1 stands in for Bar.Branch1, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch1(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch1 is not implemented")
 }
 
-// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no .go implementation. Write
+// unimplementedBarBranch2Begin stands in for Bar.Branch2Begin, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2Begin(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch2Begin is not implemented")
 }
 
-// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no .go implementation. Write
+// unimplementedBarBranch2End stands in for Bar.Branch2End, which names no Go implementation. Write
 //	func Name(ctx context.Context, i int) error
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch2End(ctx context.Context, _ int) error {
 	return errors.New("Bar.Branch2End is not implemented")
 }
 
-// unimplementedBarEnd stands in for Bar.End, which names no .go implementation. Write
+// unimplementedBarEnd stands in for Bar.End, which names no Go implementation. Write
 //	func Name(ctx context.Context, r types.BarEndR) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarEnd(ctx context.Context, _ types.BarEndR) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.End is not implemented")

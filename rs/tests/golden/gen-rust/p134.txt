@@ -261,9 +261,9 @@ struct InFibId1 {
     value: i64,
 }
 
-/// Stands in for Fib.Add, which names no .rs implementation. Write
+/// Stands in for Fib.Add, which names no Rust implementation. Write
 /// `pub fn name(a: i64, b: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_fib_add(_: i64, _: i64) -> Result<i64, Error> {
     Err("Fib.Add is not implemented".into())
 }

@@ -160,9 +160,9 @@ struct InMainA {
     name: types::Str,
 }
 
-/// Stands in for Main.A, which names no .rs implementation. Write
+/// Stands in for Main.A, which names no Rust implementation. Write
 /// `pub fn name(n: i64, verbose: bool, name: types::Str) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_main_a(_: i64, _: bool, _: types::Str) -> Result<types::Str, Error> {
     Err("Main.A is not implemented".into())
 }

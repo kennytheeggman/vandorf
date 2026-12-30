@@ -156,9 +156,9 @@ struct InPA {
     r: types::RStringList,
 }
 
-/// Stands in for P.A, which names no .rs implementation. Write
+/// Stands in for P.A, which names no Rust implementation. Write
 /// `pub fn name(r: types::RStringList) -> Result<types::RInt, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_a(_: types::RStringList) -> Result<types::RInt, Error> {
     Err("P.A is not implemented".into())
 }

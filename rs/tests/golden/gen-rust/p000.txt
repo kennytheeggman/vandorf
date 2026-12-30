@@ -170,16 +170,16 @@ struct InPB {
     t: types::T,
 }
 
-/// Stands in for P.A, which names no .rs implementation. Write
+/// Stands in for P.A, which names no Rust implementation. Write
 /// `pub fn name() -> Result<types::T, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_a() -> Result<types::T, Error> {
     Err("P.A is not implemented".into())
 }
 
-/// Stands in for P.B, which names no .rs implementation. Write
+/// Stands in for P.B, which names no Rust implementation. Write
 /// `pub fn name(t: types::T) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_b(_: types::T) -> Result<i64, Error> {
     Err("P.B is not implemented".into())
 }

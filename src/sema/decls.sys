@@ -112,11 +112,11 @@ proc DeclareFunc(s: { cx: Cx, f: Func, qual: []string }): Declared {
 	RetTy -> FinishFunc(s = { cx = { ..DeclareFunc.s.cx, ty = this.cx }, params = Params.ms, ret = this.t, f = DeclareFunc.s.f, qual = DeclareFunc.s.qual });
 }
 
-// Adds a func's node, if its parameters and result resolved; id -1
-// otherwise.
+// Adds a func's node, if its parameters and result resolved, reporting a
+// language that labels two of its implementations; id -1 otherwise.
 proc FinishFunc(s: { cx: Cx, params: MaybeMembers, ret: MaybeType, f: Func, qual: []string }): Declared {
 	FinishFunc switch {
-		{ s = { cx = _, params = Some(ps), ret = Some(r), f = _, qual = _ } } -> id({ cx = { ..FinishFunc.s.cx, nodes = FinishFunc.s.cx.nodes + [{ qual = FinishFunc.s.qual + [FinishFunc.s.f.name.name], span = FinishFunc.s.f.name.span, kind = Func({ params = ps, ret = r, imps = FinishFunc.s.f.imps }), doc = FinishFunc.s.f.doc }] }, id = FinishFunc.s.cx.nodes.len }),
+		{ s = { cx = _, params = Some(ps), ret = Some(r), f = _, qual = _ } } -> id({ cx = { ..FinishFunc.s.cx, ty = { ..FinishFunc.s.cx.ty, errors = FinishFunc.s.cx.ty.errors + RepeatedLabels(name = FinishFunc.s.f.name.name, labels = ImplLabels(imps = FinishFunc.s.f.imps)) }, nodes = FinishFunc.s.cx.nodes + [{ qual = FinishFunc.s.qual + [FinishFunc.s.f.name.name], span = FinishFunc.s.f.name.span, kind = Func({ params = ps, ret = r, imps = FinishFunc.s.f.imps }), doc = FinishFunc.s.f.doc }] }, id = FinishFunc.s.cx.nodes.len }),
 		else -> id({ cx = FinishFunc.s.cx, id = -1 })
 	};
 }

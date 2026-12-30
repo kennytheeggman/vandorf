@@ -757,15 +757,14 @@ pub fn base_of(nodes: List<NodeDecl>, n: i64) -> Result<i64, String> {
     })
 }
 
-/// Finds the func's implementation in a `.rs` file (the one whose extension
-/// is ext), if it names one.
-pub fn rs_impl(n: NodeDecl, ext: Str) -> Result<MaybeImpl, String> {
+/// Finds the func's implementation in the language lang, if it names one.
+pub fn impl_in(n: NodeDecl, lang: Str) -> Result<MaybeImpl, String> {
     let NodeKind::Func(f) = &n.kind else {
-        return err("rs_impl: not a func");
+        return err("impl_in: not a func");
     };
     Ok(f.imps
         .iter()
-        .find(|i| i.file.rsplit_once('.').is_some_and(|(_, e)| *e == *ext))
+        .find(|i| i.lang == lang)
         .map_or(MaybeImpl::None, |i| MaybeImpl::Some(i.clone())))
 }
 
@@ -1774,13 +1773,13 @@ pub fn procs_file(g: RGen, body: Str) -> Result<Str, String> {
         let doc = &nodes[n as usize].doc;
         if doc.is_empty() {
             ls.push(l(format!(
-                "/// Stands in for {qual}, which names no .rs implementation. Write"
+                "/// Stands in for {qual}, which names no Rust implementation. Write"
             )));
             ls.push(l(format!("/// `{}`", signature(&g, n, "name", "types")?)));
         } else {
             // The doc comes too, fenced so rustdoc doesn't take it for a test.
             ls.push(l(format!(
-                "/// Stands in for {qual}, which names no .rs implementation. Write,"
+                "/// Stands in for {qual}, which names no Rust implementation. Write,"
             )));
             ls.push(l("/// with its doc comment,".into()));
             let body: Vec<String> = comment_lines("///", doc)
@@ -1801,7 +1800,7 @@ pub fn procs_file(g: RGen, body: Str) -> Result<Str, String> {
             ls.push(l(format!("/// {fence}").into()));
         }
         ls.push(l(
-            "/// and add `= \"file.rs:name\"` to its declaration.".into()
+            "/// and add `= rust: \"file.rs:name\"` to its declaration.".into(),
         ));
         let params: Vec<String> = params_of(nodes, n)
             .iter()
@@ -3166,11 +3165,11 @@ pub fn mountable_stem(file: Str) -> Result<bool, String> {
     Ok(valid && !["types", "procs", "http"].contains(&&*stem))
 }
 
-/// Finds the file of a func's .rs implementation, relative to the module.
+/// Finds the file of a func's Rust implementation, relative to the module.
 pub fn rs_impl_file(n: NodeDecl) -> Result<Str, String> {
-    match rs_impl(n, "rs".into())? {
+    match impl_in(n, "rust".into())? {
         MaybeImpl::Some(i) => Ok(i.file),
-        MaybeImpl::None => Err("rs_impl_file: no .rs implementation".into()),
+        MaybeImpl::None => Err("rs_impl_file: no Rust implementation".into()),
     }
 }
 

@@ -2913,10 +2913,10 @@ import (
 	"errors"
 )
 
-// unimplementedBarBranch1 stands in for Bar.Branch1, which names no .go implementation. Write
+// unimplementedBarBranch1 stands in for Bar.Branch1, which names no Go implementation. Write
 //	// No implementation: calls a generated stub that returns an error.
 //	func Name(ctx context.Context, i int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedBarBranch1(ctx context.Context, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Bar.Branch1 is not implemented")

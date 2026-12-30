@@ -381,7 +381,10 @@ pub fn node_json(prog: &Program, pid: i64, n: i64) -> Json {
             let imps: Vec<String> = f
                 .imps
                 .iter()
-                .map(|i| format!("{}:{}", i.file, i.function))
+                .map(|i| match &i.label {
+                    OptIdent::Some(l) => format!("{}: {}:{}", l.name, i.file, i.function),
+                    OptIdent::None => format!("{}:{}", i.file, i.function),
+                })
                 .collect();
             iface = interface_of(prog, n);
             (

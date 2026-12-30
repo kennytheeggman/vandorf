@@ -170,9 +170,9 @@ struct InPId1 {
     value: types::POut,
 }
 
-/// Stands in for P.A, which names no .rs implementation. Write
+/// Stands in for P.A, which names no Rust implementation. Write
 /// `pub fn name() -> Result<types::S, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_a() -> Result<types::S, Error> {
     Err("P.A is not implemented".into())
 }

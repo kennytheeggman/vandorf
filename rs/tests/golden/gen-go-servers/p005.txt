@@ -1095,9 +1095,9 @@ import (
 	"errors"
 )
 
-// unimplementedOuterInnerA stands in for Outer.Inner.A, which names no .go implementation. Write
+// unimplementedOuterInnerA stands in for Outer.Inner.A, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedOuterInnerA(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("Outer.Inner.A is not implemented")

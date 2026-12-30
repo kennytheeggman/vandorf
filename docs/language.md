@@ -9,9 +9,9 @@ directly above a declaration are its [doc comment](#doc-comments).
 type Expr = enum { Lit(int), Neg(Expr), Add({ l: Expr, r: Expr }) };
 
 proc Calc(base: int): int {
-	func Build(base: int): Expr = "../go/app/impl.go:Build", "../rs/src/impls.rs:build";
-	func Eval(e: Expr, scale: int): int = "../go/app/impl.go:Eval", "../rs/src/impls.rs:eval";
-	func Total(xs: []int): int = "../go/app/impl.go:Total", "../rs/src/impls.rs:total";
+	func Build(base: int): Expr = go: "../go/app/impl.go:Build", rust: "../rs/src/impls.rs:build";
+	func Eval(e: Expr, scale: int): int = go: "../go/app/impl.go:Eval", rust: "../rs/src/impls.rs:eval";
+	func Total(xs: []int): int = go: "../go/app/impl.go:Total", rust: "../rs/src/impls.rs:total";
 
 	Calc -> Build(base = this.base);
 	Build -> Eval(e = Add({ l = Neg(this), r = Lit(10) }), scale = 1);
@@ -28,15 +28,17 @@ A func is a node with typed parameters and a result, implemented outside
 vandorf:
 
 ```
-func Area(s: Shape): Measured = "../go/app/impl.go:Area", "../rs/src/impls.rs:area";
-func Log(line: string) = "../go/app/impl.go:Log", "../rs/src/impls.rs:log";
+func Area(s: Shape): Measured = go: "../go/app/impl.go:Area", rust: "../rs/src/impls.rs:area";
+func Log(line: string) = go: "../go/app/impl.go:Log", rust: "../rs/src/impls.rs:log";
 func Branch1(i: int): string;
 ```
 
 - Without a result type, a func returns `void`.
-- After `=` come its implementations, one per backend, as `"file:function"`:
-  each backend uses the one with its extension (`.go`, `.rs`). Paths are
-  relative to the `.sys` file. See [Implementations](projects.md#implementations).
+- After `=` come its implementations, one for each language, as
+  `label: "file:function"`. The label is the language's table in
+  `vandorf.toml`: `go` or `rust`. Paths are relative to the `.sys` file. A
+  project with one language can leave the label out. See
+  [Implementations](projects.md#implementations).
 - A func without an implementation for a backend calls a generated stub that
   fails, so a program can be drawn and checked before it's written.
 
@@ -50,7 +52,7 @@ outside the generated package:
 
 ```
 interface Foo {
-	func Call(s: string): int = "../go/effects/foo.go:Call", "../rs/src/effects.rs:call";
+	func Call(s: string): int = go: "../go/effects/foo.go:Call", rust: "../rs/src/effects.rs:call";
 }
 ```
 
@@ -60,11 +62,11 @@ A proc calls one as `Foo.Call(s = this)`, and later edges name its node
 ## Procs
 
 A proc is a graph of nodes. It's declared like a func, except that a body
-takes the place of `= "file:function"`:
+takes the place of `= go: "file:function"`:
 
 ```
 proc Main(a: int, b: string): string {
-	func Start(a: int, b: string): { a: int, b: string } = "../go/app/impl.go:Args", "../rs/src/impls.rs:args";
+	func Start(a: int, b: string): { a: int, b: string } = go: "../go/app/impl.go:Args", rust: "../rs/src/impls.rs:args";
 
 	Main -> Start(a = this.a, b = this.b);
 	Start -> Bar(a = this.a, b = this.b);
@@ -343,7 +345,7 @@ The comment lines directly above a declaration are its description:
 // The area of each shape, summed, and how many there are of each kind.
 proc Measure(shapes: []Shape): Report {
 	// The area of one shape.
-	func Area(s: Shape): Measured = "../go/app/impl.go:Area", "../rs/src/impls.rs:area";
+	func Area(s: Shape): Measured = go: "../go/app/impl.go:Area", rust: "../rs/src/impls.rs:area";
 	..
 }
 ```

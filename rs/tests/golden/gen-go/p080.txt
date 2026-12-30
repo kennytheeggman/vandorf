@@ -315,9 +315,9 @@ import (
 	"errors"
 )
 
-// unimplementedAS stands in for A.S, which names no .go implementation. Write
+// unimplementedAS stands in for A.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedAS(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("A.S is not implemented")
@@ -650,9 +650,9 @@ import (
 	"errors"
 )
 
-// unimplementedAS stands in for A.S, which names no .go implementation. Write
+// unimplementedAS stands in for A.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedAS(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("A.S is not implemented")
@@ -988,9 +988,9 @@ import (
 	"errors"
 )
 
-// unimplementedAS stands in for A.S, which names no .go implementation. Write
+// unimplementedAS stands in for A.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedAS(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("A.S is not implemented")

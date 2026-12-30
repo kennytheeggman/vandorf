@@ -369,7 +369,7 @@ pub fn go_output_json(o: GoOut, prog: Program, t: Table, setup: GoSetup) -> Resu
     let mut impls = vec![];
     for (id, n) in prog.nodes.iter().enumerate() {
         let NodeKind::Func(_) = &n.kind else { continue };
-        let MaybeImpl::Some(i) = super::gen_leaf::rs_impl(n.clone(), s("go"))? else {
+        let MaybeImpl::Some(i) = super::gen_leaf::impl_in(n.clone(), s("go"))? else {
             continue;
         };
         impls.push(obj(vec![
@@ -571,7 +571,7 @@ pub fn loc_json(base: Str, unit: Unit, span: Span) -> Result<Json, String> {
 }
 
 /// Lists a func's implementations for the viewer: each as written, its path
-/// (relative to base), function and language.
+/// (relative to base), function, label (null without one) and language.
 pub fn imps_json(base: Str, unit: Unit, span: Span, imps: List<ImplRef>) -> Result<Json, String> {
     let (abs, _) = file_of(&unit, &span);
     let dir = abs
@@ -586,7 +586,14 @@ pub fn imps_json(base: Str, unit: Unit, span: Span, imps: List<ImplRef>) -> Resu
                     ("written", Json::Str(i.file.clone())),
                     ("path", rel(&base, &p)),
                     ("function", Json::Str(i.function.clone())),
-                    ("lang", jstr(i.file.rsplit_once('.').map_or("", |(_, e)| e))),
+                    (
+                        "label",
+                        match &i.label {
+                            OptIdent::Some(l) => Json::Str(l.name.clone()),
+                            OptIdent::None => Json::Null,
+                        },
+                    ),
+                    ("lang", Json::Str(i.lang.clone())),
                 ])
             })
             .collect(),
@@ -626,6 +633,14 @@ pub fn nominal_mains(prog: Program) -> Result<Map<Str, Bin>, String> {
     } else {
         Map::default()
     })
+}
+
+/// The languages a unit's project has, for its labels; none outside one.
+pub fn unit_langs(p: MaybeProject) -> Result<List<Str>, String> {
+    match p {
+        MaybeProject::Some(p) => super::cli_leaf::langs(p.manifest),
+        MaybeProject::None => Ok(List::default()),
+    }
 }
 
 pub fn output_json(
@@ -676,7 +691,7 @@ pub fn impls_json(prog: Program, t: Table, module_dir: MaybeStr) -> Result<Json,
     let mut out = vec![];
     for (id, n) in prog.nodes.iter().enumerate() {
         let NodeKind::Func(_) = &n.kind else { continue };
-        let MaybeImpl::Some(i) = super::gen_leaf::rs_impl(n.clone(), s("rs"))? else {
+        let MaybeImpl::Some(i) = super::gen_leaf::impl_in(n.clone(), s("rust"))? else {
             continue;
         };
         let qual = super::sema_leaf::qual_name(n.clone())?;

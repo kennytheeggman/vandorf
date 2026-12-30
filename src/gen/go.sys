@@ -2,7 +2,7 @@
 // one file of state machines per top-level proc, inputs, stubs, the
 // runtime, and mains. The generator's state is threaded: the lines of the
 // proc being written, the imports of its file, the coercion helpers made so
-// far, stubs for funcs without a .go implementation, a temporaries counter,
+// far, stubs for funcs without a Go implementation, a temporaries counter,
 // and the first error.
 
 type GGen = {
@@ -357,7 +357,7 @@ proc GArgs(s: { g: GGen, args: []CallArg, i: int, acc: []string }): GParts {
 
 func GoCalleeOf(g: GGen, n: int): GoCallee = "go_leaf.rs:go_callee";
 
-// Names the Go function a func node (or an alias of one) calls: its .go
+// Names the Go function a func node (or an alias of one) calls: its Go
 // implementation, imported if it's in another directory, or a stub. On an
 // error, the call is "unresolved".
 proc GCallee(s: { g: GGen, n: int }): GCall {

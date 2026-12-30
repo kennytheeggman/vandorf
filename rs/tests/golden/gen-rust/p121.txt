@@ -418,44 +418,44 @@ struct InTakesF {
     n: i64,
 }
 
-/// Stands in for Setup.S, which names no .rs implementation. Write
+/// Stands in for Setup.S, which names no Rust implementation. Write
 /// `pub fn name() -> Result<types::Ctx, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_setup_s() -> Result<types::Ctx, Error> {
     Err("Setup.S is not implemented".into())
 }
 
-/// Stands in for Hi.B, which names no .rs implementation. Write
+/// Stands in for Hi.B, which names no Rust implementation. Write
 /// `pub fn name(name: types::Str, ctx: types::Ctx) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_hi_b(_: types::Str, _: types::Ctx) -> Result<types::Str, Error> {
     Err("Hi.B is not implemented".into())
 }
 
-/// Stands in for Page.C, which names no .rs implementation. Write
+/// Stands in for Page.C, which names no Rust implementation. Write
 /// `pub fn name(ctx: types::Ctx, req: types::Req) -> Result<types::PageOut, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_page_c(_: types::Ctx, _: types::Req) -> Result<types::PageOut, Error> {
     Err("Page.C is not implemented".into())
 }
 
-/// Stands in for NoCtx.D, which names no .rs implementation. Write
+/// Stands in for NoCtx.D, which names no Rust implementation. Write
 /// `pub fn name(name: types::Str) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_no_ctx_d(_: types::Str) -> Result<types::Str, Error> {
     Err("NoCtx.D is not implemented".into())
 }
 
-/// Stands in for WrongCtx.E, which names no .rs implementation. Write
+/// Stands in for WrongCtx.E, which names no Rust implementation. Write
 /// `pub fn name(ctx: types::Str) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_wrong_ctx_e(_: types::Str) -> Result<types::Str, Error> {
     Err("WrongCtx.E is not implemented".into())
 }
 
-/// Stands in for Takes.F, which names no .rs implementation. Write
+/// Stands in for Takes.F, which names no Rust implementation. Write
 /// `pub fn name(n: i64) -> Result<types::Ctx, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_takes_f(_: i64) -> Result<types::Ctx, Error> {
     Err("Takes.F is not implemented".into())
 }

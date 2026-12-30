@@ -99,7 +99,7 @@ proc PFuncs(toks: []Tok, pos: int): R<[]Func> {
 // (void if none) and its implementations.
 //
 //   func := IDENT '(' (field (',' field)*)? ')' (':' type)?
-//           ('=' STRING (',' STRING)*)?
+//           ('=' nativeref (',' nativeref)*)?
 proc PFunc(toks: []Tok, pos: int): R<Func> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
 	PFunc -> At(toks = this.toks, pos = this.pos);
@@ -120,32 +120,48 @@ proc PFunc(toks: []Tok, pos: int): R<Func> {
 // Parses a func's implementations, if an `=` follows its signature; none
 // otherwise.
 //
-//   impls := ('=' STRING (',' STRING)*)?
+//   impls := ('=' nativeref (',' nativeref)*)?
 proc PImpls(toks: []Tok, pos: int): R<[]ImplRef> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
 	PImpls -> At(toks = this.toks, pos = this.pos);
 	At switch {
-		(IsSym(t = this.tok, s = "=")) -> PImplList(toks = this.toks, pos = this.pos + 1),
+		(IsSym(t = this.tok, s = "=")) -> PNativeRefs(toks = this.toks, pos = this.pos + 1, what = "\"file:function\""),
 		else -> id({ x = [], pos = this.pos })
 	};
-	PImplList -> id(this);
+	PNativeRefs -> id({ x = ImplsOf(refs = this.x), pos = this.pos });
 }
 
-// Parses a comma-separated list of "file:function" strings, each split into
-// the file and function it names.
+// Parses a declaration's references to native code, one for each language,
+// separated by commas. `what`: what each string is, for messages.
 //
-//   STRING (',' STRING)*
-proc PImplList(toks: []Tok, pos: int): R<[]ImplRef> {
+//   nativeref (',' nativeref)*
+proc PNativeRefs(toks: []Tok, pos: int, what: string): R<[]NativeRef> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
-	func Loop(toks: []Tok, pos: int, acc: []ImplRef): AtAcc<[]ImplRef> = "leaf.rs:at_impls";
-	PImplList -> At(toks = this.toks, pos = this.pos);
+	func Loop(toks: []Tok, pos: int, acc: []NativeRef): AtAcc<[]NativeRef> = "leaf.rs:at_native_refs";
+	PNativeRefs -> At(toks = this.toks, pos = this.pos);
 	At -> Loop(toks = this.toks, pos = this.pos, acc = []);
-	Loop -> NeedStr(toks = this.cur.toks, pos = this.cur.pos, what = "an implementation, \"file:function\"");
-	NeedStr -> At(toks = this.toks, pos = this.pos) as After;
+	Loop -> PNativeRef(toks = this.cur.toks, pos = this.cur.pos, what = PNativeRefs.what);
+	PNativeRef -> At(toks = Loop.cur.toks, pos = this.pos) as After;
 	After switch {
-		(IsSym(t = this.tok, s = ",")) -> Loop(toks = this.toks, pos = this.pos + 1, acc = Loop.acc + [ImplOf(t = NeedStr.tok)]),
-		else -> id({ x = Loop.acc + [ImplOf(t = NeedStr.tok)], pos = this.pos })
+		(IsSym(t = this.tok, s = ",")) -> Loop(toks = this.toks, pos = this.pos + 1, acc = Loop.acc + [PNativeRef.x]),
+		else -> id({ x = Loop.acc + [PNativeRef.x], pos = this.pos })
 	};
+}
+
+// Parses one reference to native code: a string, after its language's name
+// and a `:` unless they're left out.
+//
+//   nativeref := (IDENT ':')? STRING
+proc PNativeRef(toks: []Tok, pos: int, what: string): R<NativeRef> {
+	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
+	PNativeRef -> At(toks = this.toks, pos = this.pos);
+	At switch {
+		(this.tok.kind == "ident") -> Expect(toks = this.toks, pos = this.pos + 1, text = ":", what = ": after the language's name"),
+		else -> NeedStr(toks = this.toks, pos = this.pos, what = "a language's name or " + PNativeRef.what) as Bare
+	};
+	Expect -> NeedStr(toks = this.toks, pos = this.pos, what = PNativeRef.what + " after the language's name") as Labeled;
+	Bare -> id({ x = { label = None(), text = this.tok.text, span = SpanOf(t = this.tok) }, pos = this.pos });
+	Labeled -> id({ x = { label = Some(MkIdent(t = At.tok)), text = this.tok.text, span = SpanOf(t = this.tok) }, pos = this.pos });
 }
 
 // Parses a proc after its `proc`: its signature, then its body's funcs,

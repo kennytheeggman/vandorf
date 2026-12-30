@@ -73,8 +73,12 @@ func CheckKey(srcs: []string): string = "ide_leaf.rs:check_key";
 // Gives the program of a check that failed to parse: an empty one.
 func NoProgram(n: int): Program = "ide_leaf.rs:no_program";
 
+// The languages a unit's project has, for its labels; none outside one.
+func UnitLangs(p: MaybeProject): []string = "ide_leaf.rs:unit_langs";
+
 // Compiles a unit: its check is kept from an earlier compile or made
-// (parsed, then analyzed) and kept. Then it answers with the diagnostics, or
+// (parsed, then analyzed) and kept, and its implementations' languages are
+// found for its project. Then it answers with the diagnostics, or
 // the document and symbols, and with previews the generated Rust and Go.
 proc CompileUnit(s: { base: string, unit: Unit }): HttpResponse {
 	// The unit's check: kept from an earlier compile, or made and kept.
@@ -93,19 +97,23 @@ proc CompileUnit(s: { base: string, unit: Unit }): HttpResponse {
 	Have switch {
 		(this.parse_errors.len > 0) -> Diagnostics(s = { unit = CompileUnit.s.unit, errors = this.parse_errors }) as ParseErrors,
 		(this.sema_errors.len > 0) -> Diagnostics(s = { unit = CompileUnit.s.unit, errors = this.sema_errors }) as SemaErrors,
+		else -> id(ResolveLabels(prog = this.prog, langs = UnitLangs(p = CompileUnit.s.unit.project), srcs = CompileUnit.s.unit.srcs)) as Labeled
+	};
+	Labeled switch {
+		(this.errors.len > 0) -> Diagnostics(s = { unit = CompileUnit.s.unit, errors = this.errors }) as LabelErrors,
 		else -> Symbols(s = { base = CompileUnit.s.base, unit = CompileUnit.s.unit, prog = this.prog })
 	};
 	Symbols switch {
-		(CompileUnit.s.unit.previews) -> RustPreview(s = { unit = CompileUnit.s.unit, prog = Have.prog }),
-		else -> DocumentJson(prog = Have.prog) as DiagramOnly
+		(CompileUnit.s.unit.previews) -> RustPreview(s = { unit = CompileUnit.s.unit, prog = Labeled.prog }),
+		else -> DocumentJson(prog = Labeled.prog) as DiagramOnly
 	};
-	RustPreview -> GoPreview(s = { unit = CompileUnit.s.unit, prog = Have.prog });
-	GoPreview -> DocumentJson(prog = Have.prog);
+	RustPreview -> GoPreview(s = { unit = CompileUnit.s.unit, prog = Labeled.prog });
+	GoPreview -> DocumentJson(prog = Labeled.prog);
 	DiagramOnly -> id(Api(j = Obj([
 		{ key = "ok", value = Bool(true) },
 		{ key = "name", value = Str(CompileUnit.s.unit.names[CompileUnit.s.unit.here]) },
 		{ key = "project", value = ProjectName(p = CompileUnit.s.unit.project) },
-		{ key = "grids", value = Num(Procs(nodes = Have.prog.nodes).len) },
+		{ key = "grids", value = Num(Procs(nodes = Labeled.prog.nodes).len) },
 		{ key = "document", value = this },
 		{ key = "symbols", value = Symbols }
 	])));
@@ -113,7 +121,7 @@ proc CompileUnit(s: { base: string, unit: Unit }): HttpResponse {
 		{ key = "ok", value = Bool(true) },
 		{ key = "name", value = Str(CompileUnit.s.unit.names[CompileUnit.s.unit.here]) },
 		{ key = "project", value = ProjectName(p = CompileUnit.s.unit.project) },
-		{ key = "grids", value = Num(Procs(nodes = Have.prog.nodes).len) },
+		{ key = "grids", value = Num(Procs(nodes = Labeled.prog.nodes).len) },
 		{ key = "document", value = this },
 		{ key = "symbols", value = Symbols },
 		{ key = "go", value = GoPreview },
@@ -178,7 +186,7 @@ proc NodeSymbols(s: { base: string, unit: Unit, prog: Program, i: int, acc: []Js
 	// (or null).
 	func Loc(base: string, unit: Unit, span: Span): Json = "ide_leaf.rs:loc_json";
 	// Lists a func's implementations for the viewer: each as written, its path
-	// (relative to base), function and language.
+	// (relative to base), function, label (null without one) and language.
 	func Imps(base: string, unit: Unit, span: Span, imps: []ImplRef): Json = "ide_leaf.rs:imps_json";
 	NodeSymbols switch {
 		(this.s.i == this.s.prog.nodes.len) -> id(this.s.acc),
@@ -267,7 +275,7 @@ proc GoPreview(s: { unit: Unit, prog: Program }): Json {
 		package = GoPackage(g = UnwrapG(g = G), out = JoinP(a = GoPreview.s.unit.root, b = UnwrapG(g = G).out)),
 		import_base = this,
 		types_dir = UnwrapOr(m = UnwrapG(g = G).types_dir, d = "types"),
-		mains = GoMainSpecs(c = { project = UnwrapPr(p = P), prog = GoPreview.s.prog }, g = UnwrapG(g = G), names = UnwrapPr(p = P).manifest.bins.keys),
+		mains = GoMainSpecs(c = { project = UnwrapPr(p = P), prog = GoPreview.s.prog, notices = [] }, g = UnwrapG(g = G), names = UnwrapPr(p = P).manifest.bins.keys),
 		servers = []
 	}) as Configured;
 }

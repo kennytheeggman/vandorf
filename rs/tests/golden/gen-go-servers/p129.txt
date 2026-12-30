@@ -1062,9 +1062,9 @@ import (
 	"errors"
 )
 
-// unimplementedCalcA stands in for Calc.A, which names no .go implementation. Write
+// unimplementedCalcA stands in for Calc.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, l []int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedCalcA(ctx context.Context, _ []int) (int, error) {
 	var zero int
 	return zero, errors.New("Calc.A is not implemented")

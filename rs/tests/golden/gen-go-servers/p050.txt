@@ -1150,17 +1150,17 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.S, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context) (types.S, error) {
 	var zero types.S
 	return zero, errors.New("P.A is not implemented")
 }
 
-// unimplementedPN stands in for P.N, which names no .go implementation. Write
+// unimplementedPN stands in for P.N, which names no Go implementation. Write
 //	func Name(ctx context.Context, s types.S) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPN(ctx context.Context, _ types.S) (int, error) {
 	var zero int
 	return zero, errors.New("P.N is not implemented")

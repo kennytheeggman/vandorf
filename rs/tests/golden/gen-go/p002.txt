@@ -409,49 +409,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.PAOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context) (types.PAOut, error) {
 	var zero types.PAOut
 	return zero, errors.New("P.A is not implemented")
 }
 
-// unimplementedPB stands in for P.B, which names no .go implementation. Write
+// unimplementedPB stands in for P.B, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPB(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.B is not implemented")
 }
 
-// unimplementedPC stands in for P.C, which names no .go implementation. Write
+// unimplementedPC stands in for P.C, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPC(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.C is not implemented")
 }
 
-// unimplementedPX stands in for P.X, which names no .go implementation. Write
+// unimplementedPX stands in for P.X, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPX(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.X is not implemented")
 }
 
-// unimplementedPD stands in for P.D, which names no .go implementation. Write
+// unimplementedPD stands in for P.D, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPD(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.D is not implemented")
 }
 
-// unimplementedPE stands in for P.E, which names no .go implementation. Write
+// unimplementedPE stands in for P.E, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPE(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.E is not implemented")
@@ -885,49 +885,49 @@ import (
 	"errors"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context) (PAOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context) (PAOut, error) {
 	var zero PAOut
 	return zero, errors.New("P.A is not implemented")
 }
 
-// unimplementedPB stands in for P.B, which names no .go implementation. Write
+// unimplementedPB stands in for P.B, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPB(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.B is not implemented")
 }
 
-// unimplementedPC stands in for P.C, which names no .go implementation. Write
+// unimplementedPC stands in for P.C, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPC(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.C is not implemented")
 }
 
-// unimplementedPX stands in for P.X, which names no .go implementation. Write
+// unimplementedPX stands in for P.X, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPX(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.X is not implemented")
 }
 
-// unimplementedPD stands in for P.D, which names no .go implementation. Write
+// unimplementedPD stands in for P.D, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPD(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.D is not implemented")
 }
 
-// unimplementedPE stands in for P.E, which names no .go implementation. Write
+// unimplementedPE stands in for P.E, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPE(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.E is not implemented")
@@ -1365,49 +1365,49 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.PAOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context) (types.PAOut, error) {
 	var zero types.PAOut
 	return zero, errors.New("P.A is not implemented")
 }
 
-// unimplementedPB stands in for P.B, which names no .go implementation. Write
+// unimplementedPB stands in for P.B, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPB(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.B is not implemented")
 }
 
-// unimplementedPC stands in for P.C, which names no .go implementation. Write
+// unimplementedPC stands in for P.C, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPC(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.C is not implemented")
 }
 
-// unimplementedPX stands in for P.X, which names no .go implementation. Write
+// unimplementedPX stands in for P.X, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPX(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.X is not implemented")
 }
 
-// unimplementedPD stands in for P.D, which names no .go implementation. Write
+// unimplementedPD stands in for P.D, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPD(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.D is not implemented")
 }
 
-// unimplementedPE stands in for P.E, which names no .go implementation. Write
+// unimplementedPE stands in for P.E, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPE(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.E is not implemented")

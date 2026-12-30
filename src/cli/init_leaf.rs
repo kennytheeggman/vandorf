@@ -14,6 +14,9 @@ name = {name}
 sources = ["sys"]            # where the .sys files are
 
 # What to generate, one or both. The crate and the Go module are yours to make.
+# A func names its implementation in each by the table's name:
+#   func F(n: int): int = rust: "../rs/src/impls.rs:f", go: "../go/app/impl.go:F";
+# With only one of them, the name can be left out.
 #
 # [rust]
 # out = "rs/src/app"         # a module of the crate in rs/: `pub mod app;` in its lib.rs

@@ -635,10 +635,11 @@ current directory or its parents (see the README for its fields). A project's
 build generates what the manifest configures: [go] and [rust] libraries (the
 types and the procs), an executable per [bin.<name>] running its entry proc
 with the command-line arguments, and per [http.<name>] a server for each
-language (which takes --addr to listen elsewhere). Impl paths in
-`= \"file:function\"` are relative to the .sys file naming them; each backend
-uses the reference with its extension (.go / .rs). After generating a
-language, build runs that language's `post` commands; test runs each
+language (which takes --addr to listen elsewhere). A func names its
+implementation in each language by the language's table: `= go:
+\"file:function\", rust: \"file:function\"`, files relative to the .sys file; a
+project with one language can leave the label out. After generating a language,
+build runs that language's `post` commands; test runs each
 language's `test` commands. They run in the manifest's directory; the first
 that fails fails the command.
 
@@ -777,11 +778,36 @@ pub fn render_errors(errors: List<Diag>, paths: List<Str>, srcs: List<Str>) -> R
     Ok(out.join("\n\n").into())
 }
 
-/// `vcc check --json`'s output: {"ok", "files", "procs", "errors"}, each
-/// error {"file", "line", "col", "endLine", "endCol", "at", "end",
-/// "message"}: lines and columns from 1, the end just past the span, at and
-/// end its byte offsets; file is "" and the rest left out when the project
-/// couldn't be loaded.
+/// Renders what a check had to say besides errors, as RenderErrors does them:
+/// only the warnings, or with notes, those too; "" if there's nothing.
+pub fn render_notices(c: Checked, notes: bool) -> Result<Str, String> {
+    let mut out = vec![];
+    for n in c.notices.iter().filter(|n| notes || &*n.level != "note") {
+        let f = n.span.file as usize;
+        let shown = snippet(
+            n.level.clone(),
+            n.msg.clone(),
+            c.project
+                .paths
+                .get(f)
+                .cloned()
+                .unwrap_or_else(|| "?".into()),
+            c.project.srcs.get(f).cloned().unwrap_or_default(),
+            n.span.at,
+            n.span.end,
+            n.notes.clone(),
+        )?;
+        out.push(shown.to_string());
+    }
+    Ok(out.join("\n\n").into())
+}
+
+/// `vcc check --json`'s output: {"ok", "files", "procs", "errors",
+/// "warnings"}, each error {"file", "line", "col", "endLine", "endCol", "at",
+/// "end", "message"}: lines and columns from 1, the end just past the span, at
+/// and end its byte offsets; file is "" and the rest left out when the project
+/// couldn't be loaded. A warning also has its "level" ("warning" or "note")
+/// and "notes", the lines under it.
 pub fn check_report(c: Checking) -> Result<Json, String> {
     let num = |n: usize| Json::Num(n as i64);
     let obj = |fs: Vec<(&str, Json)>| {
@@ -800,6 +826,39 @@ pub fn check_report(c: Checking) -> Result<Json, String> {
             text[..i].matches('\n').count() + 1,
             text[start..i].chars().count() + 1,
         )
+    };
+    let placed = |paths: &[Str], srcs: &[Str], span: &Span, msg: &Str| {
+        let text = srcs.get(span.file as usize).cloned().unwrap_or_default();
+        let at = floor(&text, (span.at.max(0) as usize).min(text.len()));
+        let end = floor(&text, (span.end.max(0) as usize).clamp(at, text.len()));
+        let ((line, col), (end_line, end_col)) = (place(&text, at), place(&text, end));
+        let file = paths.get(span.file as usize).cloned();
+        vec![
+            ("file", Json::Str(file.unwrap_or_default())),
+            ("line", num(line)),
+            ("col", num(col)),
+            ("endLine", num(end_line)),
+            ("endCol", num(end_col)),
+            ("at", num(at)),
+            ("end", num(end)),
+            ("message", Json::Str(msg.clone())),
+        ]
+    };
+    let warnings: Vec<Json> = match &c {
+        Checking::Fine(c) => c
+            .notices
+            .iter()
+            .map(|n| {
+                let mut fs = placed(&c.project.paths, &c.project.srcs, &n.span, &n.msg);
+                fs.push(("level", Json::Str(n.level.clone())));
+                fs.push((
+                    "notes",
+                    Json::Arr(n.notes.iter().cloned().map(Json::Str).collect()),
+                ));
+                obj(fs)
+            })
+            .collect(),
+        _ => vec![],
     };
     let (files, procs, errors) = match &c {
         Checking::Fine(c) => (
@@ -826,25 +885,7 @@ pub fn check_report(c: Checking) -> Result<Json, String> {
                 if !seen.insert((e.span.file, e.span.at, e.span.end, e.msg.clone())) {
                     continue;
                 }
-                let text = w
-                    .srcs
-                    .get(e.span.file as usize)
-                    .cloned()
-                    .unwrap_or_default();
-                let at = floor(&text, (e.span.at.max(0) as usize).min(text.len()));
-                let end = floor(&text, (e.span.end.max(0) as usize).clamp(at, text.len()));
-                let ((line, col), (end_line, end_col)) = (place(&text, at), place(&text, end));
-                let file = w.paths.get(e.span.file as usize).cloned();
-                out.push(obj(vec![
-                    ("file", Json::Str(file.unwrap_or_default())),
-                    ("line", num(line)),
-                    ("col", num(col)),
-                    ("endLine", num(end_line)),
-                    ("endCol", num(end_col)),
-                    ("at", num(at)),
-                    ("end", num(end)),
-                    ("message", Json::Str(e.msg.clone())),
-                ]));
+                out.push(obj(placed(&w.paths, &w.srcs, &e.span, &e.msg)));
             }
             (w.paths.len(), 0, out)
         }
@@ -854,6 +895,7 @@ pub fn check_report(c: Checking) -> Result<Json, String> {
         ("files", num(files)),
         ("procs", num(procs)),
         ("errors", Json::Arr(errors.into())),
+        ("warnings", Json::Arr(warnings.into())),
     ]))
 }
 
@@ -893,7 +935,7 @@ pub fn impl_checks(
     let mut checks = vec![];
     for (id, n) in prog.nodes.iter().enumerate() {
         let NodeKind::Func(_) = &n.kind else { continue };
-        let MaybeImpl::Some(i) = super::gen_leaf::rs_impl(n.clone(), "rs".into())? else {
+        let MaybeImpl::Some(i) = super::gen_leaf::impl_in(n.clone(), "rust".into())? else {
             continue;
         };
         let path = normalize(&out_dir.join(&*i.file));
@@ -1390,6 +1432,19 @@ pub fn defines_fn(src: Str, function: Str, keyword: Str) -> Result<bool, String>
         .any(|open| src.contains(&format!("{keyword} {function}{open}"))))
 }
 
+/// Lists the languages a manifest configures, by their tables' names, which
+/// are what labels say.
+pub fn langs(m: Manifest) -> Result<List<Str>, String> {
+    let mut out = vec![];
+    if m.has_go {
+        out.push(s("go"));
+    }
+    if matches!(m.rust, MaybeRust::Some(_)) {
+        out.push(s("rust"));
+    }
+    Ok(out.into())
+}
+
 pub fn has_rust(m: Manifest) -> Result<bool, String> {
     Ok(matches!(m.rust, MaybeRust::Some(_)))
 }
@@ -1543,7 +1598,7 @@ pub fn go_impl_checks(
     let mut checks = vec![];
     for (id, n) in prog.nodes.iter().enumerate() {
         let NodeKind::Func(_) = &n.kind else { continue };
-        let MaybeImpl::Some(i) = super::gen_leaf::rs_impl(n.clone(), "go".into())? else {
+        let MaybeImpl::Some(i) = super::gen_leaf::impl_in(n.clone(), "go".into())? else {
             continue;
         };
         let path = normalize(&out_dir.join(&*i.file));

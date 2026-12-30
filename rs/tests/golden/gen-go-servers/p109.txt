@@ -1092,9 +1092,9 @@ import (
 	"errors"
 )
 
-// unimplementedMainA stands in for Main.A, which names no .go implementation. Write
+// unimplementedMainA stands in for Main.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int, verbose bool, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedMainA(ctx context.Context, _ int, _ bool, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Main.A is not implemented")

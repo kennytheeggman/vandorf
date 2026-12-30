@@ -239,8 +239,12 @@ pub fn at_funcs(toks: List<Tok>, pos: i64, acc: List<Func>) -> Result<AtAccFuncL
     })
 }
 
-pub fn at_impls(toks: List<Tok>, pos: i64, acc: List<ImplRef>) -> Result<AtAccImplRefList, String> {
-    Ok(AtAccImplRefList {
+pub fn at_native_refs(
+    toks: List<Tok>,
+    pos: i64,
+    acc: List<NativeRef>,
+) -> Result<AtAccNativeRefList, String> {
+    Ok(AtAccNativeRefList {
         cur: at(toks, pos)?,
         acc,
     })
@@ -512,17 +516,21 @@ pub fn float_of(t: Tok) -> Result<f64, String> {
         .map_err(|_| format!("{}:{}: number {} is out of range", t.at, t.end, t.text))
 }
 
-/// Splits a "file:function" string token at its last `:` into the
-/// implementation it names, with the token's span; fails unless both sides
-/// are there and the function is an identifier.
-pub fn impl_of(t: Tok) -> Result<ImplRef, String> {
+/// Splits each reference's "file:function" at its last `:` into the
+/// implementation it names, keeping its label; fails at the first where one
+/// side is missing or the function isn't an identifier.
+pub fn impls_of(refs: List<NativeRef>) -> Result<List<ImplRef>, String> {
+    refs.iter().map(impl_of).collect()
+}
+
+fn impl_of(r: &NativeRef) -> Result<ImplRef, String> {
     let bad = || {
         format!(
             "{}:{}: expected \"file:function\", found {:?}",
-            t.at, t.end, &*t.text
+            r.span.at, r.span.end, &*r.text
         )
     };
-    let (file, function) = t.text.rsplit_once(':').ok_or_else(bad)?;
+    let (file, function) = r.text.rsplit_once(':').ok_or_else(bad)?;
     let is_ident = function
         .chars()
         .enumerate()
@@ -531,13 +539,11 @@ pub fn impl_of(t: Tok) -> Result<ImplRef, String> {
         return Err(bad());
     }
     Ok(ImplRef {
+        label: r.label.clone(),
+        lang: "".into(),
         file: file.into(),
         function: function.into(),
-        span: Span {
-            at: t.at,
-            end: t.end,
-            file: t.file,
-        },
+        span: r.span.clone(),
     })
 }
 

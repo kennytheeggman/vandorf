@@ -262,23 +262,23 @@ struct InPageC {
     req: types::Req,
 }
 
-/// Stands in for Area.A, which names no .rs implementation. Write
+/// Stands in for Area.A, which names no Rust implementation. Write
 /// `pub fn name(s: types::Shape, k: types::AreaK) -> Result<f64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_area_a(_: types::Shape, _: types::AreaK) -> Result<f64, Error> {
     Err("Area.A is not implemented".into())
 }
 
-/// Stands in for Hi.B, which names no .rs implementation. Write
+/// Stands in for Hi.B, which names no Rust implementation. Write
 /// `pub fn name(name: types::Str) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_hi_b(_: types::Str) -> Result<types::Str, Error> {
     Err("Hi.B is not implemented".into())
 }
 
-/// Stands in for Page.C, which names no .rs implementation. Write
+/// Stands in for Page.C, which names no Rust implementation. Write
 /// `pub fn name(req: types::Req) -> Result<types::PageOut, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_page_c(_: types::Req) -> Result<types::PageOut, Error> {
     Err("Page.C is not implemented".into())
 }

@@ -216,30 +216,30 @@ struct InPD {
     l: types::List<i64>,
 }
 
-/// Stands in for P.A, which names no .rs implementation. Write
+/// Stands in for P.A, which names no Rust implementation. Write
 /// `pub fn name() -> Result<types::List<i64>, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_a() -> Result<types::List<i64>, Error> {
     Err("P.A is not implemented".into())
 }
 
-/// Stands in for P.B, which names no .rs implementation. Write
+/// Stands in for P.B, which names no Rust implementation. Write
 /// `pub fn name(i: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_b(_: i64) -> Result<i64, Error> {
     Err("P.B is not implemented".into())
 }
 
-/// Stands in for P.C, which names no .rs implementation. Write
+/// Stands in for P.C, which names no Rust implementation. Write
 /// `pub fn name(i: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_c(_: i64) -> Result<i64, Error> {
     Err("P.C is not implemented".into())
 }
 
-/// Stands in for P.D, which names no .rs implementation. Write
+/// Stands in for P.D, which names no Rust implementation. Write
 /// `pub fn name(l: types::List<i64>) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_d(_: types::List<i64>) -> Result<i64, Error> {
     Err("P.D is not implemented".into())
 }

@@ -39,7 +39,7 @@
         "Trim": {
           "mark": "modified",
           "was": {
-            "sublabel": "util.rs:trim"
+            "sublabel": "rust: util.rs:trim"
           }
         }
       },
@@ -81,7 +81,7 @@
       "text": [
         "@@ -1,0 +1,3 @@",
         "+interface Clock {",
-        "+\tfunc Now(): int = \"clock.rs:now\";",
+        "+\tfunc Now(): int = rust: \"clock.rs:now\";",
         "+}"
       ]
     },
@@ -92,7 +92,7 @@
       "text": [
         "@@ -1,3 +1,0 @@",
         "-interface Log {",
-        "-\tfunc Line(s: string) = \"log.rs:line\";",
+        "-\tfunc Line(s: string) = rust: \"log.rs:line\";",
         "-}"
       ]
     },
@@ -104,10 +104,10 @@
         "@@ -1,5 +1,6 @@",
         " interface Store {",
         " \t// Reads a key.",
-        "-\tfunc Get(key: string): string = \"store.go:Get\", \"store.rs:get\";",
-        "+\tfunc Get(key: string, fallback: string): string = \"store.go:Get\", \"store.rs:get\";",
-        " \tfunc Put(key: string, value: string) = \"store.go:Put\", \"store.rs:put\";",
-        "+\tfunc Delete(key: string) = \"store.go:Delete\", \"store.rs:delete\";",
+        "-\tfunc Get(key: string): string = go: \"store.go:Get\", rust: \"store.rs:get\";",
+        "+\tfunc Get(key: string, fallback: string): string = go: \"store.go:Get\", rust: \"store.rs:get\";",
+        " \tfunc Put(key: string, value: string) = go: \"store.go:Put\", rust: \"store.rs:put\";",
+        "+\tfunc Delete(key: string) = go: \"store.go:Delete\", rust: \"store.rs:delete\";",
         " }"
       ]
     },
@@ -117,7 +117,7 @@
       "mark": "removed",
       "text": [
         "@@ -1,1 +1,0 @@",
-        "-func Drop(s: string): string = \"util.rs:drop\";"
+        "-func Drop(s: string): string = rust: \"util.rs:drop\";"
       ]
     },
     {
@@ -127,9 +127,9 @@
       "text": [
         "@@ -1,2 +1,2 @@",
         "-// Trims.",
-        "-func Trim(s: string): string = \"util.rs:trim\";",
+        "-func Trim(s: string): string = rust: \"util.rs:trim\";",
         "+// Trims spaces.",
-        "+func Trim(s: string): string = \"util.rs:trim_spaces\";"
+        "+func Trim(s: string): string = rust: \"util.rs:trim_spaces\";"
       ]
     }
   ],

@@ -522,33 +522,33 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedCalcC stands in for Calc.C, which names no .go implementation. Write
+// unimplementedCalcC stands in for Calc.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedCalcC(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Calc.C is not implemented")
 }
 
-// unimplementedPageP stands in for Page.P, which names no .go implementation. Write
+// unimplementedPageP stands in for Page.P, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageP(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.P is not implemented")
@@ -1118,33 +1118,33 @@ import (
 	"errors"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (Ctx, error) {
 	var zero Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedCalcC stands in for Calc.C, which names no .go implementation. Write
+// unimplementedCalcC stands in for Calc.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedCalcC(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Calc.C is not implemented")
 }
 
-// unimplementedPageP stands in for Page.P, which names no .go implementation. Write
+// unimplementedPageP stands in for Page.P, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ Ctx, req Req) (PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageP(ctx context.Context, _ Ctx, _ Req) (PageOut, error) {
 	var zero PageOut
 	return zero, errors.New("Page.P is not implemented")
@@ -1725,33 +1725,33 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedCalcC stands in for Calc.C, which names no .go implementation. Write
+// unimplementedCalcC stands in for Calc.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedCalcC(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Calc.C is not implemented")
 }
 
-// unimplementedPageP stands in for Page.P, which names no .go implementation. Write
+// unimplementedPageP stands in for Page.P, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageP(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.P is not implemented")
@@ -2362,33 +2362,33 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedSetupS stands in for Setup.S, which names no .go implementation. Write
+// unimplementedSetupS stands in for Setup.S, which names no Go implementation. Write
 //	func Name(ctx context.Context) (types.Ctx, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedSetupS(ctx context.Context) (types.Ctx, error) {
 	var zero types.Ctx
 	return zero, errors.New("Setup.S is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string, ctx_ types.Ctx) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string, _ types.Ctx) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedCalcC stands in for Calc.C, which names no .go implementation. Write
+// unimplementedCalcC stands in for Calc.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, n int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedCalcC(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Calc.C is not implemented")
 }
 
-// unimplementedPageP stands in for Page.P, which names no .go implementation. Write
+// unimplementedPageP stands in for Page.P, which names no Go implementation. Write
 //	func Name(ctx context.Context, ctx_ types.Ctx, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageP(ctx context.Context, _ types.Ctx, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.P is not implemented")

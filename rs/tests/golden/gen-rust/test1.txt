@@ -374,72 +374,72 @@ struct InBarEnd {
     r: types::BarEndR,
 }
 
-/// Stands in for Foo.Call, which names no .rs implementation. Write
+/// Stands in for Foo.Call, which names no Rust implementation. Write
 /// `pub fn name(s: types::Str) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_foo_call(_: types::Str) -> Result<i64, Error> {
     Err("Foo.Call is not implemented".into())
 }
 
-/// Stands in for ForEach.Start, which names no .rs implementation. Write
+/// Stands in for ForEach.Start, which names no Rust implementation. Write
 /// `pub fn name(i: i64) -> Result<types::ForEachStartOut, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_for_each_start(_: i64) -> Result<types::ForEachStartOut, Error> {
     Err("ForEach.Start is not implemented".into())
 }
 
-/// Stands in for ForEach.Process, which names no .rs implementation. Write
+/// Stands in for ForEach.Process, which names no Rust implementation. Write
 /// `pub fn name(i: i64, l: types::List<i64>) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_for_each_process(_: i64, _: types::List<i64>) -> Result<i64, Error> {
     Err("ForEach.Process is not implemented".into())
 }
 
-/// Stands in for ForEach.Collect, which names no .rs implementation. Write
+/// Stands in for ForEach.Collect, which names no Rust implementation. Write
 /// `pub fn name(l: types::List<i64>) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_for_each_collect(_: types::List<i64>) -> Result<i64, Error> {
     Err("ForEach.Collect is not implemented".into())
 }
 
-/// Stands in for Bar.Start, which names no .rs implementation. Write
+/// Stands in for Bar.Start, which names no Rust implementation. Write
 /// `pub fn name(a: i64, b: types::Str) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_bar_start(_: i64, _: types::Str) -> Result<types::Str, Error> {
     Err("Bar.Start is not implemented".into())
 }
 
-/// Stands in for Bar.Loop, which names no .rs implementation. Write
+/// Stands in for Bar.Loop, which names no Rust implementation. Write
 /// `pub fn name(s: types::Str) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_bar_loop(_: types::Str) -> Result<i64, Error> {
     Err("Bar.Loop is not implemented".into())
 }
 
-/// Stands in for Bar.Branch1, which names no .rs implementation. Write
+/// Stands in for Bar.Branch1, which names no Rust implementation. Write
 /// `pub fn name(i: i64) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_bar_branch1(_: i64) -> Result<types::Str, Error> {
     Err("Bar.Branch1 is not implemented".into())
 }
 
-/// Stands in for Bar.Branch2Begin, which names no .rs implementation. Write
+/// Stands in for Bar.Branch2Begin, which names no Rust implementation. Write
 /// `pub fn name(i: i64) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_bar_branch2_begin(_: i64) -> Result<types::Str, Error> {
     Err("Bar.Branch2Begin is not implemented".into())
 }
 
-/// Stands in for Bar.Branch2End, which names no .rs implementation. Write
+/// Stands in for Bar.Branch2End, which names no Rust implementation. Write
 /// `pub fn name(i: i64) -> Result<(), E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_bar_branch2_end(_: i64) -> Result<(), Error> {
     Err("Bar.Branch2End is not implemented".into())
 }
 
-/// Stands in for Bar.End, which names no .rs implementation. Write
+/// Stands in for Bar.End, which names no Rust implementation. Write
 /// `pub fn name(r: types::BarEndR) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_bar_end(_: types::BarEndR) -> Result<types::Str, Error> {
     Err("Bar.End is not implemented".into())
 }

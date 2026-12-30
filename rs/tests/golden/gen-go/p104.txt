@@ -322,9 +322,9 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, r types.RStringList) (types.RInt, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context, _ types.RStringList) (types.RInt, error) {
 	var zero types.RInt
 	return zero, errors.New("P.A is not implemented")
@@ -675,9 +675,9 @@ import (
 	"errors"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, r RStringList) (RInt, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context, _ RStringList) (RInt, error) {
 	var zero RInt
 	return zero, errors.New("P.A is not implemented")

@@ -121,6 +121,9 @@ fn v_func(o: &mut Out, f: &v::Func) {
     }
     for i in &f.imps {
         o.open("impl");
+        if let v::OptIdent::Some(l) = &i.label {
+            v_ident(o, l);
+        }
         o.atom(&i.file);
         o.atom(&i.function);
         sp(o, &i.span);
@@ -510,6 +513,8 @@ fn parses_tricky_syntax() {
             A for each (this) -> B(i = this);
             B collect each (B) -> Inner();
         };"#,
+        // Labeled implementations, a mix, and void funcs' too.
+        r#"func A(): int = go: "a.go:A", rust: "a.rs:a"; func B() = c: "a.h:b", "a.rs:b"; interface I { func C(): int = go: "a.go:C"; }"#,
         // Doc comments: the comment lines directly above a declaration.
         r#"// Not a doc: a blank line follows.
 
@@ -547,6 +552,10 @@ fn reports_syntax_errors() {
         ("proc P(): int { func A(): int; P -> ; }", "expected a call: a name, or id(value), found ';'"),
         ("proc P() int {}", "expected : and the proc's type, found 'int'"),
         ("func F(x: int) = \"nocolon\";", "expected \"file:function\""),
+        ("func F(x: int) = go \"a.go:F\";", "expected : after the language's name, found"),
+        ("func F(x: int) = go: F;", "expected \"file:function\" after the language's name, found 'F'"),
+        ("func F(x: int) = go: \"a.go:F\", ;", "expected a language's name or \"file:function\", found ';'"),
+        ("func F(x: int) = go: \"nocolon\";", "21:30: expected \"file:function\""),
         ("type T = enum { A, B(int };", "expected ) after the payload, found '}'"),
         ("proc P(): int { P switch { (this) -> X() X() }; }", "expected , or }, found 'X'"),
         ("type R<T>= { x: T };", "write `> =` here: `>=` is the comparison operator"),
