@@ -197,8 +197,8 @@ means that copying the handle or the Go reference is already right.
 | Enum payload, pattern binding | cloned out of the match | nothing |
 | Coercion between struct shapes | a helper converts each field | nothing: both sides have the same native type |
 | `id(..) as N` | type from the first value | nothing |
-| `for each`, `collect` | the env is copied for each element, on threads or goroutines | nothing |
-| `spawn` | arguments made first, then moved to a scoped thread | the borrow or lock, inside the thread |
+| `for each`, `collect` | the env is copied for each element, on threads or goroutines | nothing. Running at once isn't promised, so no test may rely on it |
+| `spawn` | arguments made first, then moved to a scoped thread, or a goroutine. Always concurrent | the borrow or lock, inside the thread |
 | `detach` | a thread that outlives the proc | the same as `spawn`. The handle keeps the value alive |
 | `setup`, `ctx` | Rust keeps it in a static and clones it per request | nothing. It's never dropped |
 | Generic arguments | an instance per argument (`ResConn`) | its name in `IdentOf` |

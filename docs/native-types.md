@@ -2,7 +2,7 @@
 
 > **Not built yet.** This is the contract, for review. **(Q1)** to **(Q10)**
 > mark rules that wait for an answer; each is written as recommended. The
-> questions are at the end.
+> questions are at the end. Q4 is answered.
 
 A native type is a typedef that names a type written in each backend's
 language, the way a func names its implementations:
@@ -48,9 +48,9 @@ something its guide doesn't say, that's a bug in the guide.
    runs after another in the graph sees what that one did. Leaves that run at
    the same time have no order.
 3. **vandorf doesn't protect it.** Two leaves may use it at the same time,
-   unless the language's guide says otherwise. That happens in the branches of
-   a `spawn`, detached ones included, in a `for each`, and between requests to
-   a server.
+   unless the language's guide says otherwise. That can happen in the branches
+   of a `spawn`, detached ones included, in a `for each`, and between requests
+   to a server.
 4. **It can go anywhere an ordinary value can**, except a map's keys:
    parameters and results, structs, arrays, map values, enum payloads, `id`,
    loops, `spawn`, `for each`, and arguments of generic typedefs
@@ -65,9 +65,10 @@ something its guide doesn't say, that's a bug in the guide.
 7. **Nothing is undone.** If a leaf changes the value and then fails, the
    change stays.
 
-`spawn` runs its branches together, so one may wait for another. **(Q4)**
-`for each` doesn't promise that: its elements may run one after another, so
-one must never wait for another.
+**`spawn` and `detach` always mean concurrent**, in every language: a branch
+keeps going while another waits. **`for each` never promises that.** A
+language may run its elements one after another or at once, as it likes. If
+elements wait for each other, the program may hang; use `spawn` for that.
 
 ### At entry points
 
@@ -89,6 +90,10 @@ error names the entry point and the type.
 - **Read the language's guide**, and make the type safe for what it doesn't
   cover: use a type that already is, such as a connection pool, or put a lock
   inside.
+- **Say so when a leaf overwrites a value**, to reuse its memory for example.
+  Put it in the leaf's doc comment. Every holder then has the new contents.
+  Whoever needs the old ones copies them first, with a leaf. vcc checks
+  nothing here.
 - **Close it.** Nothing is closed for you. Write a leaf, and call it. Other
   holders still have the value afterwards, so your leaves must cope with a
   closed one.
@@ -188,7 +193,7 @@ all the program's leaves that take the type:
 | Lock | none | one for each value |
 | Leaves on the same value | may run at the same time | **all** take turns, the `&T` ones too |
 | The type must be | `Send + Sync` | `Send` |
-| A leaf may wait for another leaf | yes | **no: it hangs** |
+| A leaf may wait for one in another `spawn` branch | yes | **no: it hangs** |
 
 - **Never wait for another leaf in a type that has a lock.** The other leaf
   can't start until yours returns. A queue, whose `receive` waits for a
@@ -492,45 +497,42 @@ first, or `send` should give up after a while. **(Q3)**
 ## Not in this version
 
 Generic native types (`Queue<T>`), freeing in C, allocation in a kernel,
-updating in place to save memory, and a `concurrent` that promises branches
-run together.
+and vcc overwriting values by itself to save memory (your leaves may). For
+now, a C backend never frees a native value.
 
 ## Open questions
 
-1. **What does a Rust leaf see when the value is inside another type?** It
-   can't be `&T` there. *Recommended:* a generated handle, `types::Name`, that
-   reads like a `&T` without a lock and is closed with one. If a locked handle
-   could be opened, a leaf could lock two values in any order, and the backend
-   could no longer rule out hangs. The cost: no leaf can work on an array of
-   locked values at once.
-2. **How do you find out that a type got a lock?** One new `&mut` leaf makes
-   all the type's leaves take turns, and can hang one that waits, with no
-   change in the `.sys`. *Recommended:* a line in `vcc build`'s output each
-   time, and a comment on the generated type.
-3. **How does a waiting Rust leaf learn that another branch failed?** Today
-   Go cancels `ctx`, and Rust has nothing, so the Rust program hangs.
-   *Recommended:* say so in the guide now, and give Rust leaves a way to be
-   cancelled in an idea of its own.
-4. **Does `spawn` promise its branches run together?** A queue needs it. The
-   plugin plan says they may run one after another unless a `concurrent` says
-   otherwise. *Recommended:* yes, until `concurrent` exists.
-5. **Should vcc refuse Go types it can see aren't references?**
-   *Recommended:* yes. Otherwise the first promise is silently false.
-6. **What may follow the file's `:` for Rust?** *Recommended:* only the name of a
-   `pub` type in that file, with an alias for the rest. vcc can check a name,
-   and it needn't work out what a whole type means in another file.
-7. **Do entry points refuse native results too?** The draft names `bin`
-   arguments and `http` routes. *Recommended:* yes, both ways, at any depth.
-   There's no text or JSON for one.
-8. **Is it all right that a Go type of your own needs its own package?**
-   *Recommended:* yes, with an error from vcc that explains it, instead of
-   Go's "import cycle not allowed". The way out would be generating types and
-   code in one package.
-9. **What happens to a locked Rust value after a leaf panics with it?**
-   *Recommended:* later leaves fail with an error. The other way is to carry
-   on with a value that may be half changed. The cost: a server whose `setup`
-   value breaks this way fails until it's restarted.
-10. **What does `vcc help go` do in a project without `[go]`?** *Recommended:*
-    print the guide anyway, with a note on stderr that this project doesn't
-    configure Go. You read it to decide whether to add the language. Outside a
-    project it prints with no note.
+- **Q1. What does a Rust leaf see when the value is inside another type?** It
+  can't be `&T` there. *Recommended:* a generated handle, `types::Name`, that
+  reads like a `&T` without a lock and is closed with one. If a locked handle
+  could be opened, a leaf could lock two values in any order, and the backend
+  could no longer rule out hangs. The cost: no leaf can work on an array of
+  locked values at once.
+- **Q2. How do you find out that a type got a lock?** One new `&mut` leaf makes
+  all the type's leaves take turns, and can hang one that waits, with no
+  change in the `.sys`. *Recommended:* a line in `vcc build`'s output each
+  time, and a comment on the generated type.
+- **Q3. How does a waiting Rust leaf learn that another branch failed?** Today
+  Go cancels `ctx`, and Rust has nothing, so the Rust program hangs.
+  *Recommended:* say so in the guide now, and give Rust leaves a way to be
+  cancelled in an idea of its own.
+- **Q5. Should vcc refuse Go types it can see aren't references?**
+  *Recommended:* yes. Otherwise the first promise is silently false.
+- **Q6. What may follow the file's `:` for Rust?** *Recommended:* only the name of a
+  `pub` type in that file, with an alias for the rest. vcc can check a name,
+  and it needn't work out what a whole type means in another file.
+- **Q7. Do entry points refuse native results too?** The draft names `bin`
+  arguments and `http` routes. *Recommended:* yes, both ways, at any depth.
+  There's no text or JSON for one.
+- **Q8. Is it all right that a Go type of your own needs its own package?**
+  *Recommended:* yes, with an error from vcc that explains it, instead of
+  Go's "import cycle not allowed". The way out would be generating types and
+  code in one package.
+- **Q9. What happens to a locked Rust value after a leaf panics with it?**
+  *Recommended:* later leaves fail with an error. The other way is to carry
+  on with a value that may be half changed. The cost: a server whose `setup`
+  value breaks this way fails until it's restarted.
+- **Q10. What does `vcc help go` do in a project without `[go]`?** *Recommended:*
+  print the guide anyway, with a note on stderr that this project doesn't
+  configure Go. You read it to decide whether to add the language. Outside a
+  project it prints with no note.
