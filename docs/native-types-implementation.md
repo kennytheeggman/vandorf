@@ -14,16 +14,30 @@ of it needs no change. The work is in checking, in calling leaves, in finding
 the type and the leaves' signatures in your files, and in refusing entry
 points.
 
+## What this waits for
+
+**The idea `language labels`**, a child of this one, adds `go:` and `rust:`
+before references. It does it for funcs, in a form types can reuse. Building
+native types starts from its result, once the owner has merged it here. This
+plan relies on it for:
+
+- parsing a labelled reference, and `ImplRef` carrying its label;
+- picking a language's reference by label, not by extension;
+- the rule for leaving the label out, and errors for unknown or repeated ones.
+
+One difference: funcs keep choosing by extension for one release, with a
+warning. Native types are new, so they never do.
+
 ## By stage
 
 **Parser** (`ast.sys`, `parse_decl.sys`, `leaf.rs`)
 
-- `TypeKind` gains `Native([]ImplRef)`. `PTypeDecl` takes it when a string
-  follows the `=`. It isn't allowed anywhere else, since the name is what
+- `TypeKind` gains `Native([]ImplRef)`. `PTypeDecl` takes it when a label and
+  a string, or a string alone, follow the `=`. It isn't allowed anywhere else, since the name is what
   makes the type.
 - `impl_of` splits at the last `:` and wants an identifier. Types need a
-  second leaf that splits after the file's extension and keeps the rest as
-  text, since `map[string]int` and `*sql.DB` aren't identifiers.
+  second leaf that splits at the first `:` and keeps the rest as text, since
+  `map[string]int` and `*sql.DB` aren't identifiers.
 - Generic parameters with a native body: an error that says generic native
   types don't exist yet, instead of "type parameter T is unused".
 
@@ -145,6 +159,29 @@ The lock is a `Mutex`, not an `RwLock`: that would need `Sync`, and the `&mut`
 form is there for types without it. A panic poisons it, which gives the error
 of Q9.
 
+## `vcc help <label>`
+
+The two guides in `native-types.md` move to `src/gen/rust_guide.md` and
+`src/gen/go_guide.md`, built into vcc as `language_guide.md` is. The page then
+links to them. `Vcc`'s switch looks the topic up in a list of guides, by the
+name a language has in `vandorf.toml`, so a plugin can add its own later.
+
+| Command | What it does |
+|---|---|
+| `vcc help rust`, in a project with `[rust]` | prints the guide on stdout |
+| outside a project, or with a `vandorf.toml` that's wrong | the same: a guide mustn't need a working project |
+| in a project without `[rust]` | the same, and a note on stderr: `this project has no [rust]` (Q10) |
+| `vcc help python` | an error, exit 1: `no help on python, only on language, go and rust` |
+| `vcc help language` | the guide to vandorf, as today |
+
+- **`language` can't be a language's name**, since `vcc help language` is
+  taken. `[language]` in `vandorf.toml` is refused today as an unknown table.
+  Give it its own message, and refuse the name for plugins and their aliases
+  when those exist.
+- **Errors repeat the guide.** A signature that doesn't match shows every form
+  allowed, and ends with `see vcc help rust`.
+- `vcc --help` and `vcc help language` name the two new topics.
+
 ## Every place a value can go
 
 What generated code does there today, and what a native value needs. "Nothing"
@@ -189,6 +226,7 @@ be common. Pick an import alias that no parameter uses.
   outside the crate, a Go import cycle, a Go type that isn't a reference,
   refused bins and routes, a `setup` that returns one, both Rust forms, the
   note about a lock, and a leaf changed from `&` to `&mut` and rebuilt.
+- **`cli.rs`, for `vcc help`**: each row of its table, and `[language]` refused.
 - **Goldens for locks**: the same program with all `&` and with one `&mut`, two
   native parameters, and an argument that calls a leaf on the same value.
 - **`guide.rs`**: a right and a wrong example in `vcc help language`, and the
@@ -202,6 +240,7 @@ be common. Pick an import alias that no parameter uses.
 
 ## Order of commits
 
+0. `language labels`, merged into this idea.
 1. Parser, sema, table and viewer.
 2. Rust: reading signatures, handles and locks, with its checks and goldens.
 3. Go, with its checks and goldens, and the parameter bug.
@@ -209,7 +248,8 @@ be common. Pick an import alias that no parameter uses.
 5. Docs: `language.md`, `projects.md`, `vcc help language`, `vcc help rust`,
    `vcc help go`, the index.
 
-None of them uses native types in `src/`, so `bootstrap.sh` needs no new row.
+None of them uses native types in `src/`, so they need no new row in
+`bootstrap.sh`.
 
 ## What was tried
 

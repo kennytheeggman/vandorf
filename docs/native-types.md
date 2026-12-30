@@ -8,13 +8,17 @@ A native type is a typedef that names a type written in each backend's
 language, the way a func names its implementations:
 
 ```
-type Queue = "../go/queue/queue.go:chan int", "../rs/src/queue.rs:Queue";
-type Conn = "../go/db/db.go:*sql.DB", "../rs/src/db.rs:Conn";
+type Queue = go: "../go/queue/queue.go:chan int", rust: "../rs/src/queue.rs:Queue";
+type Conn = go: "../go/db/db.go:*sql.DB", rust: "../rs/src/db.rs:Conn";
 ```
 
 Use one to hold a library's own value, such as a database connection, to
 change a value in place, or to build something vandorf doesn't have, such as
-a channel. vandorf only holds the value and passes it on. Your leaves (the
+a channel. The label before each reference is the language's table name in
+`vandorf.toml`, as for funcs. It may be left out only in a project with exactly
+one language. The file's extension decides nothing.
+
+vandorf only holds the value and passes it on. Your leaves (the
 funcs you write in Go or Rust) do everything else.
 
 Three parties are responsible for something:
@@ -107,20 +111,21 @@ error names the entry point and the type.
 - Making a placeholder type, with a warning, when a native type has no
   reference for that language. The program can then be checked and drawn
   before the type is written.
-- Shipping a guide, which `vcc help <language>` prints. **(Q10)**
+- Shipping a guide, which `vcc help <label>` prints, by the same name as in
+  `vandorf.toml`: `vcc help rust`, `vcc help go`. **(Q10)**
 
 It doesn't compare doc comments on native types, as it does for funcs: a
 library's type has no place for yours.
 
 ## The Rust guide
 
-*This becomes `vcc help rust`. It's meant to be enough on its own to write a
+*This is what `vcc help rust` prints. It's meant to be enough on its own to write a
 correct leaf.*
 
 ### Writing a leaf
 
 ```
-func Find(names: []string, at: int): Got = "../rs/src/names.rs:find";
+func Find(names: []string, at: int): Got = rust: "../rs/src/names.rs:find";
 ```
 
 ```rust
@@ -145,7 +150,7 @@ pub fn find(names: types::List<types::Str>, at: i64) -> Result<types::Got, Strin
 
 ### Naming a native type
 
-- After the `:` goes the name of a `pub` type in that file. For a library's
+- After the file's `:` goes the name of a `pub` type in that file. For a library's
   type, or one with parameters, write an alias there: `pub type Conn =
   rusqlite::Connection;`. **(Q6)**
 - It must be `Send + 'static`, and also `Sync` if it has no lock (below). If
@@ -244,13 +249,13 @@ clone the handle. A leaf can't keep a `&T`.
 
 ## The Go guide
 
-*This becomes `vcc help go`. It's meant to be enough on its own to write a
+*This is what `vcc help go` prints. It's meant to be enough on its own to write a
 correct leaf.*
 
 ### Writing a leaf
 
 ```
-func Find(names: []string, at: int): Got = "../go/names/names.go:Find";
+func Find(names: []string, at: int): Got = go: "../go/names/names.go:Find";
 ```
 
 ```go
@@ -274,7 +279,7 @@ func Find(ctx context.Context, names []string, at int) (types.Got, error)
 
 ### Naming a native type
 
-- After the `:` goes a type, as you'd write it in that file: `chan int`,
+- After the file's `:` goes a type, as you'd write it in that file: `chan int`,
   `*sql.DB`, `*Conn`. Package names mean what that file imports, so
   `db.go:*sql.DB` needs `database/sql` imported in `db.go`.
 - **It must be a reference**: a pointer, channel, map, func or interface.
@@ -342,11 +347,11 @@ next is in the `.sys`.
 `sys/queue.sys`:
 
 ```
-type Queue = "../go/queue/queue.go:chan int", "../rs/src/queue.rs:Queue";
+type Queue = go: "../go/queue/queue.go:chan int", rust: "../rs/src/queue.rs:Queue";
 type Got = enum { Closed, Item(int) };
 
 proc Main(count: int): int {
-	func Open(size: int): Queue = "../go/queue/queue.go:Open", "../rs/src/queue.rs:open";
+	func Open(size: int): Queue = go: "../go/queue/queue.go:Open", rust: "../rs/src/queue.rs:open";
 
 	Main -> Open(size = 4);
 	Open -> spawn {
@@ -357,8 +362,8 @@ proc Main(count: int): int {
 }
 
 proc Produce(work: { queue: Queue, left: int }): void {
-	func Send(jobs: Queue, item: int) = "../go/queue/queue.go:Send", "../rs/src/queue.rs:send";
-	func Close(jobs: Queue) = "../go/queue/queue.go:Close", "../rs/src/queue.rs:close";
+	func Send(jobs: Queue, item: int) = go: "../go/queue/queue.go:Send", rust: "../rs/src/queue.rs:send";
+	func Close(jobs: Queue) = go: "../go/queue/queue.go:Close", rust: "../rs/src/queue.rs:close";
 
 	Produce switch {
 		(this.work.left == 0) -> Close(jobs = this.work.queue),
@@ -368,7 +373,7 @@ proc Produce(work: { queue: Queue, left: int }): void {
 }
 
 proc Consume(jobs: Queue, sum: int): int {
-	func Receive(jobs: Queue): Got = "../go/queue/queue.go:Receive", "../rs/src/queue.rs:receive";
+	func Receive(jobs: Queue): Got = go: "../go/queue/queue.go:Receive", rust: "../rs/src/queue.rs:receive";
 
 	Consume -> Receive(jobs = this.jobs);
 	Receive switch {
@@ -511,7 +516,7 @@ run together.
    otherwise. *Recommended:* yes, until `concurrent` exists.
 5. **Should vcc refuse Go types it can see aren't references?**
    *Recommended:* yes. Otherwise the first promise is silently false.
-6. **What may follow the `:` for Rust?** *Recommended:* only the name of a
+6. **What may follow the file's `:` for Rust?** *Recommended:* only the name of a
    `pub` type in that file, with an alias for the rest. vcc can check a name,
    and it needn't work out what a whole type means in another file.
 7. **Do entry points refuse native results too?** The draft names `bin`
@@ -525,6 +530,7 @@ run together.
    *Recommended:* later leaves fail with an error. The other way is to carry
    on with a value that may be half changed. The cost: a server whose `setup`
    value breaks this way fails until it's restarted.
-10. **How much goes in `vcc help rust` and `vcc help go`?** *Recommended:* all
-    of what a leaf's author needs, as drafted here, not only native types. The
-    guides then live next to the backends, and this page links to them.
+10. **What does `vcc help go` do in a project without `[go]`?** *Recommended:*
+    print the guide anyway, with a note on stderr that this project doesn't
+    configure Go. You read it to decide whether to add the language. Outside a
+    project it prints with no note.
