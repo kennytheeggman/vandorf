@@ -761,7 +761,7 @@ proc CliPushPull(s: { repo: Repo, a: CliArgs }): Res<Said> {
 }
 
 // `grove merge [#<number>|<idea>]`: a viewed pull request merged on GitHub
-// (MergePr), or an idea into its top (MergeIdea), then tells grove. People
+// (MergePr), or an idea into its parent (MergeIdea), then tells grove. People
 // only.
 proc CliMerge(s: { repo: Repo, a: CliArgs }): Res<Said> {
 	CliMerge -> Target(s = this.s);

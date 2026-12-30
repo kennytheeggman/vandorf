@@ -142,7 +142,7 @@ fn ideas_are_branches_with_worktrees() {
     assert!(std::fs::read_to_string(common.join("grove/root.toml")).unwrap().contains("name = \"trunk\""));
     for (path, body, err) in [
         ("discard", r#"{"id": "pr@7"}"#, "a pull request isn't discarded: stop viewing it, which discards the ideas on it"),
-        ("merge", r#"{"id": ""}"#, "ideas are merged into HEAD or a pull request; a pull request is merged on GitHub (Merge PR, grove merge #<number>)"),
+        ("merge", r#"{"id": ""}"#, "ideas are merged into their parents; a pull request is merged on GitHub (Merge PR, grove merge #<number>)"),
         ("rebase", r#"{"id": ""}"#, "HEAD has no parent to rebase onto: its ideas and pull requests rebase onto it"),
         ("rename", r#"{"id": "pr@7", "name": "x"}"#, "#7 isn't viewed"),
         ("branch", r#"{"from": "pr@7"}"#, "#7 isn't viewed"),
@@ -714,12 +714,19 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert!(busy.contains("C has changes that aren't committed"), "{busy}");
     std::fs::remove_file(wt(&c).join("wip")).unwrap();
 
-    // Merging B, which is on the root's head: the root fast-forwards to it,
-    // B is merged, and the others are rebased onto it; D conflicts, so it's
-    // left as it was, in conflict, naming the file.
+    // Merging B moves its parent, A, and not the root.
+    let root = git(&dir, &["rev-parse", "HEAD"]);
     let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{b}"}}"#));
     assert_eq!(status, 200, "{merged}");
-    assert!(merged.contains("merged B into main; not rebased onto it, so flagged: D (conflicts in: idea-a.txt)"), "{merged}");
+    assert!(merged.contains("merged B into A; every other idea on it is up to date"), "{merged}");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), root);
+
+    // Merging A, which is on the root's head: the root fast-forwards to it,
+    // A is merged, and the others are rebased onto it; D conflicts, so it's
+    // left as it was, in conflict, naming the file.
+    let (status, merged) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{a}"}}"#));
+    assert_eq!(status, 200, "{merged}");
+    assert!(merged.contains("merged A into main; not rebased onto it, so flagged: D (conflicts in: idea-a.txt)"), "{merged}");
     assert!(dir.join("idea-b.txt").exists() && dir.join("idea-a.txt").exists());
     assert!(!wt(&b).exists());
     assert_eq!(idea_in(port, "B").0, "merged");
@@ -729,10 +736,11 @@ fn merging_rebases_the_tree_and_agents_report() {
     assert_eq!(follow_in(port, "D"), ("conflict".into(), "conflicts in: idea-a.txt".into(), false));
     assert_eq!(follow_in(port, "C"), (String::new(), String::new(), false));
     assert_eq!(git(&wt(&d), &["status", "--porcelain"]), "");
-    // A came in with B, so it's merged and left where it was.
+    // B came in with A, so it's the root's now.
     assert_eq!(idea_in(port, "A").0, "merged");
+    assert_eq!(idea_in(port, "B").4, "");
     let (_, again) = call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{a}"}}"#));
-    assert!(again.contains("A has nothing to merge: it's in main already"), "{again}");
+    assert!(again.contains("A isn't active"), "{again}");
 
     // Agents' turns set their node's status, and agents rebase their own idea.
     let envs = dir.join("env.txt");
@@ -863,6 +871,103 @@ fn merging_rebases_the_tree_and_agents_report() {
     }
     assert_eq!(read_terminal().0, 400);
 
+    drop(_server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An idea on another idea merges into that one and nothing further, while
+/// that one is idle.
+#[test]
+fn an_idea_merges_only_into_its_parent() {
+    let dir = repo_named("grove-mergeparent-test");
+    let common = dir.join(".git");
+    let wt = |id: &str| common.join("grove/worktrees").join(id);
+    let commit = |id: &str, file: &str, text: &str| {
+        std::fs::write(wt(id).join(file), text).unwrap();
+        git(&wt(id), &["add", "."]);
+        git(&wt(id), &["commit", "-qm", file]);
+    };
+    let make = |name: &str, from: Option<&str>| -> String {
+        let mut args = vec!["branch", name];
+        if let Some(f) = from { args.extend(["--from", f]); }
+        let (ok, out) = grove(&dir, &[], &args);
+        assert!(ok, "{out}");
+        let id = out["branched idea ".len()..].split(' ').next().unwrap().to_string();
+        commit(&id, &format!("{name}.txt"), &format!("{name}\n"));
+        id
+    };
+    let head = |r: &str| git(&dir, &["rev-parse", r]);
+    // P on HEAD, and U beside it; on P: K, S (its sibling) and X, which
+    // conflicts with K; and G on K.
+    let p = make("P", None);
+    let u = make("U", None);
+    let k = make("K", Some(&p));
+    let s = make("S", Some(&p));
+    let x = make("X", Some(&p));
+    commit(&x, "K.txt", "x\n");
+    let g = make("G", Some(&k));
+    fake_agents(&common, &["fake"]);
+    let (_server, port, token) = serve(&dir, &[]);
+    let merge = |id: &str| call(port, "POST", "/api/ideas/merge", &token, &format!(r#"{{"id": "{id}"}}"#));
+    let (root, p_head, k_head, u_head) = (head("HEAD"), head(&format!("idea/{p}")), head(&format!("idea/{k}")), head(&format!("idea/{u}")));
+    let unmoved = || {
+        assert_eq!((head("HEAD"), head(&format!("idea/{p}")), head(&format!("idea/{k}"))), (root.clone(), p_head.clone(), k_head.clone()));
+        assert_eq!(idea_in(port, "K").0, "active");
+    };
+
+    // Refused while P isn't idle: changes that aren't committed, though none
+    // are in the way; an agent's turn; a rebase stopped there.
+    std::fs::write(wt(&p).join("wip.txt"), "wip\n").unwrap();
+    let (status, out) = merge(&k);
+    assert!(status == 400 && out.contains("cannot merge K into P yet: that idea isn't idle (waiting for uncommitted changes)"), "{out}");
+    assert_eq!(std::fs::read_to_string(wt(&p).join("wip.txt")).unwrap(), "wip\n");
+    unmoved();
+    std::fs::remove_file(wt(&p).join("wip.txt")).unwrap();
+    let sid = acp_open(port, &token, &p, "fake");
+    acp_prompt(port, &token, &p, "fake", &sid, "wait");
+    assert_eq!(status_soon(port, &p, "working").0, "working");
+    let (status, out) = merge(&k);
+    assert!(status == 400 && out.contains("(waiting for the agent to finish)"), "{out}");
+    unmoved();
+    post_json(port, &token, "/api/acp/cancel", serde_json::json!({"idea": p, "agent": "fake", "session": sid}));
+    assert_eq!(status_soon(port, &p, "done").0, "done");
+    git(&wt(&p), &["checkout", "-q", "--detach"]);
+    let (status, out) = merge(&k);
+    assert!(status == 400 && out.contains("cannot merge K into P: finish or abort the rebase in"), "{out}");
+    unmoved();
+    git(&wt(&p), &["checkout", "-q", &format!("idea/{p}")]);
+
+    // Merged: P has K's commit, in its worktree too, and HEAD and U stay
+    // where they were. K shows as merged on P, G is P's now, S follows, and
+    // X, conflicting, is left as it was.
+    let x_head = head(&format!("idea/{x}"));
+    let (status, out) = merge(&k);
+    assert!(status == 200 && out.contains("merged K into P; not rebased onto it, so flagged: X (conflicts in: K.txt)"), "{out}");
+    assert_eq!((head("HEAD"), head(&format!("idea/{u}"))), (root.clone(), u_head));
+    assert_eq!(head(&format!("idea/{p}")), k_head);
+    assert_eq!(git(&wt(&p), &["status", "--porcelain"]), "");
+    assert!(wt(&p).join("K.txt").exists() && !dir.join("K.txt").exists() && !dir.join("P.txt").exists());
+    assert_eq!(idea_in(port, "P").0, "active");
+    let k_now = idea_in(port, "K");
+    assert_eq!((k_now.0.as_str(), k_now.4.as_str(), wt(&k).exists()), ("merged", p.as_str(), false));
+    for (name, id) in [("G", &g), ("S", &s)] {
+        assert_eq!(idea_in(port, name), ("active".into(), false, false, String::new(), p.clone()), "{name}");
+        assert!(wt(id).join("K.txt").exists(), "{name}");
+    }
+    assert_eq!((head(&format!("idea/{x}")), idea_in(port, "X").4), (x_head, p.clone()));
+
+    // P behind HEAD: S still merges into it (from the command line too), as
+    // only its own parent counts.
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "root moves"]);
+    let root = head("HEAD");
+    let (status, out) = merge(&s);
+    assert!(status == 200 && out.contains("merged S into P"), "{out}");
+    assert_eq!(head("HEAD"), root);
+    let (ok, out) = grove(&dir, &[], &["merge", &x]);
+    assert!(!ok && out.contains("X conflicts with P's head (conflicts in: K.txt)"), "{out}");
+    let (ok, out) = grove(&dir, &[], &["merge", &g]);
+    assert!(ok && out.contains("merged G into P"), "{out}");
+    assert_eq!(head("HEAD"), root);
     drop(_server);
     let _ = std::fs::remove_dir_all(&dir);
 }
