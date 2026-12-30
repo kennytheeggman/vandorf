@@ -276,8 +276,8 @@ proc REntries(s: { g: RGen, kvs: []ExprEntry, kt: Type, vt: Type, i: int, acc: [
 // Writes an expression that has its own type (not a struct, array, map or
 // variant literal), at that type: primitives, operators, calls of funcs
 // (their errors wrapped with the proc's name), indexes that fail on a
-// missing key, field selections, `in`, .len/.keys/.values, joins and
-// removals.
+// missing key, int divisions that fail on zero, field selections, `in`,
+// .len/.keys/.values, joins and removals.
 proc ROwn(s: { g: RGen, e: Expr }): Emit {
 	ROwn -> id(this.s.e) as E;
 	E switch {
@@ -309,6 +309,8 @@ proc ROwn(s: { g: RGen, e: Expr }): Emit {
 	BL -> ROwn(s = { g = this.g, e = BinaryRE(e = ROwn.s.e) }) as BR;
 	BR switch {
 		(BinaryOpE(e = ROwn.s.e) == "+" && BinaryOperand(e = ROwn.s.e) == "string") -> id({ g = this.g, s = "types::Str::from(format!(\"{}{}\", " + BL.s + ", " + this.s + "))" }),
+		(CheckedDiv(e = ROwn.s.e) && BinaryOpE(e = ROwn.s.e) == "/") -> id({ g = this.g, s = "int_div(" + BL.s + ", " + this.s + ").map_err(|e| wrap(" + Quote(s = ROwn.s.g.proc_name) + ", e))?" }),
+		(CheckedDiv(e = ROwn.s.e)) -> id({ g = this.g, s = "int_rem(" + BL.s + ", " + this.s + ").map_err(|e| wrap(" + Quote(s = ROwn.s.g.proc_name) + ", e))?" }),
 		else -> id({ g = this.g, s = "(" + BL.s + " " + BinaryOpE(e = ROwn.s.e) + " " + this.s + ")" })
 	};
 	Callee -> RArgs(s = { g = this.g, args = CallOfE(e = ROwn.s.e).args, i = 0, acc = [] });
@@ -342,6 +344,11 @@ func UnaryOp(e: Expr): string = "gen_leaf.rs:unary_op";
 func BinaryRE(e: Expr): Expr = "gen_leaf.rs:binary_r_e";
 func BinaryOpE(e: Expr): string = "gen_leaf.rs:binary_op_e";
 func BinaryOperand(e: Expr): string = "gen_leaf.rs:binary_operand";
+// Whether e is an int division or remainder that needs checking. One by a
+// literal doesn't, except by 0 or -1: 0 fails, the smallest int by -1
+// overflows, and Rust and Go refuse to compile either if both sides are
+// constant.
+func CheckedDiv(e: Expr): bool = "gen_leaf.rs:checked_div";
 func IndexKeyE(e: Expr): Expr = "gen_leaf.rs:index_key_e";
 func InKeyE(e: Expr): Expr = "gen_leaf.rs:in_key_e";
 func QueryQ(e: Expr): string = "gen_leaf.rs:query_q";

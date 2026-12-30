@@ -282,6 +282,16 @@ fn map_get<K: Ord + std::fmt::Debug, V: Clone>(m: &std::collections::BTreeMap<K,
     m.get(k).cloned().ok_or_else(|| format!("key {k:?} not found").into())
 }
 
+/// Divides `a` by `b`, failing if `b` is zero.
+fn int_div(a: i64, b: i64) -> Result<i64, Error> {
+    if b == 0 { Err(format!("division by zero: {a} / 0").into()) } else { Ok(a / b) }
+}
+
+/// The remainder of `a` by `b`, failing if `b` is zero.
+fn int_rem(a: i64, b: i64) -> Result<i64, Error> {
+    if b == 0 { Err(format!("division by zero: {a} % 0").into()) } else { Ok(a % b) }
+}
+
 /// Indexes `xs`, failing if `i` is out of range.
 fn slice_get<E: Clone>(xs: &[E], i: &i64) -> Result<E, Error> {
     usize::try_from(*i)
@@ -1322,6 +1332,21 @@ pub fn binary_operand(e: Expr) -> Result<Str, String> {
         Expr::Binary(x) => Ok(x.operand.clone()),
         _ => err("binary_operand"),
     }
+}
+
+/// Whether e is an int division or remainder that needs checking. One by a
+/// literal doesn't, except by 0 or -1: 0 fails, the smallest int by -1
+/// overflows, and Rust and Go refuse to compile either if both sides are
+/// constant.
+pub fn checked_div(e: Expr) -> Result<bool, String> {
+    Ok(match e {
+        Expr::Binary(x) => {
+            matches!(&*x.op, "/" | "%")
+                && &*x.operand == "int"
+                && !matches!(&*x.r, Expr::Int(i) if *i != 0 && *i != -1)
+        }
+        _ => false,
+    })
 }
 
 pub fn in_key_e(e: Expr) -> Result<Expr, String> {

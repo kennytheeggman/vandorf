@@ -535,7 +535,9 @@ proc P(s: S, k: string): S {
 - `==` is for primitives. Test an array with `.len`, an enum with a switch.
 - `s + t` joins strings and arrays. `m + n` merges maps (n wins), `m - keys`
   removes. `k in m` tests a key. `.len`, and a map's `.keys` and `.values`.
-- `xs[i]` and `m[k]` **fail the proc** if there's no such element. Test first.
+- `xs[i]` and `m[k]` **fail the proc** if there's no such element, and so do
+  `a / b` and `a % b` on ints if `b` is 0. Test first, in an earlier arm or with
+  `&&`: `(this.b != 0 && this.a / this.b > 1)`.
 - Funcs, also interfaces', can be called in expressions: `(Long(s = this))`.
   Procs can't: make an edge.
 
@@ -667,8 +669,9 @@ it into what it reads, a switch, and what it writes.
 
 ### Failures
 
-A func that returns an error fails the proc, and every proc that called it.
-Nothing in the graph can catch that, so keep it for what no one can handle.
+A func that returns an error fails the proc, and every proc that called it. So
+do a missing key, an index out of range and an int divided by zero. Nothing in
+the graph can catch that, so keep it for what no one can handle.
 When the caller can do something about it, return it as a value and switch:
 
 ```sys
@@ -731,7 +734,8 @@ proc Grade(points: int, of: int): string {
   unrelated things: that's two procs.
 - Branches inside a func that the caller would care about: return an enum
   and switch on it.
-- Reading `m[k]` or `xs[i]` without testing it first.
+- Reading `m[k]` or `xs[i]`, or dividing ints by what may be 0, without testing
+  it first.
 
 ## Projects
 

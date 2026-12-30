@@ -296,6 +296,9 @@ Arguments, conditions and `id(..)` take expressions:
   a binary operator have the same primitive type (an int literal also
   passes as a float); `+` concatenates strings. `&&` and `||`
   short-circuit, calls included.
+- **Dividing an int by zero**, with `/` or `%`, fails the proc
+  (`Mean: division by zero: 7 / 0`), as a bad index does, so check first
+  with `n != 0`. vcc accepts `1 / 0`, which fails when it's run.
 - **Calls** of funcs, `F(param = value)`, run the func's implementation
   directly: the call isn't a node.
 - **Struct updates**: `{ ..base, f = v }` is a struct like `base` with

@@ -28,6 +28,7 @@ cd rs && cargo test
 | `sema.rs` | Typedefs, declarations, how types show and accept each other, and each program's graph or errors. |
 | `doc.rs` | Diagram layouts. |
 | `gen.rs` | Generated Rust and Go: types, procs, servers. |
+| `run.rs` | Generated Rust and Go, compiled and run: dividing by zero, wherever an expression can be, fails with the same words in both. The Go half needs `go`, and is skipped without it. |
 | `report.rs` | How diagnostics are rendered. |
 | `manifest.rs` | Which manifests are accepted, and the errors for the rest. |
 | `cli.rs` | The command line on small projects: namespaces, errors naming their file, finding projects, implementation paths, `check --json`, `graph`, `init`. |

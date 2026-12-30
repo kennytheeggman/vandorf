@@ -273,6 +273,22 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 	return xs[i], nil
 }
 
+// intDiv divides a by b, failing if b is zero.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
+}
+
 func mapHas[K comparable, V any](m map[K]V, k K) bool {
 	_, ok := m[k]
 	return ok
@@ -1006,6 +1022,22 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 		return zero, fmt.Errorf("index %d out of range [0, %d)", i, len(xs))
 	}
 	return xs[i], nil
+}
+
+// intDiv divides a by b, failing if b is zero.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
 }
 
 func mapHas[K comparable, V any](m map[K]V, k K) bool {
@@ -1746,6 +1778,22 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 		return zero, fmt.Errorf("index %d out of range [0, %d)", i, len(xs))
 	}
 	return xs[i], nil
+}
+
+// intDiv divides a by b, failing if b is zero.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
 }
 
 func mapHas[K comparable, V any](m map[K]V, k K) bool {
@@ -2524,6 +2572,22 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 	return xs[i], nil
 }
 
+// intDiv divides a by b, failing if b is zero.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
+}
+
 func mapHas[K comparable, V any](m map[K]V, k K) bool {
 	_, ok := m[k]
 	return ok
@@ -3297,6 +3361,22 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 	return xs[i], nil
 }
 
+// intDiv divides a by b, failing if b is zero.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
+}
+
 func mapHas[K comparable, V any](m map[K]V, k K) bool {
 	_, ok := m[k]
 	return ok
@@ -4068,6 +4148,22 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 		return zero, fmt.Errorf("index %d out of range [0, %d)", i, len(xs))
 	}
 	return xs[i], nil
+}
+
+// intDiv divides a by b, failing if b is zero.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
 }
 
 func mapHas[K comparable, V any](m map[K]V, k K) bool {

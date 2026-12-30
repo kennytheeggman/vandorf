@@ -1,0 +1,1633 @@
+{
+  "grids": {
+    "And": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "And.And",
+              "type": 3,
+              "label": "And",
+              "sublabel": "(a: int, b: int)",
+              "doc": "The right side only runs when the left doesn't settle it."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "And.And→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "And.And|0|And.And→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: bool)",
+          "args": "this.b != 0 && this.a / this.b > 1"
+        }
+      ]
+    },
+    "AndLeft": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "AndLeft.AndLeft",
+              "type": 3,
+              "label": "AndLeft",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "AndLeft.AndLeft→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "AndLeft.AndLeft|0|AndLeft.AndLeft→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: bool)",
+          "args": "this.a / this.b > 1 && this.b != 0"
+        }
+      ]
+    },
+    "AndNested": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "AndNested.AndNested",
+              "type": 3,
+              "label": "AndNested",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "AndNested.AndNested→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "AndNested.AndNested|0|AndNested.AndNested→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: bool)",
+          "args": "this.a > 0 && (this.b == 0 || this.a / this.b > 1)"
+        }
+      ]
+    },
+    "AndRuns": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "AndRuns.AndRuns",
+              "type": 3,
+              "label": "AndRuns",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "AndRuns.AndRuns→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "AndRuns.AndRuns|0|AndRuns.AndRuns→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: bool)",
+          "args": "this.b == 0 && this.a / this.b > 1"
+        }
+      ]
+    },
+    "Arg": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Arg.Arg",
+              "type": 3,
+              "label": "Arg",
+              "sublabel": "(a: int, b: int)",
+              "doc": "The argument fails, not the func."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Stub",
+              "type": 0,
+              "label": "Stub",
+              "sig": "(n: int): int",
+              "doc": "Not implemented: calling it fails."
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Arg.Arg|0|Stub",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Stub(n: int)",
+          "args": "n = this.a / this.b"
+        }
+      ]
+    },
+    "ByLits": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "ByLits.ByLits",
+              "type": 3,
+              "label": "ByLits",
+              "sublabel": "(a: int)",
+              "doc": "These can't fail, so they need no check."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "ByLits.ByLits→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "ByLits.ByLits|0|ByLits.ByLits→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int }",
+          "call": "id1(value: int)",
+          "args": "this.a / 2 + this.a % 3"
+        }
+      ]
+    },
+    "CallArg": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "CallArg.CallArg",
+              "type": 3,
+              "label": "CallArg",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "CallArg.CallArg→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "CallArg.CallArg|0|CallArg.CallArg→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: int)",
+          "args": "Stub(n = this.a / this.b)"
+        }
+      ]
+    },
+    "Cond": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Cond.Cond",
+              "type": 3,
+              "label": "Cond",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Cond.Cond→id",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "Cond.Cond→id#2",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Cond.Cond|1|Cond.Cond→id",
+          "type": 1,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "label": "this.a / this.b > 1",
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: string)",
+          "args": "\"big\""
+        },
+        {
+          "id": "Cond.Cond|1|Cond.Cond→id#2",
+          "type": 1,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            1
+          ],
+          "label": "else",
+          "valueType": "{ a: int, b: int }",
+          "call": "id2(value: string)",
+          "args": "\"small\""
+        }
+      ]
+    },
+    "DetachArg": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "DetachArg.DetachArg",
+              "type": 3,
+              "label": "DetachArg",
+              "sublabel": "(a: int, b: int)",
+              "doc": "The argument is the proc's own, so it fails even with nothing waiting for\nthe branch."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Div",
+              "type": 1,
+              "label": "Div",
+              "sig": "(a: int, b: int): int",
+              "branch": "detached"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "DetachArg.D",
+              "type": 1,
+              "label": "D",
+              "sublabel": "instance of Div",
+              "sig": "(a: int, b: int): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "DetachArg.DetachArg|5|Div",
+          "type": 5,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Div(a: int, b: int)",
+          "args": "a = this.a % this.b, b = 1"
+        },
+        {
+          "id": "Div|7|DetachArg.D",
+          "type": 7,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "{  }",
+          "call": "D(a: int, b: int)",
+          "args": "a = 1, b = 1"
+        }
+      ]
+    },
+    "Div": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Div.Div",
+              "type": 3,
+              "label": "Div",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Div.Div→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Div.Div|0|Div.Div→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: int)",
+          "args": "this.a / this.b"
+        }
+      ]
+    },
+    "DivByLit": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "DivByLit.DivByLit",
+              "type": 3,
+              "label": "DivByLit",
+              "sublabel": "(a: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "DivByLit.DivByLit→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "DivByLit.DivByLit|0|DivByLit.DivByLit→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int }",
+          "call": "id1(value: int)",
+          "args": "this.a / 0"
+        }
+      ]
+    },
+    "DivByZeroExpr": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "DivByZeroExpr.DivByZeroExpr",
+              "type": 3,
+              "label": "DivByZeroExpr",
+              "sublabel": "()"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "DivByZeroExpr.DivByZeroExpr→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "DivByZeroExpr.DivByZeroExpr|0|DivByZeroExpr.DivByZeroExpr→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{  }",
+          "call": "id1(value: int)",
+          "args": "1 / (2 - 2)"
+        }
+      ]
+    },
+    "DivLit": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "DivLit.DivLit",
+              "type": 3,
+              "label": "DivLit",
+              "sublabel": "()",
+              "doc": "Both sides constant, which Rust and Go would refuse to compile inline."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "DivLit.DivLit→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "DivLit.DivLit|0|DivLit.DivLit→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{  }",
+          "call": "id1(value: int)",
+          "args": "1 / 0"
+        }
+      ]
+    },
+    "Each": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Each.Each",
+              "type": 3,
+              "label": "Each",
+              "sublabel": "(xs: []int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Each.N",
+              "type": 0,
+              "label": "N",
+              "sublabel": "id"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Each.N→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Each.Each|2|Each.N",
+          "type": 2,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "int",
+          "call": "N(value: int)",
+          "args": "this"
+        },
+        {
+          "id": "Each.N|4|Each.N→id",
+          "type": 4,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "[]int",
+          "call": "id1(value: int)",
+          "args": "this.len"
+        }
+      ]
+    },
+    "EachBody": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "EachBody.EachBody",
+              "type": 3,
+              "label": "EachBody",
+              "sublabel": "(xs: []int, n: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "EachBody.N",
+              "type": 0,
+              "label": "N",
+              "sublabel": "id"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "EachBody.N→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "EachBody.EachBody|2|EachBody.N",
+          "type": 2,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "int",
+          "call": "N(value: int)",
+          "args": "EachBody.n / (this - 8)"
+        },
+        {
+          "id": "EachBody.N|4|EachBody.N→id",
+          "type": 4,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "[]int",
+          "call": "id1(value: int)",
+          "args": "this[0]"
+        }
+      ]
+    },
+    "Floats": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Floats.Floats",
+              "type": 3,
+              "label": "Floats",
+              "sublabel": "(a: float, b: float)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Floats.Floats→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Floats.Floats|0|Floats.Floats→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: float, b: float }",
+          "call": "id1(value: bool)",
+          "args": "this.a / this.b > 1000.0 && this.a / 0 > 1000.0"
+        }
+      ]
+    },
+    "InArray": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "InArray.InArray",
+              "type": 3,
+              "label": "InArray",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "InArray.InArray→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "InArray.InArray|0|InArray.InArray→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: []int)",
+          "args": "[1, this.a / this.b]"
+        }
+      ]
+    },
+    "InIndex": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "InIndex.InIndex",
+              "type": 3,
+              "label": "InIndex",
+              "sublabel": "(xs: []int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "InIndex.InIndex→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "InIndex.InIndex|0|InIndex.InIndex→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ xs: []int, b: int }",
+          "call": "id1(value: int)",
+          "args": "this.xs[1 / this.b]"
+        }
+      ]
+    },
+    "InMap": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "InMap.InMap",
+              "type": 3,
+              "label": "InMap",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "InMap.InMap→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "InMap.InMap|0|InMap.InMap→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: map[int]int)",
+          "args": "[1: 2, this.a / this.b: 3]"
+        }
+      ]
+    },
+    "InStruct": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "InStruct.InStruct",
+              "type": 3,
+              "label": "InStruct",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "InStruct.InStruct→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "InStruct.InStruct|0|InStruct.InStruct→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: Q)",
+          "args": "{ q = this.a / this.b, all = [] }"
+        }
+      ]
+    },
+    "InUpdate": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "InUpdate.InUpdate",
+              "type": 3,
+              "label": "InUpdate",
+              "sublabel": "(q: Q, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "InUpdate.InUpdate→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "InUpdate.InUpdate|0|InUpdate.InUpdate→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ q: Q, b: int }",
+          "call": "id1(value: Q)",
+          "args": "{ ..this.q, q = this.q.q % this.b }"
+        }
+      ]
+    },
+    "InVariant": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "InVariant.InVariant",
+              "type": 3,
+              "label": "InVariant",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "InVariant.InVariant→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "InVariant.InVariant|0|InVariant.InVariant→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: V)",
+          "args": "Some(this.a / this.b)"
+        }
+      ]
+    },
+    "LaterCond": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "LaterCond.LaterCond",
+              "type": 3,
+              "label": "LaterCond",
+              "sublabel": "(a: int, b: int)",
+              "doc": "The arm before the division is taken first."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "LaterCond.LaterCond→id",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "LaterCond.LaterCond→id#2",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "LaterCond.LaterCond→id#3",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "LaterCond.LaterCond|1|LaterCond.LaterCond→id",
+          "type": 1,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "label": "this.b == 0",
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: string)",
+          "args": "\"zero\""
+        },
+        {
+          "id": "LaterCond.LaterCond|1|LaterCond.LaterCond→id#2",
+          "type": 1,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            1
+          ],
+          "label": "this.a % this.b == 0",
+          "valueType": "{ a: int, b: int }",
+          "call": "id2(value: string)",
+          "args": "\"divides\""
+        },
+        {
+          "id": "LaterCond.LaterCond|1|LaterCond.LaterCond→id#3",
+          "type": 1,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            2
+          ],
+          "label": "else",
+          "valueType": "{ a: int, b: int }",
+          "call": "id3(value: string)",
+          "args": "\"doesn't\""
+        }
+      ]
+    },
+    "NestedCond": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "NestedCond.NestedCond",
+              "type": 3,
+              "label": "NestedCond",
+              "sublabel": "(v: V, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "NestedCond.W",
+              "type": 0,
+              "label": "W",
+              "sublabel": "id"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "NestedCond.W→id",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "NestedCond.W→id#2",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "NestedCond.W→id#3",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "NestedCond.NestedCond|0|NestedCond.W",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ v: V, b: int }",
+          "call": "W(value: V)",
+          "args": "this.v"
+        },
+        {
+          "id": "NestedCond.W|1|NestedCond.W→id",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "label": "Some(n) → n / NestedCond.b > 1",
+          "valueType": "V",
+          "call": "id1(value: string)",
+          "args": "\"big\""
+        },
+        {
+          "id": "NestedCond.W|1|NestedCond.W→id#2",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            1
+          ],
+          "label": "Some(n) → else",
+          "valueType": "V",
+          "call": "id2(value: string)",
+          "args": "\"small\""
+        },
+        {
+          "id": "NestedCond.W|1|NestedCond.W→id#3",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            2
+          ],
+          "label": "None()",
+          "valueType": "V",
+          "call": "id3(value: string)",
+          "args": "\"none\""
+        }
+      ]
+    },
+    "Or": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Or.Or",
+              "type": 3,
+              "label": "Or",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Or.Or→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Or.Or|0|Or.Or→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: bool)",
+          "args": "this.b == 0 || this.a % this.b == 0"
+        }
+      ]
+    },
+    "OrRuns": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "OrRuns.OrRuns",
+              "type": 3,
+              "label": "OrRuns",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "OrRuns.OrRuns→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "OrRuns.OrRuns|0|OrRuns.OrRuns→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: bool)",
+          "args": "this.b != 0 || this.a % this.b == 0"
+        }
+      ]
+    },
+    "Outer": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Outer.Outer",
+              "type": 3,
+              "label": "Outer",
+              "sublabel": "(a: int, b: int)",
+              "doc": "Fails inside a proc it calls."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Div",
+              "type": 1,
+              "label": "Div",
+              "sig": "(a: int, b: int): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Outer.Outer|0|Div",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Div(a: int, b: int)",
+          "args": "a = this.a, b = this.b"
+        }
+      ]
+    },
+    "Rem": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Rem.Rem",
+              "type": 3,
+              "label": "Rem",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Rem.Rem→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Rem.Rem|0|Rem.Rem→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "id1(value: int)",
+          "args": "this.a % this.b"
+        }
+      ]
+    },
+    "RemLit": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "RemLit.RemLit",
+              "type": 3,
+              "label": "RemLit",
+              "sublabel": "()"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "RemLit.RemLit→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "RemLit.RemLit|0|RemLit.RemLit→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{  }",
+          "call": "id1(value: int)",
+          "args": "1 % 0"
+        }
+      ]
+    },
+    "SpawnArg": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "SpawnArg.SpawnArg",
+              "type": 3,
+              "label": "SpawnArg",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Div",
+              "type": 1,
+              "label": "Div",
+              "sig": "(a: int, b: int): int",
+              "branch": "joined"
+            },
+            {
+              "id": "Rem",
+              "type": 1,
+              "label": "Rem",
+              "sig": "(a: int, b: int): int",
+              "branch": "joined"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Twice",
+              "type": 1,
+              "label": "Twice",
+              "sig": "(a: int, b: int, c: int): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "SpawnArg.SpawnArg|5|Div",
+          "type": 5,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Div(a: int, b: int)",
+          "args": "a = this.a / this.b, b = 1"
+        },
+        {
+          "id": "SpawnArg.SpawnArg|5|Rem",
+          "type": 5,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            1
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Rem(a: int, b: int)",
+          "args": "a = 1, b = 1"
+        },
+        {
+          "id": "Div|6|Twice",
+          "type": 6,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "{ Div: int, Rem: int }",
+          "call": "Twice(a: int, b: int, c: int)",
+          "args": "a = this.Div, b = 1, c = 1"
+        },
+        {
+          "id": "Rem|6|Twice",
+          "type": 6,
+          "source": [
+            1,
+            1
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "{ Div: int, Rem: int }",
+          "call": "Twice(a: int, b: int, c: int)",
+          "args": "a = this.Div, b = 1, c = 1"
+        }
+      ]
+    },
+    "SpawnBranch": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "SpawnBranch.SpawnBranch",
+              "type": 3,
+              "label": "SpawnBranch",
+              "sublabel": "(a: int, b: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Div",
+              "type": 1,
+              "label": "Div",
+              "sig": "(a: int, b: int): int",
+              "branch": "joined"
+            },
+            {
+              "id": "Rem",
+              "type": 1,
+              "label": "Rem",
+              "sig": "(a: int, b: int): int",
+              "branch": "joined"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Twice",
+              "type": 1,
+              "label": "Twice",
+              "sig": "(a: int, b: int, c: int): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "SpawnBranch.SpawnBranch|5|Div",
+          "type": 5,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Div(a: int, b: int)",
+          "args": "a = this.a, b = this.b"
+        },
+        {
+          "id": "SpawnBranch.SpawnBranch|5|Rem",
+          "type": 5,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            1
+          ],
+          "valueType": "{ a: int, b: int }",
+          "call": "Rem(a: int, b: int)",
+          "args": "a = 1, b = 1"
+        },
+        {
+          "id": "Div|6|Twice",
+          "type": 6,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "{ Div: int, Rem: int }",
+          "call": "Twice(a: int, b: int, c: int)",
+          "args": "a = this.Div, b = 1, c = 1"
+        },
+        {
+          "id": "Rem|6|Twice",
+          "type": 6,
+          "source": [
+            1,
+            1
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "{ Div: int, Rem: int }",
+          "call": "Twice(a: int, b: int, c: int)",
+          "args": "a = this.Div, b = 1, c = 1"
+        }
+      ]
+    },
+    "Twice": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Twice.Twice",
+              "type": 3,
+              "label": "Twice",
+              "sublabel": "(a: int, b: int, c: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Twice.Twice→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Twice.Twice|0|Twice.Twice→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int, b: int, c: int }",
+          "call": "id1(value: int)",
+          "args": "this.a / this.b / this.c + -(this.a % this.c)"
+        }
+      ]
+    }
+  }
+}
