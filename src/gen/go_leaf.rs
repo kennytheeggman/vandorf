@@ -4,8 +4,7 @@
 use super::gen_leaf::{
     RAW_REQUEST, RAW_RESPONSE, base_of, checked_div, find_top, get, gname, impl_in, join_path,
     live_after, member_of, quote, raw_shape, read_nodes, refs_of, render_lines, show_shape,
-    show_type,
-    ty_boxed,
+    show_type, ty_boxed,
 };
 use crate::vcc::types::*;
 

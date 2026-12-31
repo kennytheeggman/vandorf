@@ -2195,13 +2195,13 @@ struct InOuterOuter {
     b: i64,
 }
 
-/// Stands in for Stub, which names no .rs implementation. Write,
+/// Stands in for Stub, which names no Rust implementation. Write,
 /// with its doc comment,
 /// ```text
 /// /// Not implemented: calling it fails.
 /// pub fn name(n: i64) -> Result<i64, E>
 /// ```
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_stub(_: i64) -> Result<i64, Error> {
     Err("Stub is not implemented".into())
 }
