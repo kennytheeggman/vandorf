@@ -496,6 +496,46 @@
         }
       ]
     },
+    "DivByMinusOne": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "DivByMinusOne.DivByMinusOne",
+              "type": 3,
+              "label": "DivByMinusOne",
+              "sublabel": "(a: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "DivByMinusOne.DivByMinusOne→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "DivByMinusOne.DivByMinusOne|0|DivByMinusOne.DivByMinusOne→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int }",
+          "call": "id1(value: int)",
+          "args": "this.a / -1"
+        }
+      ]
+    },
     "DivByZeroExpr": {
       "rows": [
         {
@@ -1071,6 +1111,87 @@
         }
       ]
     },
+    "MinDivLit": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "MinDivLit.MinDivLit",
+              "type": 3,
+              "label": "MinDivLit",
+              "sublabel": "()",
+              "doc": "The smallest int, which can't be written as one literal, by -1."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "MinDivLit.MinDivLit→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "MinDivLit.MinDivLit|0|MinDivLit.MinDivLit→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{  }",
+          "call": "id1(value: int)",
+          "args": "(-9223372036854775807 - 1) / -1"
+        }
+      ]
+    },
+    "MinRemLit": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "MinRemLit.MinRemLit",
+              "type": 3,
+              "label": "MinRemLit",
+              "sublabel": "()"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "MinRemLit.MinRemLit→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "MinRemLit.MinRemLit|0|MinRemLit.MinRemLit→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{  }",
+          "call": "id1(value: int)",
+          "args": "(-9223372036854775807 - 1) % -1"
+        }
+      ]
+    },
     "NestedCond": {
       "rows": [
         {
@@ -1338,6 +1459,46 @@
           "valueType": "{ a: int, b: int }",
           "call": "id1(value: int)",
           "args": "this.a % this.b"
+        }
+      ]
+    },
+    "RemByMinusOne": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "RemByMinusOne.RemByMinusOne",
+              "type": 3,
+              "label": "RemByMinusOne",
+              "sublabel": "(a: int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "RemByMinusOne.RemByMinusOne→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "RemByMinusOne.RemByMinusOne|0|RemByMinusOne.RemByMinusOne→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: int }",
+          "call": "id1(value: int)",
+          "args": "this.a % -1"
         }
       ]
     },

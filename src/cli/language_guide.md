@@ -537,7 +537,8 @@ proc P(s: S, k: string): S {
   removes. `k in m` tests a key. `.len`, and a map's `.keys` and `.values`.
 - `xs[i]` and `m[k]` **fail the proc** if there's no such element, and so do
   `a / b` and `a % b` on ints if `b` is 0. Test first, in an earlier arm or with
-  `&&`: `(this.b != 0 && this.a / this.b > 1)`.
+  `&&`: `(this.b != 0 && this.a / this.b > 1)`. The smallest int by -1 fails
+  `/` too, as the result doesn't fit; `%` gives 0.
 - Funcs, also interfaces', can be called in expressions: `(Long(s = this))`.
   Procs can't: make an edge.
 

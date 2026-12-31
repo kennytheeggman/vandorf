@@ -20,6 +20,21 @@ const CALLS: &[(&str, &str, &str)] = &[
     ("RemLit", "", "!RemLit: division by zero: 1 % 0"),
     ("DivByLit", "5", "!DivByLit: division by zero: 5 / 0"),
     ("DivByZeroExpr", "", "!DivByZeroExpr: division by zero: 1 / 0"),
+    // The smallest int by -1: computed, by a literal, and all literals.
+    ("Div", "-9223372036854775808, -1", "!Div: division overflows: -9223372036854775808 / -1"),
+    ("Rem", "-9223372036854775808, -1", "0"),
+    ("DivByMinusOne", "-9223372036854775808", "!DivByMinusOne: division overflows: -9223372036854775808 / -1"),
+    ("RemByMinusOne", "-9223372036854775808", "0"),
+    ("MinDivLit", "", "!MinDivLit: division overflows: -9223372036854775808 / -1"),
+    ("MinRemLit", "", "0"),
+    // Its neighbours, which fit.
+    ("Div", "-9223372036854775807, -1", "9223372036854775807"),
+    ("Div", "9223372036854775807, -1", "-9223372036854775807"),
+    ("Div", "-9223372036854775808, 1", "-9223372036854775808"),
+    ("Div", "-9223372036854775808, 2", "-4611686018427387904"),
+    ("Div", "-9223372036854775808, 0", "!Div: division by zero: -9223372036854775808 / 0"),
+    ("Div", "0, -1", "0"),
+    ("DivByMinusOne", "7", "-7"),
     ("ByLits", "8", "6"),
     ("Floats", "1.0, 0.0", "true"),
     ("Twice", "9, 2, 2", "1"),
@@ -100,6 +115,16 @@ fn snake(name: &str) -> String {
 
 #[test]
 fn rust_divides() {
+    run_rust("debug", &[]);
+}
+
+/// Release builds don't check arithmetic as debug ones do.
+#[test]
+fn rust_divides_in_release() {
+    run_rust("release", &["--release"]);
+}
+
+fn run_rust(profile: &str, flags: &[&str]) {
     let calls: String = CALLS.iter().map(|(p, args, _)| format!("    show(app::run_{}({args}));\n", snake(p))).collect();
     // Results that aren't text or a number are only made by calls that fail.
     let main = format!(
@@ -131,8 +156,8 @@ fn main() {{
         calls.replace("(ints,", "(ints.clone(),").replace("(q,", "(q.clone(),").replace("(some,", "(some.clone(),")
     );
     let cargo_toml = "[package]\nname = \"t\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n";
-    let dir = project("rust", "[rust]\nout = \"rs/src/app\"\n", &[("rs/Cargo.toml", cargo_toml.into()), ("rs/src/main.rs", main)]);
-    let got = output(Command::new(env!("CARGO")).args(["run", "-q", "--offline"]).current_dir(dir.join("rs")).env("CARGO_TARGET_DIR", dir.join("target")));
+    let dir = project(&format!("rust-{profile}"), "[rust]\nout = \"rs/src/app\"\n", &[("rs/Cargo.toml", cargo_toml.into()), ("rs/src/main.rs", main)]);
+    let got = output(Command::new(env!("CARGO")).args(["run", "-q", "--offline"]).args(flags).current_dir(dir.join("rs")).env("CARGO_TARGET_DIR", dir.join("target")));
     check(&got);
     std::fs::remove_dir_all(&dir).unwrap();
 }

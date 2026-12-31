@@ -56,14 +56,19 @@ fn map_get<K: Ord + std::fmt::Debug, V: Clone>(m: &std::collections::BTreeMap<K,
     m.get(k).cloned().ok_or_else(|| format!("key {k:?} not found").into())
 }
 
-/// Divides `a` by `b`, failing if `b` is zero.
+/// Divides `a` by `b`, failing if `b` is zero, or if the result is over the
+/// largest int: the smallest one by -1.
 fn int_div(a: i64, b: i64) -> Result<i64, Error> {
-    if b == 0 { Err(format!("division by zero: {a} / 0").into()) } else { Ok(a / b) }
+    if b == 0 {
+        return Err(format!("division by zero: {a} / 0").into());
+    }
+    a.checked_div(b).ok_or_else(|| format!("division overflows: {a} / {b}").into())
 }
 
-/// The remainder of `a` by `b`, failing if `b` is zero.
+/// The remainder of `a` by `b`, failing if `b` is zero. The smallest int's by
+/// -1 is 0, where `%` would panic.
 fn int_rem(a: i64, b: i64) -> Result<i64, Error> {
-    if b == 0 { Err(format!("division by zero: {a} % 0").into()) } else { Ok(a % b) }
+    if b == 0 { Err(format!("division by zero: {a} % 0").into()) } else { Ok(a.wrapping_rem(b)) }
 }
 
 /// Indexes `xs`, failing if `i` is out of range.
@@ -337,6 +342,168 @@ pub fn run_div_by_zero_expr() -> Result<i64, Error> {
                 return Ok(this);
             }
             _ => return Err(format!("DivByZeroExpr: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc MinDivLit ----
+
+#[derive(Debug, Clone, Default)]
+struct EnvMinDivLit {
+    in_min_div_lit_min_div_lit: Option<InMinDivLitMinDivLit>,
+    out_min_div_lit_min_div_lit: Option<types::DivLitArgs>,
+    in_min_div_lit_id1: Option<InMinDivLitId1>,
+    out_min_div_lit_id1: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcMinDivLit {
+    MinDivLitMinDivLit,
+    MinDivLitId1,
+}
+
+/// Runs proc MinDivLit.
+///
+/// The smallest int, which can't be written as one literal, by -1.
+pub fn run_min_div_lit() -> Result<i64, Error> {
+    let mut env = EnvMinDivLit::default();
+    env.in_min_div_lit_min_div_lit = Some(InMinDivLitMinDivLit {  });
+    let mut pc = PcMinDivLit::MinDivLitMinDivLit;
+    loop {
+        match pc {
+            PcMinDivLit::MinDivLitMinDivLit => {
+                let input = take_slot(&mut env.in_min_div_lit_min_div_lit, "MinDivLit.MinDivLit")?;
+                let this = types::DivLitArgs {  };
+                env.in_min_div_lit_id1 = Some(InMinDivLitId1 { value: int_div((-9223372036854775807_i64 - 1_i64), -1_i64).map_err(|e| wrap("MinDivLit", e))? });
+                pc = PcMinDivLit::MinDivLitId1;
+                continue;
+            }
+            PcMinDivLit::MinDivLitId1 => {
+                let input = take_slot(&mut env.in_min_div_lit_id1, "MinDivLit.id1")?;
+                let this = input.value;
+                return Ok(this);
+            }
+            _ => return Err(format!("MinDivLit: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc MinRemLit ----
+
+#[derive(Debug, Clone, Default)]
+struct EnvMinRemLit {
+    in_min_rem_lit_min_rem_lit: Option<InMinRemLitMinRemLit>,
+    out_min_rem_lit_min_rem_lit: Option<types::DivLitArgs>,
+    in_min_rem_lit_id1: Option<InMinRemLitId1>,
+    out_min_rem_lit_id1: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcMinRemLit {
+    MinRemLitMinRemLit,
+    MinRemLitId1,
+}
+
+/// Runs proc MinRemLit.
+pub fn run_min_rem_lit() -> Result<i64, Error> {
+    let mut env = EnvMinRemLit::default();
+    env.in_min_rem_lit_min_rem_lit = Some(InMinRemLitMinRemLit {  });
+    let mut pc = PcMinRemLit::MinRemLitMinRemLit;
+    loop {
+        match pc {
+            PcMinRemLit::MinRemLitMinRemLit => {
+                let input = take_slot(&mut env.in_min_rem_lit_min_rem_lit, "MinRemLit.MinRemLit")?;
+                let this = types::DivLitArgs {  };
+                env.in_min_rem_lit_id1 = Some(InMinRemLitId1 { value: int_rem((-9223372036854775807_i64 - 1_i64), -1_i64).map_err(|e| wrap("MinRemLit", e))? });
+                pc = PcMinRemLit::MinRemLitId1;
+                continue;
+            }
+            PcMinRemLit::MinRemLitId1 => {
+                let input = take_slot(&mut env.in_min_rem_lit_id1, "MinRemLit.id1")?;
+                let this = input.value;
+                return Ok(this);
+            }
+            _ => return Err(format!("MinRemLit: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc DivByMinusOne ----
+
+#[derive(Debug, Clone, Default)]
+struct EnvDivByMinusOne {
+    in_div_by_minus_one_div_by_minus_one: Option<InDivByMinusOneDivByMinusOne>,
+    out_div_by_minus_one_div_by_minus_one: Option<types::DivByLitArgs>,
+    in_div_by_minus_one_id1: Option<InDivByMinusOneId1>,
+    out_div_by_minus_one_id1: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcDivByMinusOne {
+    DivByMinusOneDivByMinusOne,
+    DivByMinusOneId1,
+}
+
+/// Runs proc DivByMinusOne.
+pub fn run_div_by_minus_one(a: i64) -> Result<i64, Error> {
+    let mut env = EnvDivByMinusOne::default();
+    env.in_div_by_minus_one_div_by_minus_one = Some(InDivByMinusOneDivByMinusOne { a: a });
+    let mut pc = PcDivByMinusOne::DivByMinusOneDivByMinusOne;
+    loop {
+        match pc {
+            PcDivByMinusOne::DivByMinusOneDivByMinusOne => {
+                let input = take_slot(&mut env.in_div_by_minus_one_div_by_minus_one, "DivByMinusOne.DivByMinusOne")?;
+                let this = types::DivByLitArgs { a: input.a };
+                env.in_div_by_minus_one_id1 = Some(InDivByMinusOneId1 { value: int_div(this.a, -1_i64).map_err(|e| wrap("DivByMinusOne", e))? });
+                pc = PcDivByMinusOne::DivByMinusOneId1;
+                continue;
+            }
+            PcDivByMinusOne::DivByMinusOneId1 => {
+                let input = take_slot(&mut env.in_div_by_minus_one_id1, "DivByMinusOne.id1")?;
+                let this = input.value;
+                return Ok(this);
+            }
+            _ => return Err(format!("DivByMinusOne: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc RemByMinusOne ----
+
+#[derive(Debug, Clone, Default)]
+struct EnvRemByMinusOne {
+    in_rem_by_minus_one_rem_by_minus_one: Option<InRemByMinusOneRemByMinusOne>,
+    out_rem_by_minus_one_rem_by_minus_one: Option<types::DivByLitArgs>,
+    in_rem_by_minus_one_id1: Option<InRemByMinusOneId1>,
+    out_rem_by_minus_one_id1: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcRemByMinusOne {
+    RemByMinusOneRemByMinusOne,
+    RemByMinusOneId1,
+}
+
+/// Runs proc RemByMinusOne.
+pub fn run_rem_by_minus_one(a: i64) -> Result<i64, Error> {
+    let mut env = EnvRemByMinusOne::default();
+    env.in_rem_by_minus_one_rem_by_minus_one = Some(InRemByMinusOneRemByMinusOne { a: a });
+    let mut pc = PcRemByMinusOne::RemByMinusOneRemByMinusOne;
+    loop {
+        match pc {
+            PcRemByMinusOne::RemByMinusOneRemByMinusOne => {
+                let input = take_slot(&mut env.in_rem_by_minus_one_rem_by_minus_one, "RemByMinusOne.RemByMinusOne")?;
+                let this = types::DivByLitArgs { a: input.a };
+                env.in_rem_by_minus_one_id1 = Some(InRemByMinusOneId1 { value: int_rem(this.a, -1_i64).map_err(|e| wrap("RemByMinusOne", e))? });
+                pc = PcRemByMinusOne::RemByMinusOneId1;
+                continue;
+            }
+            PcRemByMinusOne::RemByMinusOneId1 => {
+                let input = take_slot(&mut env.in_rem_by_minus_one_id1, "RemByMinusOne.id1")?;
+                let this = input.value;
+                return Ok(this);
+            }
+            _ => return Err(format!("RemByMinusOne: invalid state {pc:?}").into()),
         }
     }
 }
@@ -1626,6 +1793,52 @@ struct InDivByZeroExprId1 {
     value: i64,
 }
 
+/// Input of MinDivLit.MinDivLit.
+#[derive(Debug, Clone)]
+struct InMinDivLitMinDivLit {
+}
+
+/// Input of MinDivLit.id1.
+#[derive(Debug, Clone)]
+struct InMinDivLitId1 {
+    value: i64,
+}
+
+/// Input of MinRemLit.MinRemLit.
+#[derive(Debug, Clone)]
+struct InMinRemLitMinRemLit {
+}
+
+/// Input of MinRemLit.id1.
+#[derive(Debug, Clone)]
+struct InMinRemLitId1 {
+    value: i64,
+}
+
+/// Input of DivByMinusOne.DivByMinusOne.
+#[derive(Debug, Clone)]
+struct InDivByMinusOneDivByMinusOne {
+    a: i64,
+}
+
+/// Input of DivByMinusOne.id1.
+#[derive(Debug, Clone)]
+struct InDivByMinusOneId1 {
+    value: i64,
+}
+
+/// Input of RemByMinusOne.RemByMinusOne.
+#[derive(Debug, Clone)]
+struct InRemByMinusOneRemByMinusOne {
+    a: i64,
+}
+
+/// Input of RemByMinusOne.id1.
+#[derive(Debug, Clone)]
+struct InRemByMinusOneId1 {
+    value: i64,
+}
+
 /// Input of ByLits.ByLits.
 #[derive(Debug, Clone)]
 struct InByLitsByLits {
@@ -2159,7 +2372,8 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
 }
 
 /// Dividing ints by zero fails the proc, wherever the expression is, and
-/// whether or not the divisor is known. tests/run.rs runs these.
+/// whether or not the divisor is known. So does the smallest int by -1, whose
+/// remainder is 0. tests/run.rs runs these.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Q {
     pub q: i64,

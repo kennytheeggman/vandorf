@@ -1,5 +1,6 @@
 // Dividing ints by zero fails the proc, wherever the expression is, and
-// whether or not the divisor is known. tests/run.rs runs these.
+// whether or not the divisor is known. So does the smallest int by -1, whose
+// remainder is 0. tests/run.rs runs these.
 type Q = { q: int, all: []int };
 type V = enum { None, Some(int) };
 
@@ -14,6 +15,12 @@ proc DivLit(): int { DivLit -> id(1 / 0); }
 proc RemLit(): int { RemLit -> id(1 % 0); }
 proc DivByLit(a: int): int { DivByLit -> id(this.a / 0); }
 proc DivByZeroExpr(): int { DivByZeroExpr -> id(1 / (2 - 2)); }
+
+// The smallest int, which can't be written as one literal, by -1.
+proc MinDivLit(): int { MinDivLit -> id((-9223372036854775807 - 1) / -1); }
+proc MinRemLit(): int { MinRemLit -> id((-9223372036854775807 - 1) % -1); }
+proc DivByMinusOne(a: int): int { DivByMinusOne -> id(this.a / -1); }
+proc RemByMinusOne(a: int): int { RemByMinusOne -> id(this.a % -1); }
 
 // These can't fail, so they need no check.
 proc ByLits(a: int): int { ByLits -> id(this.a / 2 + this.a % 3); }
@@ -92,136 +99,152 @@ proc SpawnBranch(a: int, b: int): int {
 proc Outer(a: int, b: int): int { Outer -> Div(a = this.a, b = this.b); }
 
 ---
-#1 edge #2: call #3(value:int=(this.a:int@312..318 / this.b:int@321..327 :int)) @309..311 text="this.a / this.b"
+#1 edge #2: call #3(value:int=(this.a:int@369..375 / this.b:int@378..384 :int)) @366..368 text="this.a / this.b"
 #1 spawned={}
 #1 region 0: parent=-1 entry=2 elem=void nodes=[2, 3] sink=-1
 #1 region_of={2: 0, 3: 0} opens={}
-#4 edge #5: call #6(value:int=(this.a:int@374..380 % this.b:int@383..389 :int)) @371..373 text="this.a % this.b"
+#4 edge #5: call #6(value:int=(this.a:int@431..437 % this.b:int@440..446 :int)) @428..430 text="this.a % this.b"
 #4 spawned={}
 #4 region 0: parent=-1 entry=5 elem=void nodes=[5, 6] sink=-1
 #4 region_of={5: 0, 6: 0} opens={}
-#7 edge #8: call #9(value:int=(1 / 0 :int)) @500..502 text="1 / 0"
+#7 edge #8: call #9(value:int=(1 / 0 :int)) @557..559 text="1 / 0"
 #7 spawned={}
 #7 region 0: parent=-1 entry=8 elem=void nodes=[8, 9] sink=-1
 #7 region_of={8: 0, 9: 0} opens={}
-#10 edge #11: call #12(value:int=(1 % 0 :int)) @544..546 text="1 % 0"
+#10 edge #11: call #12(value:int=(1 % 0 :int)) @601..603 text="1 % 0"
 #10 spawned={}
 #10 region 0: parent=-1 entry=11 elem=void nodes=[11, 12] sink=-1
 #10 region_of={11: 0, 12: 0} opens={}
-#13 edge #14: call #15(value:int=(this.a:int@601..607 / 0 :int)) @598..600 text="this.a / 0"
+#13 edge #14: call #15(value:int=(this.a:int@658..664 / 0 :int)) @655..657 text="this.a / 0"
 #13 spawned={}
 #13 region 0: parent=-1 entry=14 elem=void nodes=[14, 15] sink=-1
 #13 region_of={14: 0, 15: 0} opens={}
-#16 edge #17: call #18(value:int=(1 / (2 - 2 :int) :int)) @661..663 text="1 / (2 - 2)"
+#16 edge #17: call #18(value:int=(1 / (2 - 2 :int) :int)) @718..720 text="1 / (2 - 2)"
 #16 spawned={}
 #16 region 0: parent=-1 entry=17 elem=void nodes=[17, 18] sink=-1
 #16 region_of={17: 0, 18: 0} opens={}
-#19 edge #20: call #21(value:int=((this.a:int@765..771 / 2 :int) + (this.a:int@778..784 % 3 :int) :int)) @762..764 text="this.a / 2 + this.a % 3"
+#19 edge #20: call #21(value:int=((-9223372036854775807 - 1 :int) / -1 :int)) @842..844 text="(-9223372036854775807 - 1) / -1"
 #19 spawned={}
 #19 region 0: parent=-1 entry=20 elem=void nodes=[20, 21] sink=-1
 #19 region_of={20: 0, 21: 0} opens={}
-#22 edge #23: call #24(value:bool=(((this.a:float@846..852 / this.b:float@855..861 :float) > 1000.0 :float) && ((this.a:float@874..880 / 0.0 :float) > 1000.0 :float) :bool)) @843..845 text="this.a / this.b > 1000.0 && this.a / 0 > 1000.0"
+#22 edge #23: call #24(value:int=((-9223372036854775807 - 1 :int) % -1 :int)) @918..920 text="(-9223372036854775807 - 1) % -1"
 #22 spawned={}
 #22 region 0: parent=-1 entry=23 elem=void nodes=[23, 24] sink=-1
 #22 region_of={23: 0, 24: 0} opens={}
-#25 edge #26: call #27(value:int=(((this.a:int@953..959 / this.b:int@962..968 :int) / this.c:int@971..977 :int) + (-(this.a:int@982..988 % this.c:int@991..997 :int)) :int)) @950..952 text="this.a / this.b / this.c + -(this.a % this.c)"
+#25 edge #26: call #27(value:int=(this.a:int@1011..1017 / -1 :int)) @1008..1010 text="this.a / -1"
 #25 spawned={}
 #25 region 0: parent=-1 entry=26 elem=void nodes=[26, 27] sink=-1
 #25 region_of={26: 0, 27: 0} opens={}
-#28 edge #29: switch [(this.a / this.b > 1)] (((this.a:int@1058..1064 / this.b:int@1067..1073 :int) > 1 :int)) -> call #30(value:string="big") @1082..1084 text="\"big\""; [else] else -> call #31(value:string="small") @1103..1105 text="\"small\""
+#28 edge #29: call #30(value:int=(this.a:int@1081..1087 % -1 :int)) @1078..1080 text="this.a % -1"
 #28 spawned={}
-#28 region 0: parent=-1 entry=29 elem=void nodes=[29, 30, 31] sink=-1
-#28 region_of={29: 0, 30: 0, 31: 0} opens={}
-#32 edge #33: switch [(this.b == 0)] ((this.b:int@1233..1239 == 0 :int)) -> call #34(value:string="zero") @1249..1251 text="\"zero\""; [(this.a % this.b == 0)] (((this.a:int@1264..1270 % this.b:int@1273..1279 :int) == 0 :int)) -> call #35(value:string="divides") @1289..1291 text="\"divides\""; [else] else -> call #36(value:string="doesn't") @1314..1316 text="\"doesn't\""
-#32 spawned={}
-#32 region 0: parent=-1 entry=33 elem=void nodes=[33, 34, 35, 36] sink=-1
-#32 region_of={33: 0, 34: 0, 35: 0, 36: 0} opens={}
-#37 edge #38: call #39(value:V=this.v:V@1393..1399) @1390..1392 text="this.v"
-#37 edge #39: switch [Some(n)] Some($n:int):V -> switch { [(n / NestedCond.b > 1)] ((($n:int@1445..1446 / #38.b:int@1449..1461 :int) > 1 :int)) -> call #40(value:string="big") @1470..1472 text="\"big\""; [else] else -> call #41(value:string="small") @1492..1494 text="\"small\"" }; [None()] None():V -> call #42(value:string="none") @1521..1523 text="\"none\""
+#28 region 0: parent=-1 entry=29 elem=void nodes=[29, 30] sink=-1
+#28 region_of={29: 0, 30: 0} opens={}
+#31 edge #32: call #33(value:int=((this.a:int@1182..1188 / 2 :int) + (this.a:int@1195..1201 % 3 :int) :int)) @1179..1181 text="this.a / 2 + this.a % 3"
+#31 spawned={}
+#31 region 0: parent=-1 entry=32 elem=void nodes=[32, 33] sink=-1
+#31 region_of={32: 0, 33: 0} opens={}
+#34 edge #35: call #36(value:bool=(((this.a:float@1263..1269 / this.b:float@1272..1278 :float) > 1000.0 :float) && ((this.a:float@1291..1297 / 0.0 :float) > 1000.0 :float) :bool)) @1260..1262 text="this.a / this.b > 1000.0 && this.a / 0 > 1000.0"
+#34 spawned={}
+#34 region 0: parent=-1 entry=35 elem=void nodes=[35, 36] sink=-1
+#34 region_of={35: 0, 36: 0} opens={}
+#37 edge #38: call #39(value:int=(((this.a:int@1370..1376 / this.b:int@1379..1385 :int) / this.c:int@1388..1394 :int) + (-(this.a:int@1399..1405 % this.c:int@1408..1414 :int)) :int)) @1367..1369 text="this.a / this.b / this.c + -(this.a % this.c)"
 #37 spawned={}
-#37 region 0: parent=-1 entry=38 elem=void nodes=[38, 39, 40, 41, 42] sink=-1
-#37 region_of={38: 0, 39: 0, 40: 0, 41: 0, 42: 0} opens={}
-#43 edge #44: call #45(value:bool=((this.b:int@1643..1649 != 0 :int) && ((this.a:int@1658..1664 / this.b:int@1667..1673 :int) > 1 :int) :bool)) @1640..1642 text="this.b != 0 && this.a / this.b > 1"
-#43 spawned={}
-#43 region 0: parent=-1 entry=44 elem=void nodes=[44, 45] sink=-1
-#43 region_of={44: 0, 45: 0} opens={}
-#46 edge #47: call #48(value:bool=((this.b:int@1723..1729 == 0 :int) || ((this.a:int@1738..1744 % this.b:int@1747..1753 :int) == 0 :int) :bool)) @1720..1722 text="this.b == 0 || this.a % this.b == 0"
-#46 spawned={}
-#46 region 0: parent=-1 entry=47 elem=void nodes=[47, 48] sink=-1
-#46 region_of={47: 0, 48: 0} opens={}
-#49 edge #50: call #51(value:bool=((this.b:int@1814..1820 == 0 :int) && ((this.a:int@1829..1835 / this.b:int@1838..1844 :int) > 1 :int) :bool)) @1811..1813 text="this.b == 0 && this.a / this.b > 1"
+#37 region 0: parent=-1 entry=38 elem=void nodes=[38, 39] sink=-1
+#37 region_of={38: 0, 39: 0} opens={}
+#40 edge #41: switch [(this.a / this.b > 1)] (((this.a:int@1475..1481 / this.b:int@1484..1490 :int) > 1 :int)) -> call #42(value:string="big") @1499..1501 text="\"big\""; [else] else -> call #43(value:string="small") @1520..1522 text="\"small\""
+#40 spawned={}
+#40 region 0: parent=-1 entry=41 elem=void nodes=[41, 42, 43] sink=-1
+#40 region_of={41: 0, 42: 0, 43: 0} opens={}
+#44 edge #45: switch [(this.b == 0)] ((this.b:int@1650..1656 == 0 :int)) -> call #46(value:string="zero") @1666..1668 text="\"zero\""; [(this.a % this.b == 0)] (((this.a:int@1681..1687 % this.b:int@1690..1696 :int) == 0 :int)) -> call #47(value:string="divides") @1706..1708 text="\"divides\""; [else] else -> call #48(value:string="doesn't") @1731..1733 text="\"doesn't\""
+#44 spawned={}
+#44 region 0: parent=-1 entry=45 elem=void nodes=[45, 46, 47, 48] sink=-1
+#44 region_of={45: 0, 46: 0, 47: 0, 48: 0} opens={}
+#49 edge #50: call #51(value:V=this.v:V@1810..1816) @1807..1809 text="this.v"
+#49 edge #51: switch [Some(n)] Some($n:int):V -> switch { [(n / NestedCond.b > 1)] ((($n:int@1862..1863 / #50.b:int@1866..1878 :int) > 1 :int)) -> call #52(value:string="big") @1887..1889 text="\"big\""; [else] else -> call #53(value:string="small") @1909..1911 text="\"small\"" }; [None()] None():V -> call #54(value:string="none") @1938..1940 text="\"none\""
 #49 spawned={}
-#49 region 0: parent=-1 entry=50 elem=void nodes=[50, 51] sink=-1
-#49 region_of={50: 0, 51: 0} opens={}
-#52 edge #53: call #54(value:bool=((this.b:int@1902..1908 != 0 :int) || ((this.a:int@1917..1923 % this.b:int@1926..1932 :int) == 0 :int) :bool)) @1899..1901 text="this.b != 0 || this.a % this.b == 0"
-#52 spawned={}
-#52 region 0: parent=-1 entry=53 elem=void nodes=[53, 54] sink=-1
-#52 region_of={53: 0, 54: 0} opens={}
-#55 edge #56: call #57(value:bool=(((this.a:int@1993..1999 / this.b:int@2002..2008 :int) > 1 :int) && (this.b:int@2016..2022 != 0 :int) :bool)) @1990..1992 text="this.a / this.b > 1 && this.b != 0"
+#49 region 0: parent=-1 entry=50 elem=void nodes=[50, 51, 52, 53, 54] sink=-1
+#49 region_of={50: 0, 51: 0, 52: 0, 53: 0, 54: 0} opens={}
+#55 edge #56: call #57(value:bool=((this.b:int@2060..2066 != 0 :int) && ((this.a:int@2075..2081 / this.b:int@2084..2090 :int) > 1 :int) :bool)) @2057..2059 text="this.b != 0 && this.a / this.b > 1"
 #55 spawned={}
 #55 region 0: parent=-1 entry=56 elem=void nodes=[56, 57] sink=-1
 #55 region_of={56: 0, 57: 0} opens={}
-#58 edge #59: call #60(value:bool=((this.a:int@2087..2093 > 0 :int) && ((this.b:int@2102..2108 == 0 :int) || ((this.a:int@2117..2123 / this.b:int@2126..2132 :int) > 1 :int) :bool) :bool)) @2084..2086 text="this.a > 0 && (this.b == 0 || this.a / this.b > 1)"
+#58 edge #59: call #60(value:bool=((this.b:int@2140..2146 == 0 :int) || ((this.a:int@2155..2161 % this.b:int@2164..2170 :int) == 0 :int) :bool)) @2137..2139 text="this.b == 0 || this.a % this.b == 0"
 #58 spawned={}
 #58 region 0: parent=-1 entry=59 elem=void nodes=[59, 60] sink=-1
 #58 region_of={59: 0, 60: 0} opens={}
-#61 edge #62: call #63(value:Q={q=(this.a:int@2199..2205 / this.b:int@2208..2214 :int),all=[]}) @2190..2192 text="{ q = this.a / this.b, all = [] }"
+#61 edge #62: call #63(value:bool=((this.b:int@2231..2237 == 0 :int) && ((this.a:int@2246..2252 / this.b:int@2255..2261 :int) > 1 :int) :bool)) @2228..2230 text="this.b == 0 && this.a / this.b > 1"
 #61 spawned={}
 #61 region 0: parent=-1 entry=62 elem=void nodes=[62, 63] sink=-1
 #61 region_of={62: 0, 63: 0} opens={}
-#64 edge #65: call #66(value:[]int=[1,(this.a:int@2287..2293 / this.b:int@2296..2302 :int)]) @2280..2282 text="[1, this.a / this.b]"
+#64 edge #65: call #66(value:bool=((this.b:int@2319..2325 != 0 :int) || ((this.a:int@2334..2340 % this.b:int@2343..2349 :int) == 0 :int) :bool)) @2316..2318 text="this.b != 0 || this.a % this.b == 0"
 #64 spawned={}
 #64 region 0: parent=-1 entry=65 elem=void nodes=[65, 66] sink=-1
 #64 region_of={65: 0, 66: 0} opens={}
-#67 edge #68: call #69(value:map[int]int=[1:2,(this.a:int@2369..2375 / this.b:int@2378..2384 :int):3]) @2359..2361 text="[1: 2, this.a / this.b: 3]"
+#67 edge #68: call #69(value:bool=(((this.a:int@2410..2416 / this.b:int@2419..2425 :int) > 1 :int) && (this.b:int@2433..2439 != 0 :int) :bool)) @2407..2409 text="this.a / this.b > 1 && this.b != 0"
 #67 spawned={}
 #67 region 0: parent=-1 entry=68 elem=void nodes=[68, 69] sink=-1
 #67 region_of={68: 0, 69: 0} opens={}
-#70 edge #71: call #72(value:V=Some((this.a:int@2450..2456 / this.b:int@2459..2465 :int))) @2442..2444 text="Some(this.a / this.b)"
+#70 edge #71: call #72(value:bool=((this.a:int@2504..2510 > 0 :int) && ((this.b:int@2519..2525 == 0 :int) || ((this.a:int@2534..2540 / this.b:int@2543..2549 :int) > 1 :int) :bool) :bool)) @2501..2503 text="this.a > 0 && (this.b == 0 || this.a / this.b > 1)"
 #70 spawned={}
 #70 region 0: parent=-1 entry=71 elem=void nodes=[71, 72] sink=-1
 #70 region_of={71: 0, 72: 0} opens={}
-#73 edge #74: call #75(value:int=this.xs:[]int@2524..2531[(1 / this.b:int@2536..2542 :int)]@[]int) @2521..2523 text="this.xs[1 / this.b]"
+#73 edge #74: call #75(value:Q={q=(this.a:int@2616..2622 / this.b:int@2625..2631 :int),all=[]}) @2607..2609 text="{ q = this.a / this.b, all = [] }"
 #73 spawned={}
 #73 region 0: parent=-1 entry=74 elem=void nodes=[74, 75] sink=-1
 #73 region_of={74: 0, 75: 0} opens={}
-#76 edge #77: call #78(value:Q={q=(this.q.q:int@2612..2620 % this.b:int@2623..2629 :int),all=this.q.all:[]int@2600..2606}) @2593..2595 text="{ ..this.q, q = this.q.q % this.b }"
+#76 edge #77: call #78(value:[]int=[1,(this.a:int@2704..2710 / this.b:int@2713..2719 :int)]) @2697..2699 text="[1, this.a / this.b]"
 #76 spawned={}
 #76 region 0: parent=-1 entry=77 elem=void nodes=[77, 78] sink=-1
 #76 region_of={77: 0, 78: 0} opens={}
-#79 edge #80: call #0(n:int=(this.a:int@2722..2728 / this.b:int@2731..2737 :int)) @2713..2717 text="n = this.a / this.b"
+#79 edge #80: call #81(value:map[int]int=[1:2,(this.a:int@2786..2792 / this.b:int@2795..2801 :int):3]) @2776..2778 text="[1: 2, this.a / this.b: 3]"
 #79 spawned={}
-#79 region 0: parent=-1 entry=80 elem=void nodes=[80, 0] sink=-1
-#79 region_of={0: 0, 80: 0} opens={}
-#81 edge #82: call #83(value:int=call #0(n:int=(this.a:int@2801..2807 / this.b:int@2810..2816 :int)) @2792..2796 text="") @2789..2791 text="Stub(n = this.a / this.b)"
-#81 spawned={}
-#81 region 0: parent=-1 entry=82 elem=void nodes=[82, 83] sink=-1
-#81 region_of={82: 0, 83: 0} opens={}
-#84 edge #85: for each (this.xs:[]int@2875..2882 ++ [(4 / this.b:int@2890..2896 :int)])@[]int :int -> call #86(value:int=this:int@2905..2909) @2902..2904 text="this"
-#84 edge #86: collect -> call #87(value:int=this:[]int@2943..2951.len@[]int) @2940..2942 text="this.len"
-#84 spawned={}
-#84 region 0: parent=-1 entry=85 elem=void nodes=[85, 87] sink=-1
-#84 region 1: parent=0 entry=86 elem=int nodes=[86] sink=86
-#84 region_of={85: 0, 86: 1, 87: 0} opens={85: 1}
-#88 edge #89: for each this.xs:[]int@3016..3023 :int -> call #90(value:int=(#89.n:int@3031..3041 / (this:int@3045..3049 - 8 :int) :int)) @3028..3030 text="EachBody.n / (this - 8)"
-#88 edge #90: collect -> call #91(value:int=this:[]int@3088..3092[0]@[]int) @3085..3087 text="this[0]"
+#79 region 0: parent=-1 entry=80 elem=void nodes=[80, 81] sink=-1
+#79 region_of={80: 0, 81: 0} opens={}
+#82 edge #83: call #84(value:V=Some((this.a:int@2867..2873 / this.b:int@2876..2882 :int))) @2859..2861 text="Some(this.a / this.b)"
+#82 spawned={}
+#82 region 0: parent=-1 entry=83 elem=void nodes=[83, 84] sink=-1
+#82 region_of={83: 0, 84: 0} opens={}
+#85 edge #86: call #87(value:int=this.xs:[]int@2941..2948[(1 / this.b:int@2953..2959 :int)]@[]int) @2938..2940 text="this.xs[1 / this.b]"
+#85 spawned={}
+#85 region 0: parent=-1 entry=86 elem=void nodes=[86, 87] sink=-1
+#85 region_of={86: 0, 87: 0} opens={}
+#88 edge #89: call #90(value:Q={q=(this.q.q:int@3029..3037 % this.b:int@3040..3046 :int),all=this.q.all:[]int@3017..3023}) @3010..3012 text="{ ..this.q, q = this.q.q % this.b }"
 #88 spawned={}
-#88 region 0: parent=-1 entry=89 elem=void nodes=[89, 91] sink=-1
-#88 region 1: parent=0 entry=90 elem=int nodes=[90] sink=90
-#88 region_of={89: 0, 90: 1, 91: 0} opens={89: 1}
-#92 edge #93: spawn { call #1(a:int=(this.a:int@3167..3173 / this.b:int@3176..3182 :int), b:int=1) @3159..3162 text="a = this.a / this.b, b = 1", call #4(a:int=1, b:int=1) @3192..3195 text="a = 1, b = 1" } join :{ Div: int, Rem: int } -> call #25(a:int=this.Div:int@3227..3235, b:int=1, c:int=1) @3217..3222 text="a = this.Div, b = 1, c = 1"
-#92 spawned={1: 93, 4: 93}
-#92 region 0: parent=-1 entry=93 elem=void nodes=[93, 25] sink=-1
-#92 region_of={25: 0, 93: 0} opens={}
-#94 edge #95: spawn { detach call #1(a:int=(this.a:int@3421..3427 % this.b:int@3430..3436 :int), b:int=1) @3413..3416 text="a = this.a % this.b, b = 1" } join :{  } -> call #96(a:int=1, b:int=1) @3452..3455 text="a = 1, b = 1"
-#94 spawned={1: 95}
-#94 region 0: parent=-1 entry=95 elem=void nodes=[95, 96] sink=-1
-#94 region_of={95: 0, 96: 0} opens={}
-#97 edge #98: spawn { call #1(a:int=this.a:int@3550..3556, b:int=this.b:int@3562..3568) @3542..3545 text="a = this.a, b = this.b", call #4(a:int=1, b:int=1) @3571..3574 text="a = 1, b = 1" } join :{ Div: int, Rem: int } -> call #25(a:int=this.Div:int@3606..3614, b:int=1, c:int=1) @3596..3601 text="a = this.Div, b = 1, c = 1"
-#97 spawned={1: 98, 4: 98}
-#97 region 0: parent=-1 entry=98 elem=void nodes=[98, 25] sink=-1
-#97 region_of={25: 0, 98: 0} opens={}
-#99 edge #100: call #1(a:int=this.a:int@3718..3724, b:int=this.b:int@3730..3736) @3710..3713 text="a = this.a, b = this.b"
-#99 spawned={}
-#99 region 0: parent=-1 entry=100 elem=void nodes=[100, 1] sink=-1
-#99 region_of={1: 0, 100: 0} opens={}
+#88 region 0: parent=-1 entry=89 elem=void nodes=[89, 90] sink=-1
+#88 region_of={89: 0, 90: 0} opens={}
+#91 edge #92: call #0(n:int=(this.a:int@3139..3145 / this.b:int@3148..3154 :int)) @3130..3134 text="n = this.a / this.b"
+#91 spawned={}
+#91 region 0: parent=-1 entry=92 elem=void nodes=[92, 0] sink=-1
+#91 region_of={0: 0, 92: 0} opens={}
+#93 edge #94: call #95(value:int=call #0(n:int=(this.a:int@3218..3224 / this.b:int@3227..3233 :int)) @3209..3213 text="") @3206..3208 text="Stub(n = this.a / this.b)"
+#93 spawned={}
+#93 region 0: parent=-1 entry=94 elem=void nodes=[94, 95] sink=-1
+#93 region_of={94: 0, 95: 0} opens={}
+#96 edge #97: for each (this.xs:[]int@3292..3299 ++ [(4 / this.b:int@3307..3313 :int)])@[]int :int -> call #98(value:int=this:int@3322..3326) @3319..3321 text="this"
+#96 edge #98: collect -> call #99(value:int=this:[]int@3360..3368.len@[]int) @3357..3359 text="this.len"
+#96 spawned={}
+#96 region 0: parent=-1 entry=97 elem=void nodes=[97, 99] sink=-1
+#96 region 1: parent=0 entry=98 elem=int nodes=[98] sink=98
+#96 region_of={97: 0, 98: 1, 99: 0} opens={97: 1}
+#100 edge #101: for each this.xs:[]int@3433..3440 :int -> call #102(value:int=(#101.n:int@3448..3458 / (this:int@3462..3466 - 8 :int) :int)) @3445..3447 text="EachBody.n / (this - 8)"
+#100 edge #102: collect -> call #103(value:int=this:[]int@3505..3509[0]@[]int) @3502..3504 text="this[0]"
+#100 spawned={}
+#100 region 0: parent=-1 entry=101 elem=void nodes=[101, 103] sink=-1
+#100 region 1: parent=0 entry=102 elem=int nodes=[102] sink=102
+#100 region_of={101: 0, 102: 1, 103: 0} opens={101: 1}
+#104 edge #105: spawn { call #1(a:int=(this.a:int@3584..3590 / this.b:int@3593..3599 :int), b:int=1) @3576..3579 text="a = this.a / this.b, b = 1", call #4(a:int=1, b:int=1) @3609..3612 text="a = 1, b = 1" } join :{ Div: int, Rem: int } -> call #37(a:int=this.Div:int@3644..3652, b:int=1, c:int=1) @3634..3639 text="a = this.Div, b = 1, c = 1"
+#104 spawned={1: 105, 4: 105}
+#104 region 0: parent=-1 entry=105 elem=void nodes=[105, 37] sink=-1
+#104 region_of={37: 0, 105: 0} opens={}
+#106 edge #107: spawn { detach call #1(a:int=(this.a:int@3838..3844 % this.b:int@3847..3853 :int), b:int=1) @3830..3833 text="a = this.a % this.b, b = 1" } join :{  } -> call #108(a:int=1, b:int=1) @3869..3872 text="a = 1, b = 1"
+#106 spawned={1: 107}
+#106 region 0: parent=-1 entry=107 elem=void nodes=[107, 108] sink=-1
+#106 region_of={107: 0, 108: 0} opens={}
+#109 edge #110: spawn { call #1(a:int=this.a:int@3967..3973, b:int=this.b:int@3979..3985) @3959..3962 text="a = this.a, b = this.b", call #4(a:int=1, b:int=1) @3988..3991 text="a = 1, b = 1" } join :{ Div: int, Rem: int } -> call #37(a:int=this.Div:int@4023..4031, b:int=1, c:int=1) @4013..4018 text="a = this.Div, b = 1, c = 1"
+#109 spawned={1: 110, 4: 110}
+#109 region 0: parent=-1 entry=110 elem=void nodes=[110, 37] sink=-1
+#109 region_of={37: 0, 110: 0} opens={}
+#111 edge #112: call #1(a:int=this.a:int@4135..4141, b:int=this.b:int@4147..4153) @4127..4130 text="a = this.a, b = this.b"
+#111 spawned={}
+#111 region 0: parent=-1 entry=112 elem=void nodes=[112, 1] sink=-1
+#111 region_of={1: 0, 112: 0} opens={}

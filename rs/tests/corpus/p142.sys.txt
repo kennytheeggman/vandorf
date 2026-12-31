@@ -1,5 +1,6 @@
 // Dividing ints by zero fails the proc, wherever the expression is, and
-// whether or not the divisor is known. tests/run.rs runs these.
+// whether or not the divisor is known. So does the smallest int by -1, whose
+// remainder is 0. tests/run.rs runs these.
 type Q = { q: int, all: []int };
 type V = enum { None, Some(int) };
 
@@ -14,6 +15,12 @@ proc DivLit(): int { DivLit -> id(1 / 0); }
 proc RemLit(): int { RemLit -> id(1 % 0); }
 proc DivByLit(a: int): int { DivByLit -> id(this.a / 0); }
 proc DivByZeroExpr(): int { DivByZeroExpr -> id(1 / (2 - 2)); }
+
+// The smallest int, which can't be written as one literal, by -1.
+proc MinDivLit(): int { MinDivLit -> id((-9223372036854775807 - 1) / -1); }
+proc MinRemLit(): int { MinRemLit -> id((-9223372036854775807 - 1) % -1); }
+proc DivByMinusOne(a: int): int { DivByMinusOne -> id(this.a / -1); }
+proc RemByMinusOne(a: int): int { RemByMinusOne -> id(this.a % -1); }
 
 // These can't fail, so they need no check.
 proc ByLits(a: int): int { ByLits -> id(this.a / 2 + this.a % 3); }

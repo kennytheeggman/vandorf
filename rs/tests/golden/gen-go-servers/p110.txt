@@ -794,15 +794,20 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 	return xs[i], nil
 }
 
-// intDiv divides a by b, failing if b is zero.
+// intDiv divides a by b, failing if b is zero, or if the result is over the
+// largest int: the smallest one by -1, which / would wrap.
 func intDiv(a, b int) (int, error) {
 	if b == 0 {
 		return 0, fmt.Errorf("division by zero: %d / 0", a)
 	}
+	if b == -1 && a < 0 && -a < 0 {
+		return 0, fmt.Errorf("division overflows: %d / %d", a, b)
+	}
 	return a / b, nil
 }
 
-// intRem is the remainder of a by b, failing if b is zero.
+// intRem is the remainder of a by b, failing if b is zero. The smallest int's
+// by -1 is 0.
 func intRem(a, b int) (int, error) {
 	if b == 0 {
 		return 0, fmt.Errorf("division by zero: %d %% 0", a)

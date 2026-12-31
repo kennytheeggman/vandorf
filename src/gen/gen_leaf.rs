@@ -282,14 +282,19 @@ fn map_get<K: Ord + std::fmt::Debug, V: Clone>(m: &std::collections::BTreeMap<K,
     m.get(k).cloned().ok_or_else(|| format!("key {k:?} not found").into())
 }
 
-/// Divides `a` by `b`, failing if `b` is zero.
+/// Divides `a` by `b`, failing if `b` is zero, or if the result is over the
+/// largest int: the smallest one by -1.
 fn int_div(a: i64, b: i64) -> Result<i64, Error> {
-    if b == 0 { Err(format!("division by zero: {a} / 0").into()) } else { Ok(a / b) }
+    if b == 0 {
+        return Err(format!("division by zero: {a} / 0").into());
+    }
+    a.checked_div(b).ok_or_else(|| format!("division overflows: {a} / {b}").into())
 }
 
-/// The remainder of `a` by `b`, failing if `b` is zero.
+/// The remainder of `a` by `b`, failing if `b` is zero. The smallest int's by
+/// -1 is 0, where `%` would panic.
 fn int_rem(a: i64, b: i64) -> Result<i64, Error> {
-    if b == 0 { Err(format!("division by zero: {a} % 0").into()) } else { Ok(a % b) }
+    if b == 0 { Err(format!("division by zero: {a} % 0").into()) } else { Ok(a.wrapping_rem(b)) }
 }
 
 /// Indexes `xs`, failing if `i` is out of range.

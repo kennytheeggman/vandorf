@@ -152,7 +152,8 @@ impl<K: Ord + Clone, V: Clone> Map<K, V> {
 }
 
 /// Dividing ints by zero fails the proc, wherever the expression is, and
-/// whether or not the divisor is known. tests/run.rs runs these.
+/// whether or not the divisor is known. So does the smallest int by -1, whose
+/// remainder is 0. tests/run.rs runs these.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Q {
     pub q: i64,
