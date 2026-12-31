@@ -719,6 +719,323 @@ pub fn run_main(a: i64, b: types::Str) -> Result<types::Str, Error> {
     }
 }
 
+// ---- proc Pool ----
+
+#[derive(Clone, Default)]
+struct EnvPool {
+    in_pool_pool: Option<InPoolPool>,
+    out_pool_pool: Option<types::PoolArgs>,
+    in_pool_open_jobs: Option<InPoolOpenJobs>,
+    out_pool_open_jobs: Option<types::Jobs>,
+    in_pool_new_gauge: Option<InPoolNewGauge>,
+    out_pool_new_gauge: Option<types::Gauge>,
+    in_pool_both: Option<InPoolBoth>,
+    out_pool_both: Option<types::Shared>,
+    in_pool_summary: Option<InPoolSummarySummary>,
+    out_pool_summary: Option<types::Str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcPool {
+    PoolPool,
+    PoolOpenJobs,
+    PoolNewGauge,
+    PoolBoth,
+    PoolSummary,
+}
+
+/// Runs proc Pool.
+///
+/// Does count jobs with three workers, and says who did how many. The queue
+/// has room for only two, so this can finish only if the workers take jobs
+/// while Fill is still adding them.
+pub fn run_pool(count: i64) -> Result<types::Str, Error> {
+    let mut env = EnvPool::default();
+    env.in_pool_pool = Some(InPoolPool { count: count });
+    let mut pc = PcPool::PoolPool;
+    loop {
+        match pc {
+            PcPool::PoolPool => {
+                let input = take_slot(&mut env.in_pool_pool, "Pool.Pool")?;
+                let this = types::PoolArgs { count: input.count };
+                env.out_pool_pool = Some(this.clone());
+                env.in_pool_open_jobs = Some(InPoolOpenJobs { room: 2_i64 });
+                pc = PcPool::PoolOpenJobs;
+                continue;
+            }
+            PcPool::PoolOpenJobs => {
+                let input = take_slot(&mut env.in_pool_open_jobs, "Pool.OpenJobs")?;
+                let this = crate::rs::src::pool::open_jobs(input.room).map_err(|e| wrap("Pool.OpenJobs", e.into()))?;
+                env.out_pool_open_jobs = Some(this.clone());
+                env.in_pool_new_gauge = Some(InPoolNewGauge {  });
+                pc = PcPool::PoolNewGauge;
+                continue;
+            }
+            PcPool::PoolNewGauge => {
+                let input = take_slot(&mut env.in_pool_new_gauge, "Pool.NewGauge")?;
+                let this = crate::rs::src::pool::new_gauge().map_err(|e| wrap("Pool.NewGauge", e.into()))?;
+                let slot_pool_open_jobs = take_slot(&mut env.out_pool_open_jobs, "Pool.OpenJobs")?;
+                env.in_pool_both = Some(InPoolBoth { value: types::Shared { jobs: slot_pool_open_jobs, gauge: this } });
+                pc = PcPool::PoolBoth;
+                continue;
+            }
+            PcPool::PoolBoth => {
+                let input = take_slot(&mut env.in_pool_both, "Pool.Both")?;
+                let this = input.value;
+                env.out_pool_both = Some(this.clone());
+                let a0_jobs = this.jobs.clone();
+                let a0_left = get(&env.out_pool_pool, "Pool.Pool")?.count.clone();
+                let a1_shared = this.clone();
+                let a1_done = 0_i64;
+                let a2_shared = this.clone();
+                let a2_done = 0_i64;
+                let a3_shared = this.clone();
+                let a3_done = 0_i64;
+                let this = std::thread::scope(|s| -> Result<_, Error> {
+                    let h0 = thread_builder().spawn_scoped(s, move || run_pool_fill(a0_jobs, a0_left).map_err(|e| wrap("Pool.Fill", e.into()))).expect("cannot spawn a thread");
+                    let h1 = thread_builder().spawn_scoped(s, move || run_pool_worker(a1_shared, a1_done).map_err(|e| wrap("Pool.A", e.into()))).expect("cannot spawn a thread");
+                    let h2 = thread_builder().spawn_scoped(s, move || run_pool_worker(a2_shared, a2_done).map_err(|e| wrap("Pool.B", e.into()))).expect("cannot spawn a thread");
+                    let h3 = thread_builder().spawn_scoped(s, move || run_pool_worker(a3_shared, a3_done).map_err(|e| wrap("Pool.C", e.into()))).expect("cannot spawn a thread");
+                    let r0 = h0.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+                    let r1 = h1.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+                    let r2 = h2.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+                    let r3 = h3.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+                    Ok(types::PoolBothJoined { A: r1, B: r2, C: r3 })
+                })?;
+                let slot_pool_both = take_slot(&mut env.out_pool_both, "Pool.Both")?;
+                env.in_pool_summary = Some(InPoolSummarySummary { done: types::List::from(vec![this.A, this.B, this.C]), gauge: slot_pool_both.gauge });
+                pc = PcPool::PoolSummary;
+                continue;
+            }
+            PcPool::PoolSummary => {
+                let input = take_slot(&mut env.in_pool_summary, "Pool.Summary")?;
+                let this = run_pool_summary(input.done, input.gauge).map_err(|e| wrap("Pool.Summary", e.into()))?;
+                return Ok(this);
+            }
+            _ => return Err(format!("Pool: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc Pool.Summary ----
+
+#[derive(Clone, Default)]
+struct EnvPoolSummary {
+    in_pool_summary_summary: Option<InPoolSummarySummary>,
+    out_pool_summary_summary: Option<types::PoolSummaryArgs>,
+    in_pool_summary_most: Option<InPoolSummaryMost>,
+    out_pool_summary_most: Option<i64>,
+    in_pool_summary_report: Option<InPoolSummaryReport>,
+    out_pool_summary_report: Option<types::Str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcPoolSummary {
+    PoolSummarySummary,
+    PoolSummaryMost,
+    PoolSummaryReport,
+}
+
+/// Runs proc Pool.Summary.
+///
+/// Says how many jobs each worker did, and the most done at once.
+pub fn run_pool_summary(done: types::List<i64>, gauge: types::Gauge) -> Result<types::Str, Error> {
+    let mut env = EnvPoolSummary::default();
+    env.in_pool_summary_summary = Some(InPoolSummarySummary { done: done, gauge: gauge });
+    let mut pc = PcPoolSummary::PoolSummarySummary;
+    loop {
+        match pc {
+            PcPoolSummary::PoolSummarySummary => {
+                let input = take_slot(&mut env.in_pool_summary_summary, "Pool.Summary.Summary")?;
+                let this = types::PoolSummaryArgs { done: input.done, gauge: input.gauge };
+                env.out_pool_summary_summary = Some(this.clone());
+                env.in_pool_summary_most = Some(InPoolSummaryMost { gauge: this.gauge });
+                pc = PcPoolSummary::PoolSummaryMost;
+                continue;
+            }
+            PcPoolSummary::PoolSummaryMost => {
+                let input = take_slot(&mut env.in_pool_summary_most, "Pool.Summary.Most")?;
+                let this = crate::rs::src::pool::most(&input.gauge).map_err(|e| wrap("Pool.Summary.Most", e.into()))?;
+                let slot_pool_summary_summary = take_slot(&mut env.out_pool_summary_summary, "Pool.Summary.Summary")?;
+                env.in_pool_summary_report = Some(InPoolSummaryReport { done: slot_pool_summary_summary.done, most: this });
+                pc = PcPoolSummary::PoolSummaryReport;
+                continue;
+            }
+            PcPoolSummary::PoolSummaryReport => {
+                let input = take_slot(&mut env.in_pool_summary_report, "Pool.Summary.Report")?;
+                let this = crate::rs::src::pool::report(input.done, input.most).map_err(|e| wrap("Pool.Summary.Report", e.into()))?;
+                return Ok(this);
+            }
+            _ => return Err(format!("Pool.Summary: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc Pool.Fill ----
+
+#[derive(Clone, Default)]
+struct EnvPoolFill {
+    in_pool_fill_fill: Option<InPoolFillFill>,
+    out_pool_fill_fill: Option<types::PoolFillArgs>,
+    in_pool_fill_close: Option<InPoolFillClose>,
+    out_pool_fill_close: Option<()>,
+    in_pool_fill_add: Option<InPoolFillAdd>,
+    out_pool_fill_add: Option<()>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcPoolFill {
+    PoolFillFill,
+    PoolFillClose,
+    PoolFillAdd,
+}
+
+/// Runs proc Pool.Fill.
+///
+/// Adds jobs left..1, waiting whenever the queue is full, then closes it.
+pub fn run_pool_fill(jobs: types::Jobs, left: i64) -> Result<(), Error> {
+    let mut env = EnvPoolFill::default();
+    env.in_pool_fill_fill = Some(InPoolFillFill { jobs: jobs, left: left });
+    let mut pc = PcPoolFill::PoolFillFill;
+    loop {
+        match pc {
+            PcPoolFill::PoolFillFill => {
+                let input = take_slot(&mut env.in_pool_fill_fill, "Pool.Fill.Fill")?;
+                let this = types::PoolFillArgs { jobs: input.jobs, left: input.left };
+                env.out_pool_fill_fill = Some(this.clone());
+                if (this.left.clone() == 0_i64) {
+                    env.in_pool_fill_close = Some(InPoolFillClose { jobs: this.jobs });
+                    pc = PcPoolFill::PoolFillClose;
+                    continue;
+                }
+                env.in_pool_fill_add = Some(InPoolFillAdd { jobs: this.jobs, job: this.left });
+                pc = PcPoolFill::PoolFillAdd;
+                continue;
+            }
+            PcPoolFill::PoolFillClose => {
+                let input = take_slot(&mut env.in_pool_fill_close, "Pool.Fill.Close")?;
+                let this = crate::rs::src::pool::close(&input.jobs).map_err(|e| wrap("Pool.Fill.Close", e.into()))?;
+                return Ok(this);
+            }
+            PcPoolFill::PoolFillAdd => {
+                let input = take_slot(&mut env.in_pool_fill_add, "Pool.Fill.Add")?;
+                let this = crate::rs::src::pool::add(&input.jobs, input.job).map_err(|e| wrap("Pool.Fill.Add", e.into()))?;
+                let slot_pool_fill_fill = take_slot(&mut env.out_pool_fill_fill, "Pool.Fill.Fill")?;
+                env.in_pool_fill_fill = Some(InPoolFillFill { jobs: slot_pool_fill_fill.jobs, left: (slot_pool_fill_fill.left - 1_i64) });
+                pc = PcPoolFill::PoolFillFill;
+                continue;
+            }
+            _ => return Err(format!("Pool.Fill: invalid state {pc:?}").into()),
+        }
+    }
+}
+
+// ---- proc Pool.Worker ----
+
+#[derive(Clone, Default)]
+struct EnvPoolWorker {
+    in_pool_worker_worker: Option<InPoolWorkerWorker>,
+    out_pool_worker_worker: Option<types::PoolWorkerArgs>,
+    in_pool_worker_take: Option<InPoolWorkerTake>,
+    out_pool_worker_take: Option<types::Next>,
+    in_pool_worker_job: Option<InPoolWorkerJob>,
+    out_pool_worker_job: Option<i64>,
+    in_pool_worker_id1: Option<InPoolWorkerId1>,
+    out_pool_worker_id1: Option<i64>,
+    in_pool_worker_start: Option<InPoolWorkerStart>,
+    out_pool_worker_start: Option<()>,
+    in_pool_worker_do: Option<InPoolWorkerDo>,
+    out_pool_worker_do: Option<()>,
+    in_pool_worker_stop: Option<InPoolWorkerStop>,
+    out_pool_worker_stop: Option<()>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PcPoolWorker {
+    PoolWorkerWorker,
+    PoolWorkerTake,
+    PoolWorkerJob,
+    PoolWorkerId1,
+    PoolWorkerStart,
+    PoolWorkerDo,
+    PoolWorkerStop,
+}
+
+/// Runs proc Pool.Worker.
+///
+/// Does jobs until the queue is closed and empty; gives how many it did.
+pub fn run_pool_worker(shared: types::Shared, done: i64) -> Result<i64, Error> {
+    let mut env = EnvPoolWorker::default();
+    env.in_pool_worker_worker = Some(InPoolWorkerWorker { shared: shared, done: done });
+    let mut pc = PcPoolWorker::PoolWorkerWorker;
+    loop {
+        match pc {
+            PcPoolWorker::PoolWorkerWorker => {
+                let input = take_slot(&mut env.in_pool_worker_worker, "Pool.Worker.Worker")?;
+                let this = types::PoolWorkerArgs { shared: input.shared, done: input.done };
+                env.out_pool_worker_worker = Some(this.clone());
+                env.in_pool_worker_take = Some(InPoolWorkerTake { jobs: this.shared.jobs });
+                pc = PcPoolWorker::PoolWorkerTake;
+                continue;
+            }
+            PcPoolWorker::PoolWorkerTake => {
+                let input = take_slot(&mut env.in_pool_worker_take, "Pool.Worker.Take")?;
+                let this = crate::rs::src::pool::take(&input.jobs).map_err(|e| wrap("Pool.Worker.Take", e.into()))?;
+                if matches!((&this), types::Next::Job(..)) {
+                    let b_n = (match (&this) { types::Next::Job(p) => p, _ => unreachable!() }).clone();
+                    env.in_pool_worker_job = Some(InPoolWorkerJob { value: b_n });
+                    pc = PcPoolWorker::PoolWorkerJob;
+                    continue;
+                }
+                if matches!((&this), types::Next::Empty) {
+                    let slot_pool_worker_worker = take_slot(&mut env.out_pool_worker_worker, "Pool.Worker.Worker")?;
+                    env.in_pool_worker_id1 = Some(InPoolWorkerId1 { value: slot_pool_worker_worker.done });
+                    pc = PcPoolWorker::PoolWorkerId1;
+                    continue;
+                }
+                return Err(format!("Pool.Worker.Take: no match arm for {:?}", this).into());
+            }
+            PcPoolWorker::PoolWorkerJob => {
+                let input = take_slot(&mut env.in_pool_worker_job, "Pool.Worker.Job")?;
+                let this = input.value;
+                env.out_pool_worker_job = Some(this.clone());
+                env.in_pool_worker_start = Some(InPoolWorkerStart { gauge: get(&env.out_pool_worker_worker, "Pool.Worker.Worker")?.shared.gauge.clone() });
+                pc = PcPoolWorker::PoolWorkerStart;
+                continue;
+            }
+            PcPoolWorker::PoolWorkerId1 => {
+                let input = take_slot(&mut env.in_pool_worker_id1, "Pool.Worker.id1")?;
+                let this = input.value;
+                return Ok(this);
+            }
+            PcPoolWorker::PoolWorkerStart => {
+                let input = take_slot(&mut env.in_pool_worker_start, "Pool.Worker.Start")?;
+                let this = crate::rs::src::pool::start(&input.gauge).map_err(|e| wrap("Pool.Worker.Start", e.into()))?;
+                let slot_pool_worker_job = take_slot(&mut env.out_pool_worker_job, "Pool.Worker.Job")?;
+                env.in_pool_worker_do = Some(InPoolWorkerDo { job: slot_pool_worker_job });
+                pc = PcPoolWorker::PoolWorkerDo;
+                continue;
+            }
+            PcPoolWorker::PoolWorkerDo => {
+                let input = take_slot(&mut env.in_pool_worker_do, "Pool.Worker.Do")?;
+                let this = crate::rs::src::pool::do_job(input.job).map_err(|e| wrap("Pool.Worker.Do", e.into()))?;
+                env.in_pool_worker_stop = Some(InPoolWorkerStop { gauge: get(&env.out_pool_worker_worker, "Pool.Worker.Worker")?.shared.gauge.clone() });
+                pc = PcPoolWorker::PoolWorkerStop;
+                continue;
+            }
+            PcPoolWorker::PoolWorkerStop => {
+                let input = take_slot(&mut env.in_pool_worker_stop, "Pool.Worker.Stop")?;
+                let this = crate::rs::src::pool::stop(&input.gauge).map_err(|e| wrap("Pool.Worker.Stop", e.into()))?;
+                let slot_pool_worker_worker = take_slot(&mut env.out_pool_worker_worker, "Pool.Worker.Worker")?;
+                env.in_pool_worker_worker = Some(InPoolWorkerWorker { shared: slot_pool_worker_worker.shared, done: (slot_pool_worker_worker.done + 1_i64) });
+                pc = PcPoolWorker::PoolWorkerWorker;
+                continue;
+            }
+            _ => return Err(format!("Pool.Worker: invalid state {pc:?}").into()),
+        }
+    }
+}
+
 // ---- proc Resolve ----
 
 #[derive(Debug, Clone, Default)]
@@ -1008,6 +1325,112 @@ struct InMainStart {
     b: types::Str,
 }
 
+/// Input of Pool.Pool.
+#[derive(Debug, Clone)]
+struct InPoolPool {
+    count: i64,
+}
+
+/// Input of Pool.OpenJobs.
+#[derive(Debug, Clone)]
+struct InPoolOpenJobs {
+    room: i64,
+}
+
+/// Input of Pool.NewGauge.
+#[derive(Debug, Clone)]
+struct InPoolNewGauge {
+}
+
+/// Input of Pool.Summary.Summary.
+#[derive(Clone)]
+struct InPoolSummarySummary {
+    done: types::List<i64>,
+    gauge: types::Gauge,
+}
+
+/// Input of Pool.Summary.Most.
+#[derive(Clone)]
+struct InPoolSummaryMost {
+    gauge: types::Gauge,
+}
+
+/// Input of Pool.Summary.Report.
+#[derive(Debug, Clone)]
+struct InPoolSummaryReport {
+    done: types::List<i64>,
+    most: i64,
+}
+
+/// Input of Pool.Fill.Fill.
+#[derive(Clone)]
+struct InPoolFillFill {
+    jobs: types::Jobs,
+    left: i64,
+}
+
+/// Input of Pool.Fill.Add.
+#[derive(Clone)]
+struct InPoolFillAdd {
+    jobs: types::Jobs,
+    job: i64,
+}
+
+/// Input of Pool.Fill.Close.
+#[derive(Clone)]
+struct InPoolFillClose {
+    jobs: types::Jobs,
+}
+
+/// Input of Pool.Worker.Worker.
+#[derive(Clone)]
+struct InPoolWorkerWorker {
+    shared: types::Shared,
+    done: i64,
+}
+
+/// Input of Pool.Worker.Take.
+#[derive(Clone)]
+struct InPoolWorkerTake {
+    jobs: types::Jobs,
+}
+
+/// Input of Pool.Worker.Start.
+#[derive(Clone)]
+struct InPoolWorkerStart {
+    gauge: types::Gauge,
+}
+
+/// Input of Pool.Worker.Do.
+#[derive(Debug, Clone)]
+struct InPoolWorkerDo {
+    job: i64,
+}
+
+/// Input of Pool.Worker.Stop.
+#[derive(Clone)]
+struct InPoolWorkerStop {
+    gauge: types::Gauge,
+}
+
+/// Input of Pool.Worker.Job.
+#[derive(Debug, Clone)]
+struct InPoolWorkerJob {
+    value: i64,
+}
+
+/// Input of Pool.Worker.id1.
+#[derive(Debug, Clone)]
+struct InPoolWorkerId1 {
+    value: i64,
+}
+
+/// Input of Pool.Both.
+#[derive(Clone)]
+struct InPoolBoth {
+    value: types::Shared,
+}
+
 /// Input of Resolve.Resolve.
 #[derive(Debug, Clone)]
 struct InResolveResolve {
@@ -1292,6 +1715,29 @@ pub struct OutcomeB {
     pub i: i64,
 }
 
+/// A typedef.
+#[derive(Clone)]
+pub struct Shared {
+    pub jobs: Jobs,
+    pub gauge: Gauge,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+        .field("jobs", &format_args!("<native>"))
+        .field("gauge", &format_args!("<native>"))
+        .finish()
+    }
+}
+
+/// A typedef.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    Empty,
+    Job(i64),
+}
+
 /// Maps: a scope of declared names, as a sema pass would keep one. Maps are
 /// values: `+` and `-` make new ones. A missing key fails the proc, so
 /// lookups are guarded with `in`.
@@ -1340,6 +1786,60 @@ pub struct BarArgs {
     pub b: Str,
 }
 
+/// The type of the parameters of Pool.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoolArgs {
+    pub count: i64,
+}
+
+/// The type of the parameters of Pool.Summary.
+#[derive(Clone)]
+pub struct PoolSummaryArgs {
+    pub done: List<i64>,
+    pub gauge: Gauge,
+}
+
+impl std::fmt::Debug for PoolSummaryArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolSummaryArgs")
+        .field("done", &self.done)
+        .field("gauge", &format_args!("<native>"))
+        .finish()
+    }
+}
+
+/// The type of the parameters of Pool.Fill.
+#[derive(Clone)]
+pub struct PoolFillArgs {
+    pub jobs: Jobs,
+    pub left: i64,
+}
+
+impl std::fmt::Debug for PoolFillArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolFillArgs")
+        .field("jobs", &format_args!("<native>"))
+        .field("left", &self.left)
+        .finish()
+    }
+}
+
+/// The type of the parameters of Pool.Worker.
+#[derive(Clone)]
+pub struct PoolWorkerArgs {
+    pub shared: Shared,
+    pub done: i64,
+}
+
+impl std::fmt::Debug for PoolWorkerArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolWorkerArgs")
+        .field("shared", &self.shared)
+        .field("done", &self.done)
+        .finish()
+    }
+}
+
 /// The type of the parameters of Resolve.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolveArgs {
@@ -1354,9 +1854,36 @@ pub struct ResolveDeclareOut {
     pub query: Str,
 }
 
+/// The type of the joined branches of Pool.Both's spawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoolBothJoined {
+    pub A: i64,
+    pub B: i64,
+    pub C: i64,
+}
+
 /// Maps: a scope of declared names, as a sema pass would keep one. Maps are
 /// values: `+` and `-` make new ones. A missing key fails the proc, so
 /// lookups are guarded with `in`.
 pub type Scope = Map<Str, ScopeValue>;
+
+/// Jobs waiting to be done. A Go channel is a handle as it is.
+pub type Jobs = crate::rs::src::pool::Jobs;
+// An error here means that Jobs's type isn't Clone + Send + Sync + 'static.
+// Generated code copies it by cloning it, and may use it on any thread.
+const _: () = {
+    const fn native<T: Clone + Send + Sync + 'static>() {}
+    native::<Jobs>()
+};
+
+/// How many workers are busy, and the most there have been. In Go it's in a
+/// package of its own, since the generated types import that package.
+pub type Gauge = crate::rs::src::pool::Gauge;
+// An error here means that Gauge's type isn't Clone + Send + Sync + 'static.
+// Generated code copies it by cloning it, and may use it on any thread.
+const _: () = {
+    const fn native<T: Clone + Send + Sync + 'static>() {}
+    native::<Gauge>()
+};
 
 

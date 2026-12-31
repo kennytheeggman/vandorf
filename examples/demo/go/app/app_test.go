@@ -30,6 +30,14 @@ func TestBar(t *testing.T) {
 	}
 }
 
+func TestPool(t *testing.T) {
+	// How the jobs are shared out varies, but none is lost or done twice.
+	got, err := RunPool(context.Background(), 9)
+	if err != nil || !strings.HasPrefix(got, "9 jobs: ") {
+		t.Fatalf("RunPool(9) = %q, %v; want 9 jobs", got, err)
+	}
+}
+
 func TestForEachEmpty(t *testing.T) {
 	got, err := RunForEach(context.Background(), 0)
 	if err != nil || got != 0 {

@@ -23,10 +23,12 @@ fn programs() -> Vec<(String, v::Program)> {
 
 /// The Go files the native types of a program name.
 fn sources(name: &str) -> v::Map<v::Str, v::Str> {
-    if name != "native" {
-        return v::Map::default();
-    }
-    [("../db/db.go", "package db\n\nimport \"database/sql\"\n"), ("../queue/queue.go", "package queue\n")].map(|(f, t)| (v::Str::from(f), v::Str::from(t))).into_iter().collect()
+    let files: &[(&str, &str)] = match name {
+        "native" => &[("../db/db.go", "package db\n\nimport \"database/sql\"\n"), ("../queue/queue.go", "package queue\n")],
+        "examples-demo" => &[("../go/app/pool.go", "package app\n"), ("../go/gauge/gauge.go", "package gauge\n")],
+        _ => &[],
+    };
+    files.iter().map(|(f, t)| (v::Str::from(*f), v::Str::from(*t))).collect()
 }
 
 /// Top-level procs' names, in source order.

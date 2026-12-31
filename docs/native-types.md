@@ -150,6 +150,9 @@ func Count(ctx context.Context, conn *sql.DB, table string) (int, error)
 A program sends numbers through a queue to two consumers and adds up what
 they got. Everything that decides what happens next is in the `.sys`.
 
+(`examples/demo/sys/pool.sys` is another to run: a pool of workers, with a Go
+type of its own.)
+
 `sys/queue.sys`:
 
 ```

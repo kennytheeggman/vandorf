@@ -222,6 +222,29 @@ pub struct OutcomeB {
     pub i: i64,
 }
 
+/// A typedef.
+#[derive(Clone)]
+pub struct Shared {
+    pub jobs: Jobs,
+    pub gauge: Gauge,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+        .field("jobs", &format_args!("<native>"))
+        .field("gauge", &format_args!("<native>"))
+        .finish()
+    }
+}
+
+/// A typedef.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    Empty,
+    Job(i64),
+}
+
 /// Maps: a scope of declared names, as a sema pass would keep one. Maps are
 /// values: `+` and `-` make new ones. A missing key fails the proc, so
 /// lookups are guarded with `in`.
@@ -270,6 +293,60 @@ pub struct BarArgs {
     pub b: Str,
 }
 
+/// The type of the parameters of Pool.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoolArgs {
+    pub count: i64,
+}
+
+/// The type of the parameters of Pool.Summary.
+#[derive(Clone)]
+pub struct PoolSummaryArgs {
+    pub done: List<i64>,
+    pub gauge: Gauge,
+}
+
+impl std::fmt::Debug for PoolSummaryArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolSummaryArgs")
+        .field("done", &self.done)
+        .field("gauge", &format_args!("<native>"))
+        .finish()
+    }
+}
+
+/// The type of the parameters of Pool.Fill.
+#[derive(Clone)]
+pub struct PoolFillArgs {
+    pub jobs: Jobs,
+    pub left: i64,
+}
+
+impl std::fmt::Debug for PoolFillArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolFillArgs")
+        .field("jobs", &format_args!("<native>"))
+        .field("left", &self.left)
+        .finish()
+    }
+}
+
+/// The type of the parameters of Pool.Worker.
+#[derive(Clone)]
+pub struct PoolWorkerArgs {
+    pub shared: Shared,
+    pub done: i64,
+}
+
+impl std::fmt::Debug for PoolWorkerArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolWorkerArgs")
+        .field("shared", &self.shared)
+        .field("done", &self.done)
+        .finish()
+    }
+}
+
 /// The type of the parameters of Resolve.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolveArgs {
@@ -284,8 +361,31 @@ pub struct ResolveDeclareOut {
     pub query: Str,
 }
 
+/// The type of the joined branches of Pool.Both's spawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoolBothJoined {
+    pub A: i64,
+    pub B: i64,
+    pub C: i64,
+}
+
 /// Maps: a scope of declared names, as a sema pass would keep one. Maps are
 /// values: `+` and `-` make new ones. A missing key fails the proc, so
 /// lookups are guarded with `in`.
 pub type Scope = Map<Str, ScopeValue>;
+
+/// Jobs waiting to be done. A Go channel is a handle as it is.
+///
+/// Stands in for Jobs, which names no Rust type. Write one, and add
+/// `rust: "file.rs:Name"` to its declaration.
+#[derive(Clone)]
+pub struct Jobs;
+
+/// How many workers are busy, and the most there have been. In Go it's in a
+/// package of its own, since the generated types import that package.
+///
+/// Stands in for Gauge, which names no Rust type. Write one, and add
+/// `rust: "file.rs:Name"` to its declaration.
+#[derive(Clone)]
+pub struct Gauge;
 

@@ -47,6 +47,7 @@ vcc check                        # check the project in vandorf.toml
 vcc build                        # generate Go and Rust, build both
 (cd go && go run ./cmd/calc 3)   # 115
 (cd rs && cargo run --bin calc -- 3)
+(cd go && go run ./cmd/pool 12)  # three workers sharing a queue (sys/pool.sys)
 ide                              # the IDE on http://127.0.0.1:8080
 ```
 
