@@ -1240,14 +1240,18 @@ pub fn unwrap_old_pins(r: ResOldPinList) -> Result<List<OldPin>, String> {
 }
 
 /// How a node is named in what grove says: HEAD by its branch (HEAD when
-/// it's detached), a pull request as #<number>, an idea by its id.
+/// it's detached), a pull request as #<number>, an idea by its name (or its id if it
+/// has none).
 pub fn node_label(f: Forest, id: Str) -> Result<Str, String> {
     Ok(if id.is_empty() {
         if f.main.is_empty() { s("HEAD") } else { f.main }
     } else if let Some(n) = pr_number(&id) {
         format!("#{n}").into()
     } else {
-        id
+        match f.ideas.iter().find(|i| i.id == id) {
+            Some(i) if !i.name.is_empty() => i.name.clone(),
+            _ => id,
+        }
     })
 }
 

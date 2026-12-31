@@ -1,21 +1,22 @@
-// An idea's life after branching: merging it into its top (HEAD, or the
-// pull request its line hangs from), rebasing ideas and pull requests onto
+// An idea's life after branching: merging it into its parent (HEAD, a pull
+// request or another idea), rebasing ideas and pull requests onto
 // their parents, discarding a whole subtree, and showing agents' status
 // (which the ACP bridge sets: acp.sys) as seen.
 // Merging and discarding are people's (WriteGate); agents rebase their own
 // idea (`grove rebase`).
-//   POST /api/ideas/merge {id}                  fast-forwards its top's branch to it, then restacks
+//   POST /api/ideas/merge {id}                  fast-forwards its parent's branch to it, then restacks
 //   POST /api/ideas/rebase {id}                 onto its parent's head (an idea's or a pull request's)
 //   POST /api/ideas/seen {id}                   a person has seen the idea's done or attention status
 //
 // An idea is based on its parent (an idea, a pull request or HEAD) when its
 // fork (the parent's commit it's built on) is the parent's head. Merging
-// needs the idea built on its top's head, so it's a fast-forward of the
-// top's branch (HEAD's, or the pull request's local branch, which then has
-// commits to push) and can't conflict; the top then moves on, so every
-// other idea on it is rebased onto its parent in turn, parents first. One
-// that's busy waits in the queue, and one that conflicts is left as it was
-// (follow.sys). A detached HEAD has no branch to merge into.
+// needs the idea built on its parent's head, so it's a fast-forward of the
+// parent's branch (HEAD's, an idea's, or the pull request's local branch,
+// which then has commits to push) and can't conflict; the parent then moves
+// on, so every other idea on it is rebased onto its parent in turn, parents
+// first. One that's busy waits in the queue, and one that conflicts is left
+// as it was (follow.sys). Nothing past the parent moves. A detached HEAD has
+// no branch to merge into, and a parent idea has to be idle (Idleness).
 
 // What an agent last said of its idea: state is working, waiting (on a
 // background job), attention or done. job_ended: for a done that followed
@@ -44,7 +45,8 @@ func ValidState(state: string): bool = "grove_leaf.rs:valid_state";
 // and the ideas that couldn't be rebased onto its new head, each with why.
 func MergedText(name: string, into: string, pr: bool, skipped: []string): string = "grove_leaf.rs:merged_text";
 // How a node is named in what grove says: HEAD by its branch (HEAD when
-// it's detached), a pull request as #<number>, an idea by its id.
+// it's detached), a pull request as #<number>, an idea by its name (or its id if it
+// has none).
 func NodeLabel(f: Forest, id: string): string = "prs_leaf.rs:node_label";
 // A viewed pull request's parent (its base's node), "" for HEAD.
 func PrParentOf(prs: []Pr, main: string, id: string): string = "prs_leaf.rs:pr_parent_of";
@@ -220,15 +222,17 @@ proc Retire(s: { repo: Repo, idea: Idea, dir: string }): Res<string> {
 	Grove.SetStatus -> SaveIdea(s = { repo = Retire.s.repo, idea = { ..Retire.s.idea, status = "merged", sections = FreshSections(xs = Retire.s.idea.sections) } });
 }
 
-// Merges an idea into its top (HEAD, or the pull request its line hangs
-// from): the top's branch fast-forwards to it in the top's worktree (it must
-// be built on the top's head, with nothing uncommitted), it's retired as
-// merged, its children become the top's, and every other idea on the top is
-// rebased onto its parent (Restack). A detached HEAD has no branch to merge
-// into. Gives what it did.
+// Merges an idea into its parent (HEAD, a pull request or another idea),
+// never past it: the parent's branch fast-forwards to it in the parent's
+// worktree (it must be built on the parent's head, with nothing
+// uncommitted), it's retired as merged, its children become the parent's,
+// and every other idea on the parent is rebased onto its own (Restack). A
+// detached HEAD has no branch to merge into, and a parent that's an idea
+// isn't moved unless it's idle (Idleness), as the queue wouldn't. Gives what
+// it did.
 proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 	MergeIdea switch {
-		(this.s.id == "" || IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "ideas are merged into HEAD or a pull request; a pull request is merged on GitHub (Merge PR, grove merge #<number>)"))),
+		(this.s.id == "" || IsPrId(id = this.s.id)) -> id(Err(GroveErr(msg = "ideas are merged into their parents; a pull request is merged on GitHub (Merge PR, grove merge #<number>)"))),
 		else -> LoadForest(repo = this.s.repo) as Before
 	};
 	Before switch {
@@ -239,7 +243,7 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 		Ok(i) -> id(i) as I,
 		Err(e) -> id(Err(e))
 	};
-	I -> id(TopOf(xs = UnwrapForest(r = Before).ideas, id = this.id)) as Into;
+	I -> id(this.parent) as Into;
 	Into switch {
 		(this == "" && UnwrapForest(r = Before).main == "") -> id(Err(GroveErr(msg = "HEAD is detached: there's no branch to merge " + NameOf(i = I) + " into"))),
 		else -> IdeaWorktree(s = MergeIdea.s)
@@ -268,9 +272,9 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 	};
 	Based switch {
 		Ok(_) -> IdeaWorktree(s = { repo = MergeIdea.s.repo, id = Into }) as Target,
-		Err(_) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-base", "--is-ancestor", UnwrapR2(r = Head), UnwrapR2(r = NodeHead)]) as InTop
+		Err(_) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-base", "--is-ancestor", UnwrapR2(r = Head), UnwrapR2(r = NodeHead)]) as InParent
 	};
-	InTop switch {
+	InParent switch {
 		Ok(_) -> id(Err(GroveErr(msg = NameOf(i = I) + " has nothing to merge: it's in " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + " already"))),
 		Err(_) -> Grove.Git(dir = MergeIdea.s.repo.top, args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", UnwrapR2(r = NodeHead), UnwrapR2(r = Head)]) as Test
 	};
@@ -287,12 +291,20 @@ proc MergeIdea(s: { repo: Repo, id: string }): Res<string> {
 		Ok(dir) -> Grove.Git(dir = dir, args = ["symbolic-ref", "--quiet", "HEAD"]) as Attached,
 		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": " + e.msg)))
 	};
-	// Detached by a rebase in progress, the top's worktree would take the
+	// Detached by a rebase in progress, the parent's worktree would take the
 	// commits without its branch.
 	Attached switch {
-		Ok(_) -> Grove.Git(dir = UnwrapR2(r = Target), args = ["merge", "--ff-only", "--quiet", "refs/heads/idea/" + MergeIdea.s.id]) as Merge,
+		Ok(_) -> switch {
+			(Into == "" || IsPrId(id = Into)) -> id("") as Free,
+			else -> Idleness(s = { repo = MergeIdea.s.repo, id = Into, dir = UnwrapR2(r = Target) })
+		},
 		Err(_) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": finish or abort the rebase in " + UnwrapR2(r = Target) + " first")))
 	};
+	Idleness switch {
+		(this != "") -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + " yet: that idea isn't idle (" + this + ")"))),
+		else -> id("") as Free
+	};
+	Free -> Grove.Git(dir = UnwrapR2(r = Target), args = ["merge", "--ff-only", "--quiet", "refs/heads/idea/" + MergeIdea.s.id]) as Merge;
 	Merge switch {
 		Ok(_) -> Retire(s = { repo = MergeIdea.s.repo, idea = I, dir = UnwrapR2(r = IdeaWorktree) }),
 		Err(e) -> id(Err(GroveErr(msg = "cannot merge " + NameOf(i = I) + " into " + NodeLabel(f = UnwrapForest(r = Before), id = Into) + ": " + e.msg)))
@@ -475,8 +487,8 @@ proc DiscardEach(s: { repo: Repo, xs: []Idea, i: int }): Res<string> {
 	Grove.SetStatus -> DiscardEach(s = { ..DiscardEach.s, i = DiscardEach.s.i + 1 }) as Next;
 }
 
-// Serves POST /api/ideas/merge {id}: merges the idea into its top, HEAD or
-// a pull request (MergeIdea). People only.
+// Serves POST /api/ideas/merge {id}: merges the idea into its parent
+// (MergeIdea). People only.
 proc MergeRoute(req: HttpRequest): HttpResponse {
 	MergeRoute -> GroveWrite(req = this.req);
 	GroveWrite switch {

@@ -83,7 +83,7 @@ it, and tell the user which idea has what.
 
 grove refuses these from an agent. Don't work around it with git or gh:
 
-- merging an idea or a pull request (`merge`);
+- merging an idea (into its parent) or a pull request (`merge`);
 - discarding an idea (`discard`), or unviewing a pull request in a way that
   discards the ideas on it (`unview --yes`).
 

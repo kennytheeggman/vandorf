@@ -228,7 +228,7 @@ top**.
   menu in the history view. It removes the branch, remaining worktree and sessions, and
   idea metadata. Delete any child ideas first. Git protects uncommitted
   changes in a remaining worktree.
-- **Merge** an idea into its top (see [Merging](#merging)).
+- **Merge** an idea into its parent (see [Merging](#merging)).
 - **Open a pull request** from an idea on HEAD or on a pull request (see
   [Opening one from an idea](#opening-one-from-an-idea)).
 - **Rename** any node: for HEAD and a pull request, only grove's name for
@@ -264,21 +264,27 @@ those the last refresh stored.
 
 An idea is **based** on its parent (HEAD, a pull request or an idea) when
 it's built on the parent's latest commit (its fork is the parent's head).
-Merging takes an idea that's on its top's head, so it's a fast-forward and
-can't conflict:
+An idea merges into its parent and nothing further: one on another idea
+merges into that idea, and HEAD doesn't move until that one is merged in
+its turn. Merging takes an idea that's on its parent's head, so it's a
+fast-forward and can't conflict:
 
-1. Its top's branch (HEAD's, or the pull request's local branch)
-   fast-forwards to the idea, in the top's worktree, so its files change
-   too; git refuses if that would overwrite changes there. A detached HEAD
-   has no branch, so its ideas can't be merged, and nor can a pull
-   request's while a rebase is in progress in its worktree. A pull
-   request's branch then has commits to push.
+1. Its parent's branch (HEAD's, an idea's, or the pull request's local
+   branch) fast-forwards to the idea, in the parent's worktree, so its
+   files change too; git refuses if that would overwrite changes there. A
+   detached HEAD has no branch, so its ideas can't be merged, and nor can a
+   pull request's or an idea's while a rebase is in progress in its
+   worktree. A parent that's an idea has to be
+   [idle](#following-heads-upstream) too: grove refuses while it has any
+   changes that aren't committed, or an agent's turn or background job
+   running there (`grove merge`, run outside grove, can't see agents). A
+   pull request's branch then has commits to push.
 2. The idea is **merged**: its worktree closes, its terminals stop, its
    branch stays. It leaves the map (the history button shows it), and its
-   top's tooltip lists it.
-3. Its children become its top's.
-4. Every other idea on its top is queued to be rebased onto its parent,
-   and the queue runs outwards, parents first, so the top's whole tree
+   parent's tooltip lists it.
+3. Its children become its parent's.
+4. Every other idea under its parent is queued to be rebased onto its own,
+   and the queue runs outwards, parents first, so the parent's whole tree
    comes onto its new head (see
    [Following HEAD's upstream](#following-heads-upstream)). An idea that
    isn't idle waits, and one that conflicts is left exactly as it was, in
@@ -289,9 +295,9 @@ can't conflict:
    it. An idea merged only partly that way replays just the commits its
    parent hasn't.
 
-An idea not on its top's head can't merge until it's rebased. Merging one
+An idea not on its parent's head can't merge until it's rebased. Merging one
 (the tree's **Merge** or `grove merge`) tests it first with `git
-merge-tree`, so a conflict with its top shows, naming the files, before
+merge-tree`, so a conflict with its parent shows, naming the files, before
 anything is attempted. To rebase one by hand, right-click it for **Rebase
 onto <parent>**, which undoes itself on a conflict. An agent in the idea
 can do it with `grove rebase`, which stops on a conflict for it to
@@ -337,7 +343,7 @@ level at a time. There are no checks on a timer: events put ideas in a
 **queue**, and the queue runs parents first.
 
 - **Queued by:** HEAD moving after a fetch; a merge grove made or saw (an
-  idea merged into its top, a pull request that went); a rebase that
+  idea merged into its parent, a pull request that went); a rebase that
   succeeded, which queues that idea's children; a finished `grove
   rebase --continue` (or **Rebase onto <parent>**), likewise; and an idea
   being restored. The queue lives in memory, so when grove starts, its
@@ -382,7 +388,7 @@ instead, and the rebase undone on a conflict.
   There are no labels: hover any node for its tooltip: its name, status,
   branch and head, and how its work stands with git; for a pull request
   `#42` and its title, author, head → base, checks, review and
-  mergeability; for HEAD and a pull request, which ideas were merged into it.
+  mergeability; and which ideas were merged into it.
   Click a node to show it: it and its line back to HEAD are highlighted,
   and the map pans only if the node is off screen. The map never turns.
   Double-clicking the map, or the target button, sees the whole map again.
@@ -534,7 +540,7 @@ What each node's menu has:
 | Rebase onto its parent | | yes | when behind |
 | Push, Pull | | yes | |
 | Open on GitHub | | yes | |
-| Merge | | Merge pull request (on GitHub) | into its top |
+| Merge | | Merge pull request (on GitHub) | into its parent |
 | Open pull request | | | on HEAD or a pull request |
 | Stop viewing (discarding its ideas) | | yes | |
 | Discard, Restore, Delete permanently | | | yes |
@@ -1024,7 +1030,7 @@ live in the running grove, so `list` and `current` ask it through
 - **push** and **pull** push this pull request's branch (with a lease
   after a rebase) and pull it (see [Merging one](#merging-one)).
 - **merge** `[#<number>|<idea>]` merges this node (or the one named): an
-  idea into its top, or a viewed pull request on GitHub, `--method
+  idea into its parent, or a viewed pull request on GitHub, `--method
   squash|merge|rebase` (the one last used by default), moving the pull
   requests stacked on it onto its base, then deleting its branch unless
   `--keep-branch` (or unless one of those couldn't be moved); one with
@@ -1113,7 +1119,7 @@ a grove idea: run `"$GROVE_BIN" help agents` before handing work out."
 
 ## Not yet
 
-Compare, merging into an idea rather than its top, and ship (#26);
+Compare, and ship (#26);
 restoring terminals after a restart, resume
 rules for agent CLIs, and idle stops (#27); terminals that keep running
 across a restart (#31); and the inbox (#29). Terminals die with grove for

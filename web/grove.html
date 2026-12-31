@@ -531,8 +531,8 @@ function isPr(i){ return !!i && i.kind === 'pr'; }
 function gitOf(i){ return i.branch || 'detached'; }
 /* A node's label: HEAD, #42, or an idea's name. */
 function labelOf(i){ return isHead(i) ? 'HEAD' : isPr(i) ? '#' + i.number : i.name; }
-/* What an idea merges into: its top, HEAD or a pull request. */
-function topOf(i){ return byId[i.top] || byId['']; }
+/* What an idea merges into: its parent, HEAD, a pull request or an idea. */
+function intoOf(i){ return byId[parentOf(i)] || byId['']; }
 function kids(){
   var k = {};
   ideas.forEach(function(i){ var p = parentOf(i); if (p !== null) (k[p] = k[p] || []).push(i); });
@@ -778,10 +778,10 @@ function tip(e, i){
   if (isPr(i)) name.appendChild(el('span', 't-num', '#' + i.number));
   name.appendChild(el('span', '', isPr(i) ? i.title : i.name));
   t.appendChild(name);
-  var st = stateOf(i), parent = byId[parentOf(i)], top = topOf(i), f = i.follow;
+  var st = stateOf(i), parent = byId[parentOf(i)], into = intoOf(i), f = i.follow;
   var onto = parent ? labelOf(parent) : 'its parent';
   var what = {
-    merged: 'Merged into ' + (top ? labelOf(top) : 'HEAD'),
+    merged: 'Merged into ' + (into ? labelOf(into) : 'HEAD'),
     gone: 'Discarded',
     conflict: f && f.state === 'pull' ? 'Needs a pull' : f && f.state === 'by hand' ? 'Needs a rebase by hand' : isHead(i) ? 'Not following its upstream' : i.rebasing ? 'Rebase stopped on a conflict' : 'Conflicts with ' + onto,
     'conflict quiet': f && f.state === 'pull' ? 'Needs a pull (seen)' : f && f.state === 'by hand' ? 'Needs a rebase by hand (seen)' : isHead(i) ? 'Not following its upstream (seen)' : i.rebasing ? 'Rebase stopped on a conflict (seen)' : 'Conflicts with ' + onto + ' (seen)',
@@ -816,12 +816,10 @@ function tip(e, i){
     row('mergeable', ({ MERGEABLE: 'yes', CONFLICTING: 'no: it conflicts with ' + i.base })[i.mergeable] || 'unknown');
     if (i.loose) t.appendChild(el('div', 't-msg', 'Its base, ' + i.base + ', is neither HEAD’s branch nor a viewed pull request’s' + (i.basePr ? ': #' + i.basePr + ' is open' : '') + '.'));
   }
-  if (isHead(i) || isPr(i)){
-    var merged = ideas.filter(function(x){ return x.kind === 'idea' && x.top === i.id && x.status === 'merged'; });
-    if (merged.length) t.appendChild(el('div', 't-msg', 'Merged: ' + merged.slice(0, 5).map(function(x){ return x.name; }).join(', ') + (merged.length > 5 ? ' and ' + (merged.length - 5) + ' more' : '')));
-  } else if (st !== 'merged' && st !== 'gone' && i.behind){
+  var merged = ideas.filter(function(x){ return x.kind === 'idea' && parentOf(x) === i.id && x.status === 'merged'; });
+  if (merged.length) t.appendChild(el('div', 't-msg', 'Merged: ' + merged.slice(0, 5).map(function(x){ return x.name; }).join(', ') + (merged.length > 5 ? ' and ' + (merged.length - 5) + ' more' : '')));
+  if (i.kind === 'idea' && st !== 'merged' && st !== 'gone' && i.behind)
     t.appendChild(el('div', 't-msg', 'Not on ' + (parent ? labelOf(parent) : 'its parent') + "'s latest commit."));
-  }
   t.appendChild(el('div', 't-git', gitOf(i) + (i.head ? ' · ' + i.head.slice(0, 8) : '')));
   t.style.display = 'block'; moveTip(e);
   requestAnimationFrame(function(){ t.classList.add('on'); });
@@ -1110,9 +1108,6 @@ function under(id){
   (function walk(x){ (k[x] || []).forEach(function(c){ if (c.status === 'active') out.push(c); walk(c.id); }); })(id);
   return out;
 }
-/* Whether an idea and its ancestors are each on their parent's latest
-   commit, so it's on its top's head and can merge. */
-function based(i){ for (var p = i; p && p.kind === 'idea'; p = byId[parentOf(p)]) if (p.behind) return false; return true; }
 function ideaNames(xs){ return xs.map(function(x){ return '“' + x.name + '”'; }).join(', '); }
 async function discard(i){
   var gone = [i].concat(under(i.id)), names = ideaNames(gone);
@@ -1127,16 +1122,16 @@ async function discard(i){
   }).catch(function(e){ toast(e.message); });
 }
 async function merge(i){
-  var top = topOf(i), into = labelOf(top), children = kids()[i.id] || [];
-  var detail = top.branch + ' will move forward to “' + i.name +
+  var to = intoOf(i), into = labelOf(to), children = kids()[i.id] || [];
+  var detail = (to.kind === 'idea' ? '“' + into + '”' : to.branch) + ' will move forward to “' + i.name +
     '”, closing its worktree and stopping its sessions. ';
   if (children.length) detail += 'Move ' + ideaNames(children) + ' under ' + into + '. ';
   detail += 'Rebase the other active ideas on ' + into + ' onto it.';
-  if (isPr(top)) detail += ' Then push ' + into + ' to update the pull request.';
+  if (isPr(to)) detail += ' Then push ' + into + ' to update the pull request.';
   if (!await ask('Merge into ' + into + '?', detail, 'Merge', true)) return;
   api('/api/ideas/merge', { id: i.id }).then(function(j){
     var v = viewOf(i.id); if (v){ v.dirty = false; drop(v); }
-    if (cur === i.id) show(top.id);
+    if (cur === i.id) show(to.id);
     toast(j.summary, 'merge');
     return refresh();
   }).catch(function(e){ toast(e.message); });
@@ -1186,12 +1181,13 @@ function menu(x, y, i){
     pop(); return;
   }
   if (i.status === 'active'){
-    var top = topOf(i);
+    var into = intoOf(i);
     m.appendChild(el('hr'));
-    if (i.behind && !i.rebasing) add('Rebase onto ' + labelOf(byId[parentOf(i)] || top), function(){ rebase(i); });
-    if (isHead(top) && !top.branch) add('Merge (HEAD is detached)', null, 'off');
-    else if (based(i)) add('Merge into ' + labelOf(top) + '…', function(){ merge(i); });
-    else add('Merge into ' + labelOf(top) + ' (rebase first)', null, 'off');
+    if (i.behind && !i.rebasing) add('Rebase onto ' + labelOf(into), function(){ rebase(i); });
+    if (isHead(into) && !into.branch) add('Merge (HEAD is detached)', null, 'off');
+    else if (into.status !== 'active') add('Merge into ' + labelOf(into) + ' (it’s ' + into.status + ')', null, 'off');
+    else if (!i.behind) add('Merge into ' + labelOf(into) + '…', function(){ merge(i); });
+    else add('Merge into ' + labelOf(into) + ' (rebase first)', null, 'off');
     var p = byId[parentOf(i)];
     if (p && (isHead(p) || isPr(p))){
       if (prs.on) add('Open pull request…', function(){ openPr(i); });
@@ -1261,7 +1257,7 @@ function makeView(id){
   $('views').appendChild(v.el);
   views.push(v);
   if (!i || !i.worktree){
-    var merged = i && i.status === 'merged', into = i && topOf(i);
+    var merged = i && i.status === 'merged', into = i && intoOf(i);
     var b = el('div', 'blank', !i ? 'No such idea.' : isPr(i) ? '#' + i.number + '’s branch isn’t checked out anywhere.' : merged ? 'This idea is merged into ' + (into ? labelOf(into) : 'HEAD') + '. Its branch ' + i.branch + ' is kept.' : 'This idea is discarded: its worktree was removed, its branch ' + i.branch + ' kept.');
     if (i && i.kind === 'idea' && !merged){ var r = el('button', 'outline', 'Restore it'); r.onclick = function(){ restore(i); }; b.appendChild(el('br')); b.appendChild(r); }
     v.el.appendChild(b); v.gone = true;

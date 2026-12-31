@@ -1090,12 +1090,13 @@ what a command did, or its error, as JSON on stdout.
                              rebases this idea (or pull request) onto its
                              parent's head. On a conflict it stops for you
                              to resolve it; then git add the files and grove
-                             rebase --continue. An idea must be on its top's
-                             head to be merged.
+                             rebase --continue. An idea must be on its
+                             parent's head to be merged.
   discard <idea>             discards an idea and the ideas on it
   merge [#<number>|<idea>] [--method squash|merge|rebase] [--keep-branch]
-        [--ignore-checks]    merges an idea into its top (HEAD or a pull
-                             request), or a viewed pull request on GitHub:
+        [--ignore-checks]    merges an idea into its parent (HEAD, a pull
+                             request or an idea; one that's an idea must be
+                             idle), or a viewed pull request on GitHub:
                              by --method (the one last used by default),
                              deleting its branch unless --keep-branch; one
                              with failing checks needs --ignore-checks
