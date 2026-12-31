@@ -2,8 +2,9 @@
 //! the procs' state machines, after src/codegen/go.rs.
 
 use super::gen_leaf::{
-    RAW_REQUEST, RAW_RESPONSE, base_of, find_top, get, gname, join_path, live_after, member_of,
-    quote, raw_shape, read_nodes, refs_of, render_lines, rs_impl, show_shape, show_type, ty_boxed,
+    RAW_REQUEST, RAW_RESPONSE, base_of, checked_div, find_top, get, gname, join_path, live_after,
+    member_of, quote, raw_shape, read_nodes, refs_of, render_lines, rs_impl, show_shape, show_type,
+    ty_boxed,
 };
 use crate::vcc::types::*;
 
@@ -436,15 +437,15 @@ fn fails(e: &Expr) -> bool {
         Expr::Unary(x) => fails(&x.e),
         Expr::Field(x) => fails(&x.e),
         Expr::Query(x) => fails(&x.e),
-        Expr::Binary(x) => fails(&x.l) || fails(&x.r),
+        Expr::Binary(x) => checked_div(e.clone()).unwrap() || fails(&x.l) || fails(&x.r),
         Expr::In(x) => fails(&x.key) || fails(&x.map),
         Expr::Merge(x) => fails(&x.l) || fails(&x.r),
         Expr::Remove(x) => fails(&x.m) || fails(&x.keys),
     }
 }
 
-/// Whether evaluating e can fail (it calls a func or indexes), so it needs
-/// statements of its own before the expression using it.
+/// Whether evaluating e can fail (it calls a func, indexes, or divides by what
+/// may be zero), so it needs statements of its own before the expression using it.
 pub fn can_fail(e: Expr) -> Result<bool, String> {
     Ok(fails(&e))
 }
@@ -458,7 +459,7 @@ pub fn in_map_e(e: Expr) -> Result<Expr, String> {
 
 /// Writes the statements evaluating a call that can fail: `t, err := call`
 /// and its error check; `if t {` (or `if !t {`) for a short-circuit; mapGet
-/// or sliceGet into t.
+/// or sliceGet into t; intDiv or intRem into t.
 pub fn go_call_lines(t: Str, call: Str, qual: Str) -> Result<List<Str>, String> {
     Ok(lines(vec![
         format!("{t}, err := {call}"),
@@ -491,6 +492,11 @@ pub fn go_index_lines(t: Str, x: Str, k: Str, map: bool, proc: Str) -> Result<Li
         ),
         "}".into(),
     ]))
+}
+
+pub fn go_div_lines(t: Str, op: Str, l: Str, r: Str, proc: Str) -> Result<List<Str>, String> {
+    let div = if &*op == "/" { "intDiv" } else { "intRem" };
+    go_call_lines(t, format!("{div}({l}, {r})").into(), proc)
 }
 
 /// Writes a field selection, `(x).F`, dereferenced if F is boxed.
@@ -1225,6 +1231,27 @@ func sliceGet[E any](xs []E, i int) (E, error) {
 		return zero, fmt.Errorf("index %d out of range [0, %d)", i, len(xs))
 	}
 	return xs[i], nil
+}
+
+// intDiv divides a by b, failing if b is zero, or if the result is over the
+// largest int: the smallest one by -1, which / would wrap.
+func intDiv(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d / 0", a)
+	}
+	if b == -1 && a < 0 && -a < 0 {
+		return 0, fmt.Errorf("division overflows: %d / %d", a, b)
+	}
+	return a / b, nil
+}
+
+// intRem is the remainder of a by b, failing if b is zero. The smallest int's
+// by -1 is 0.
+func intRem(a, b int) (int, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("division by zero: %d %% 0", a)
+	}
+	return a % b, nil
 }
 
 func mapHas[K comparable, V any](m map[K]V, k K) bool {

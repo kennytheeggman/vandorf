@@ -1,0 +1,99 @@
+// Dividing ints by zero fails the proc, wherever the expression is, and
+// whether or not the divisor is known. So does the smallest int by -1, whose
+// remainder is 0. tests/run.rs runs these.
+type Q = { q: int, all: []int };
+type V = enum { None, Some(int) };
+
+// Not implemented: calling it fails.
+func Stub(n: int): int;
+
+proc Div(a: int, b: int): int { Div -> id(this.a / this.b); }
+proc Rem(a: int, b: int): int { Rem -> id(this.a % this.b); }
+
+// Both sides constant, which Rust and Go would refuse to compile inline.
+proc DivLit(): int { DivLit -> id(1 / 0); }
+proc RemLit(): int { RemLit -> id(1 % 0); }
+proc DivByLit(a: int): int { DivByLit -> id(this.a / 0); }
+proc DivByZeroExpr(): int { DivByZeroExpr -> id(1 / (2 - 2)); }
+
+// The smallest int, which can't be written as one literal, by -1.
+proc MinDivLit(): int { MinDivLit -> id((-9223372036854775807 - 1) / -1); }
+proc MinRemLit(): int { MinRemLit -> id((-9223372036854775807 - 1) % -1); }
+proc DivByMinusOne(a: int): int { DivByMinusOne -> id(this.a / -1); }
+proc RemByMinusOne(a: int): int { RemByMinusOne -> id(this.a % -1); }
+
+// These can't fail, so they need no check.
+proc ByLits(a: int): int { ByLits -> id(this.a / 2 + this.a % 3); }
+proc Floats(a: float, b: float): bool { Floats -> id(this.a / this.b > 1000.0 && this.a / 0 > 1000.0); }
+
+proc Twice(a: int, b: int, c: int): int { Twice -> id(this.a / this.b / this.c + -(this.a % this.c)); }
+
+proc Cond(a: int, b: int): string {
+	Cond switch {
+		(this.a / this.b > 1) -> id("big"),
+		else -> id("small")
+	};
+}
+
+// The arm before the division is taken first.
+proc LaterCond(a: int, b: int): string {
+	LaterCond switch {
+		(this.b == 0) -> id("zero"),
+		(this.a % this.b == 0) -> id("divides"),
+		else -> id("doesn't")
+	};
+}
+
+proc NestedCond(v: V, b: int): string {
+	NestedCond -> id(this.v) as W;
+	W switch {
+		Some(n) -> switch {
+			(n / NestedCond.b > 1) -> id("big"),
+			else -> id("small")
+		},
+		None() -> id("none")
+	};
+}
+
+// The right side only runs when the left doesn't settle it.
+proc And(a: int, b: int): bool { And -> id(this.b != 0 && this.a / this.b > 1); }
+proc Or(a: int, b: int): bool { Or -> id(this.b == 0 || this.a % this.b == 0); }
+proc AndRuns(a: int, b: int): bool { AndRuns -> id(this.b == 0 && this.a / this.b > 1); }
+proc OrRuns(a: int, b: int): bool { OrRuns -> id(this.b != 0 || this.a % this.b == 0); }
+proc AndLeft(a: int, b: int): bool { AndLeft -> id(this.a / this.b > 1 && this.b != 0); }
+proc AndNested(a: int, b: int): bool { AndNested -> id(this.a > 0 && (this.b == 0 || this.a / this.b > 1)); }
+
+proc InStruct(a: int, b: int): Q { InStruct -> id({ q = this.a / this.b, all = [] }); }
+proc InArray(a: int, b: int): []int { InArray -> id([1, this.a / this.b]); }
+proc InMap(a: int, b: int): map[int]int { InMap -> id([1: 2, this.a / this.b: 3]); }
+proc InVariant(a: int, b: int): V { InVariant -> id(Some(this.a / this.b)); }
+proc InIndex(xs: []int, b: int): int { InIndex -> id(this.xs[1 / this.b]); }
+proc InUpdate(q: Q, b: int): Q { InUpdate -> id({ ..this.q, q = this.q.q % this.b }); }
+
+// The argument fails, not the func.
+proc Arg(a: int, b: int): int { Arg -> Stub(n = this.a / this.b); }
+proc CallArg(a: int, b: int): int { CallArg -> id(Stub(n = this.a / this.b)); }
+
+proc Each(xs: []int, b: int): int {
+	Each for each (this.xs + [4 / this.b]) -> id(this) as N;
+	N collect each (N) -> id(this.len);
+}
+proc EachBody(xs: []int, n: int): int {
+	EachBody for each (this.xs) -> id(EachBody.n / (this - 8)) as N;
+	N collect each (N) -> id(this[0]);
+}
+
+proc SpawnArg(a: int, b: int): int {
+	SpawnArg -> spawn { Div(a = this.a / this.b, b = 1), Rem(a = 1, b = 1) } join Twice(a = this.Div, b = 1, c = 1);
+}
+// The argument is the proc's own, so it fails even with nothing waiting for
+// the branch.
+proc DetachArg(a: int, b: int): int {
+	DetachArg -> spawn { detach Div(a = this.a % this.b, b = 1) } join Div(a = 1, b = 1) as D;
+}
+proc SpawnBranch(a: int, b: int): int {
+	SpawnBranch -> spawn { Div(a = this.a, b = this.b), Rem(a = 1, b = 1) } join Twice(a = this.Div, b = 1, c = 1);
+}
+
+// Fails inside a proc it calls.
+proc Outer(a: int, b: int): int { Outer -> Div(a = this.a, b = this.b); }

@@ -78,8 +78,8 @@ func GoFatal(g: GGen, msg: string): GGen = "go_leaf.rs:go_fatal";
 func GoRef(g: GGen, r: Ref): string = "go_leaf.rs:go_ref";
 func GoFloat(f: float): string = "go_leaf.rs:go_float";
 func GoBoxIf(b: bool, s: string): string = "go_leaf.rs:go_box_if";
-// Whether evaluating e can fail (it calls a func or indexes), so it needs
-// statements of its own before the expression using it.
+// Whether evaluating e can fail (it calls a func, indexes, or divides by what
+// may be zero), so it needs statements of its own before the expression using it.
 func CanFail(e: Expr): bool = "go_leaf.rs:can_fail";
 func InMapE(e: Expr): Expr = "go_leaf.rs:in_map_e";
 func GoInType(nodes: []NodeDecl, n: int): string = "go_leaf.rs:go_in_type";
@@ -270,18 +270,19 @@ proc GFields(s: { g: GGen, fs: []ExprMember, want: Type, i: int, acc: []string }
 
 // Writes the statements evaluating a call that can fail: `t, err := call`
 // and its error check; `if t {` (or `if !t {`) for a short-circuit; mapGet
-// or sliceGet into t.
+// or sliceGet into t; intDiv or intRem into t.
 func GoCallLines(t: string, call: string, qual: string): []string = "go_leaf.rs:go_call_lines";
 func GoShortIf(op: string, t: string): string = "go_leaf.rs:go_short_if";
 func GoIndexLines(t: string, x: string, k: string, map: bool, proc: string): []string = "go_leaf.rs:go_index_lines";
+func GoDivLines(t: string, op: string, l: string, r: string, proc: string): []string = "go_leaf.rs:go_div_lines";
 // Writes a field selection, `(x).F`, dereferenced if F is boxed.
 func GoSelect(x: string, name: string, boxed: bool): string = "go_leaf.rs:go_select";
 
 // Writes an expression that has its own type (not a struct, array, map or
 // variant literal), at that type: primitives, operators (&& and ||
 // short-circuiting through statements), calls of funcs, indexes that fail on
-// a missing key, field selections, `in`, .len/.keys/.values, joins and
-// removals.
+// a missing key, int divisions that fail on zero, field selections, `in`,
+// .len/.keys/.values, joins and removals.
 proc GOwn(s: { g: GGen, e: Expr }): GEmit {
 	GOwn -> id(this.s.e) as E;
 	E switch {
@@ -316,7 +317,10 @@ proc GOwn(s: { g: GGen, e: Expr }): GEmit {
 	SL -> GOwn(s = { g = GW(g = { ..this.g, temps = this.g.temps + 1 }, ls = ["v" + Itoa(i = this.g.temps + 1) + " := " + this.s, GoShortIf(op = BinaryOpE(e = GOwn.s.e), t = "v" + Itoa(i = this.g.temps + 1))]), e = BinaryRE(e = GOwn.s.e) }) as SR;
 	SR -> id({ g = GW(g = this.g, ls = ["v" + Itoa(i = SL.g.temps + 1) + " = " + this.s, "}"]), s = "v" + Itoa(i = SL.g.temps + 1) });
 	BL -> GOwn(s = { g = this.g, e = BinaryRE(e = GOwn.s.e) }) as BR;
-	BR -> id({ g = this.g, s = "(" + BL.s + " " + BinaryOpE(e = GOwn.s.e) + " " + this.s + ")" });
+	BR switch {
+		(CheckedDiv(e = GOwn.s.e)) -> id({ g = GW(g = { ..this.g, temps = this.g.temps + 1 }, ls = GoDivLines(t = "v" + Itoa(i = this.g.temps + 1), op = BinaryOpE(e = GOwn.s.e), l = BL.s, r = this.s, proc = GOwn.s.g.proc_name)), s = "v" + Itoa(i = this.g.temps + 1) }),
+		else -> id({ g = this.g, s = "(" + BL.s + " " + BinaryOpE(e = GOwn.s.e) + " " + this.s + ")" })
+	};
 	// A callee error is reported once the whole program is written.
 	Callee switch {
 		(IsSomeS(m = this.err)) -> GArgs(s = { g = GoFailed(g = this.g, msg = UnwrapS(m = this.err)), args = CallOfE(e = GOwn.s.e).args, i = 0, acc = [] }) as Args,
