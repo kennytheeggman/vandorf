@@ -1,0 +1,143 @@
+// A native value in every place one can go.
+
+// A connection: a handle, so copies share it.
+type Conn = go: "../db/db.go:*sql.DB", rust: "db.rs:Conn";
+type Queue = go: "../queue/queue.go:chan int", rust: "../native/queue.rs:Queue";
+// The same type in each language as Conn, but another type here.
+type Replica = go: "../db/db.go:*sql.DB", rust: "db.rs:Conn";
+type Table = go: "../db/db.go:map[string]*sql.DB", rust: "db.rs:Table";
+// Another name for a native type.
+type Db = Conn;
+type Conns = []Conn;
+type Named = map[string]Conn;
+type Work = { queue: Queue, db: Db, left: int };
+type Got = enum { Closed, Opened(Conn), Many({ conns: Conns, n: int }) };
+// Recursive, holding native values.
+type Tree = enum { Leaf(Conn), Node({ name: string, kids: []Tree, only: MaybeTree }) };
+type MaybeTree = enum { None, Some(Tree) };
+type R<T> = { x: T, pos: int };
+// Holds none, so it's as it always was.
+type Plain = { n: int, xs: []int };
+
+func Open(path: string): Conn = go: "../db/db.go:Open", rust: "db.rs:open";
+func Count(conn: Conn, table: string): int = go: "../db/db.go:Count", rust: "db.rs:count";
+func Move(from: Conn, to: Conn) = go: "../db/db.go:Move", rust: "db.rs:move_all";
+func Make(size: int): Queue = go: "../queue/queue.go:Make", rust: "../native/queue.rs:make";
+func Send(queue: Queue, item: int) = go: "../queue/queue.go:Send", rust: "../native/queue.rs:send";
+func All(conns: Conns): int = go: "../db/db.go:All", rust: "db.rs:all";
+func Stub(conn: Conn, work: Work): Db;
+
+// In a node's output, a struct, its update, an array, a map and an enum.
+proc Places(path: string): int {
+	Places -> Open(path = this.path);
+	Open -> Make(size = 4);
+	Make -> id({ queue = this, db = Open, left = 3 }) as W;
+	W -> id({ ..this, left = this.left - 1 }) as Less;
+	Less -> Gather(work = this, more = [Open, this.db] + [Open], named = ["a": Open]);
+}
+
+proc Gather(work: Work, more: []Conn, named: Named): int {
+	Gather -> Pick(got = Many({ conns = this.more + this.named.values, n = this.more.len }), spare = this.named["a"]);
+	Pick -> Count(conn = this, table = "t");
+	Count -> Send(queue = Gather.work.queue, item = this);
+	Send -> Move(from = Pick, to = Gather.more[0]);
+	Move -> id(Count + All(conns = Gather.more) + Gather.named.len);
+}
+
+// Bound by a pattern, and returned.
+proc Pick(got: Got, spare: Conn): Conn {
+	Pick -> id(this.got) as G;
+	G switch {
+		Opened(c) -> id(c),
+		Many({ conns = cs, n = _ }) -> switch {
+			(cs.len > 0) -> id(cs[0]),
+			else -> id(Pick.spare)
+		},
+		Closed() -> id(Pick.spare)
+	};
+}
+
+// In a for each and what it collects, a spawn, a detach and its join.
+proc Fan(conns: []Conn, queue: Queue): int {
+	Fan for each (this.conns) -> Count(conn = this, table = "t");
+	Count collect each (Count) -> Total(xs = this);
+	proc Total(xs: []int): int { Total -> id(this.xs.len); };
+	Total -> spawn {
+		Send(queue = Fan.queue, item = this),
+		Open(path = "a") as A,
+		detach Send(queue = Fan.queue, item = 0) as Late,
+		Pick(got = Opened(Fan.conns[0]), spare = Fan.conns[0])
+	} join Both(a = this.A, b = this.Pick);
+	proc Both(a: Conn, b: Conn): int { Both -> Count(conn = this.a, table = "u"); };
+}
+
+// Through a generic, a recursive type and a proc's own result.
+proc Wrap(conn: Conn): R<Conn> {
+	proc Hold(tree: Tree, conn: Conn): R<Conn> { Hold -> id({ x = this.conn, pos = 0 }); };
+	Wrap -> Hold(tree = Node({ name = "root", kids = [Leaf(this.conn)], only = Some(Leaf(this.conn)) }), conn = this.conn);
+}
+
+// To a stub, a second type and a table; and a shape without a name.
+proc Rest(work: Work, replica: Replica, table: Table): { conn: Conn, replica: Replica } {
+	Rest -> Stub(conn = this.work.db, work = this.work);
+	Stub -> id({ conn = this, replica = Rest.replica });
+}
+
+proc Hi(name: string): Plain {
+	Hi -> id({ n = this.name.len, xs = [1] });
+}
+
+---
+#7 edge #0: call #3(size:int=4) @1642..1646 text="size = 4"
+#7 edge #3: call #9(value:{ queue: Queue, db: Conn, left: int }={queue=this:Queue@1680..1684,db=#0:Conn@1691..1695,left=3}) @1667..1669 text="{ queue = this, db = Open, left = 3 }"
+#7 edge #8: call #0(path:string=this.path:string@1621..1630) @1609..1613 text="path = this.path"
+#7 edge #9: call #10(value:{ queue: Queue, db: Conn, left: int }={queue=this.queue:Queue@1728..1732,db=this.db:Conn@1728..1732,left=(this.left:int@1741..1750 - 1 :int)}) @1721..1723 text="{ ..this, left = this.left - 1 }"
+#7 edge #10: call #11(work:Work=this:{ queue: Queue, db: Conn, left: int }@1790..1794, more:[]Conn=([#0:Conn@1804..1808,this.db:Conn@1810..1817] ++ [#0:Conn@1822..1826])@[]Conn, named:Named=["a":#0:Conn@1843..1847]) @1776..1782 text="work = this, more = [Open, this.db] + [Open], named = [\"a\": Open]"
+#7 spawned={}
+#7 region 0: parent=-1 entry=8 elem=void nodes=[8, 0, 3, 9, 10, 11] sink=-1
+#7 region_of={0: 0, 3: 0, 8: 0, 9: 0, 10: 0, 11: 0} opens={}
+#11 edge #1: call #4(queue:Queue=#12.work.queue:Queue@2094..2111, item:int=this:int@2120..2124) @2081..2085 text="queue = Gather.work.queue, item = this"
+#11 edge #2: call #13(value:int=((#1:int@2188..2193 + call #5(conns:Conns=#12.more:[]Conn@2208..2219) @2196..2199 text="" :int) + #12.named:Named@2223..2239.len@Named :int)) @2185..2187 text="Count + All(conns = Gather.more) + Gather.named.len"
+#11 edge #4: call #2(from:Conn=#14:Conn@2148..2152, to:Conn=#12.more:[]Conn@2159..2170[0]@[]Conn) @2136..2140 text="from = Pick, to = Gather.more[0]"
+#11 edge #12: call #14(got:Got=Many({conns=(this.more:[]Conn@1950..1959 ++ this.named:Named@1962..1979.values@Named)@Conns,n=this.more:[]Conn@1985..1998.len@[]Conn}), spare:Conn=this.named:Named@2011..2021["a"]@Named) @1924..1928 text="got = Many({ conns = this.more + this.named.values, n = this.more.len }), spare = this.named[\"a\"]"
+#11 edge #14: call #1(conn:Conn=this:Conn@2051..2055, table:string="t") @2038..2043 text="conn = this, table = \"t\""
+#11 spawned={}
+#11 region 0: parent=-1 entry=12 elem=void nodes=[12, 14, 1, 4, 2, 13] sink=-1
+#11 region_of={1: 0, 2: 0, 4: 0, 12: 0, 13: 0, 14: 0} opens={}
+#14 edge #15: call #16(value:Got=this.got:Got@2335..2343) @2332..2334 text="this.got"
+#14 edge #16: switch [Opened(c)] Opened($c:Conn):Got -> call #17(value:Conn=$c:Conn@2381..2382) @2378..2380 text="c"; [Many({ conns = cs, n = _ })] Many({conns=$cs:Conns,n=_:int}:{ conns: Conns, n: int }):Got -> switch { [(cs.len > 0)] (($cs:Conns@2431..2437.len@Conns > 0 :int)) -> call #18(value:Conn=$cs:Conns@2449..2451[0]@Conns) @2446..2448 text="cs[0]"; [else] else -> call #19(value:Conn=#15.spare:Conn@2471..2481) @2468..2470 text="Pick.spare" }; [Closed()] Closed():Got -> call #20(value:Conn=#15.spare:Conn@2505..2515) @2502..2504 text="Pick.spare"
+#14 spawned={}
+#14 region 0: parent=-1 entry=15 elem=void nodes=[15, 16, 17, 18, 19, 20] sink=-1
+#14 region_of={15: 0, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0} opens={}
+#21 edge #1: collect -> call #23(xs:[]int=this:[]int@2745..2749) @2734..2739 text="xs = this"
+#21 edge #22: for each this.conns:[]Conn@2655..2665 :Conn -> call #1(conn:Conn=this:Conn@2683..2687, table:string="t") @2670..2675 text="conn = this, table = \"t\""
+#21 edge #23: spawn { call #4(queue:Queue=#22.queue:Queue@2844..2853, item:int=this:int@2862..2866) @2831..2835 text="queue = Fan.queue, item = this", call #28(path:string="a") @2871..2875 text="path = \"a\"", detach call #29(queue:Queue=#22.queue:Queue@2916..2925, item:int=0) @2903..2907 text="queue = Fan.queue, item = 0", call #14(got:Got=Opened(#22.conns:[]Conn@2966..2975[0]@[]Conn), spare:Conn=#22.conns:[]Conn@2989..2998[0]@[]Conn) @2948..2952 text="got = Opened(Fan.conns[0]), spare = Fan.conns[0]" } join :{ A: Conn, Pick: Conn } -> call #26(a:Conn=this.A:Conn@3020..3026, b:Conn=this.Pick:Conn@3032..3041) @3011..3015 text="a = this.A, b = this.Pick"
+#21 spawned={4: 23, 14: 23, 28: 23, 29: 23}
+#21 region 0: parent=-1 entry=22 elem=void nodes=[22, 23, 26] sink=-1
+#21 region 1: parent=0 entry=1 elem=Conn nodes=[1] sink=1
+#21 region_of={1: 1, 22: 0, 23: 0, 26: 0} opens={22: 1}
+#23 edge #24: call #25(value:int=this.xs:[]int@2794..2805.len@[]int) @2791..2793 text="this.xs.len"
+#23 spawned={}
+#23 region 0: parent=-1 entry=24 elem=void nodes=[24, 25] sink=-1
+#23 region_of={24: 0, 25: 0} opens={}
+#26 edge #27: call #1(conn:Conn=this.a:Conn@3101..3107, table:string="u") @3088..3093 text="conn = this.a, table = \"u\""
+#26 spawned={}
+#26 region 0: parent=-1 entry=27 elem=void nodes=[27, 1] sink=-1
+#26 region_of={1: 0, 27: 0} opens={}
+#30 edge #31: call #32(tree:Tree=Node({name="root",kids=[Leaf(this.conn:Conn@3371..3380)],only=Some(Leaf(this.conn:Conn@3401..3410))}), conn:Conn=this.conn:Conn@3424..3433) @3324..3328 text="tree = Node({ name = \"root\", kids = [Leaf(this.conn)], only = Some(Leaf(this.conn)) }), conn = this.conn"
+#30 spawned={}
+#30 region 0: parent=-1 entry=31 elem=void nodes=[31, 32] sink=-1
+#30 region_of={31: 0, 32: 0} opens={}
+#32 edge #33: call #34(value:R<Conn>={x=this.conn:Conn@3289..3298,pos=0}) @3280..3282 text="{ x = this.conn, pos = 0 }"
+#32 spawned={}
+#32 region 0: parent=-1 entry=33 elem=void nodes=[33, 34] sink=-1
+#32 region_of={33: 0, 34: 0} opens={}
+#35 edge #6: call #37(value:{ conn: Conn, replica: Replica }={conn=this:Db@3673..3677,replica=#36.replica:Replica@3689..3701}) @3661..3663 text="{ conn = this, replica = Rest.replica }"
+#35 edge #36: call #6(conn:Conn=this.work.db:Db@3619..3631, work:Work=this.work:Work@3640..3649) @3607..3611 text="conn = this.work.db, work = this.work"
+#35 spawned={}
+#35 region 0: parent=-1 entry=36 elem=void nodes=[36, 6, 37] sink=-1
+#35 region_of={6: 0, 36: 0, 37: 0} opens={}
+#38 edge #39: call #40(value:Plain={n=this.name:string@3756..3769.len@string,xs=[1]}) @3747..3749 text="{ n = this.name.len, xs = [1] }"
+#38 spawned={}
+#38 region 0: parent=-1 entry=39 elem=void nodes=[39, 40] sink=-1
+#38 region_of={39: 0, 40: 0} opens={}

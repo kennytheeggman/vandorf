@@ -1,0 +1,8 @@
+type Queue = go: "q.go:chan int"; type Other = go: "q.go:chan int"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int { func Take(q: Queue): int; func Get(): Queue; P -> id(this.q) as X; X switch { q -> Take(q = q) }; }
+---
+#0 edge #1: call #4(value:Queue=this.q:Queue@205..211) @202..204 text="this.q"
+#0 edge #4: switch [q] $q:Queue -> call #2(q:Queue=$q:Queue@244..245) @235..239 text="q = q"
+#0 spawned={}
+#0 region 0: parent=-1 entry=1 elem=void nodes=[1, 4, 2] sink=-1
+#0 region_of={1: 0, 2: 0, 4: 0} opens={}

@@ -453,8 +453,12 @@ proc Select(s: { env: Env, e: Expr, t: Type, name: Ident }): Res<Typed> {
 		(IsMap(t = this) && Select.s.name.name == "values") -> id(Ok({ e = Query({ e = Select.s.e, ty = Select.s.t, q = "values" }), t = Array(MapValue(t = this)) })),
 		else -> ShowType(t = Select.s.t)
 	};
-	ShowType -> id(Err({ msg = this + " has no field " + Select.s.name.name, span = Select.s.name.span }));
+	ShowType -> id(Err({ msg = NoField(t = Unfold, shown = this, name = Select.s.name.name), span = Select.s.name.span }));
 }
+
+// Says that a type, unfolded in t, has no field called name; shown is how the
+// type is written.
+func NoField(t: Type, shown: string, name: string): string = "sema_leaf.rs:no_field";
 
 type RefUpto = { r: Ref, rest: []Ident };
 

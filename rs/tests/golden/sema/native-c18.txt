@@ -1,0 +1,4 @@
+type Queue = go: "q.go:chan int"; type Other = go: "q.go:chan int"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int { func Take(q: Queue): int; func Get(): Queue; P -> id({ q = this.q }) as X; X switch { { q = Closed() } -> id(1), _ -> id(2) }; }
+---
+error: this matches a Queue, which isn't an enum, so Closed(..) can't match it @244..250

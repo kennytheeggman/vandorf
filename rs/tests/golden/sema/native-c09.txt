@@ -1,0 +1,4 @@
+type Queue = go: "q.go:chan int"; type Other = go: "q.go:chan int"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int { func Take(q: Queue): int; func Get(): Queue; P -> Take(q = { a = 1 }); }
+---
+error: argument q of P.Take: expected Queue, found a struct literal @211..220

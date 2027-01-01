@@ -315,9 +315,9 @@ import (
 	"errors"
 )
 
-// unimplementedPX stands in for P.X, which names no .go implementation. Write
+// unimplementedPX stands in for P.X, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPX(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.X is not implemented")
@@ -650,9 +650,9 @@ import (
 	"errors"
 )
 
-// unimplementedPX stands in for P.X, which names no .go implementation. Write
+// unimplementedPX stands in for P.X, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPX(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.X is not implemented")
@@ -988,9 +988,9 @@ import (
 	"errors"
 )
 
-// unimplementedPX stands in for P.X, which names no .go implementation. Write
+// unimplementedPX stands in for P.X, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPX(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.X is not implemented")

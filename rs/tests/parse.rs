@@ -119,15 +119,22 @@ fn v_func(o: &mut Out, f: &v::Func) {
         v::OptType::Some(t) => v_ty(o, t),
         v::OptType::None => o.atom("void"),
     }
-    for i in &f.imps {
+    v_imps(o, &f.imps);
+    doc(o, &f.doc);
+    o.close();
+}
+
+fn v_imps(o: &mut Out, imps: &v::List<v::ImplRef>) {
+    for i in imps {
         o.open("impl");
+        if let v::OptIdent::Some(l) = &i.label {
+            v_ident(o, l);
+        }
         o.atom(&i.file);
         o.atom(&i.function);
         sp(o, &i.span);
         o.close();
     }
-    doc(o, &f.doc);
-    o.close();
 }
 
 fn v_proc(o: &mut Out, p: &v::Proc) {
@@ -195,6 +202,11 @@ fn v_ty(o: &mut Out, t: &v::TypeExpr) {
                 }
                 o.close();
             }
+        }
+        K::Native(n) => {
+            o.open("native");
+            v_ident(o, &n.name);
+            v_imps(o, &n.imps);
         }
     }
     sp(o, &t.span);
@@ -510,6 +522,8 @@ fn parses_tricky_syntax() {
             A for each (this) -> B(i = this);
             B collect each (B) -> Inner();
         };"#,
+        // Labeled implementations, a mix, and void funcs' too.
+        r#"func A(): int = go: "a.go:A", rust: "a.rs:a"; func B() = c: "a.h:b", "a.rs:b"; interface I { func C(): int = go: "a.go:C"; }"#,
         // Doc comments: the comment lines directly above a declaration.
         r#"// Not a doc: a blank line follows.
 
@@ -536,6 +550,8 @@ proc Measure(n: int): int {
 };
 func F(); // trailing
 func G();"#,
+        // Native types: the type is what follows the first colon.
+        r#"type A = go: "a.go:map[string]chan int", rust: "a.rs:A"; type B = "b.go:*sql.DB"; type C = go: "c.go: func(a int) (b, error) ";"#,
     ].iter().enumerate() {
         common::check("parse-tricky", &format!("c{i}"), &ast(src));
     }
@@ -547,6 +563,16 @@ fn reports_syntax_errors() {
         ("proc P(): int { func A(): int; P -> ; }", "expected a call: a name, or id(value), found ';'"),
         ("proc P() int {}", "expected : and the proc's type, found 'int'"),
         ("func F(x: int) = \"nocolon\";", "expected \"file:function\""),
+        ("func F(x: int) = go \"a.go:F\";", "expected : after the language's name, found"),
+        ("func F(x: int) = go: F;", "expected \"file:function\" after the language's name, found 'F'"),
+        ("func F(x: int) = go: \"a.go:F\", ;", "expected a language's name or \"file:function\", found ';'"),
+        ("func F(x: int) = go: \"nocolon\";", "21:30: expected \"file:function\""),
+        ("type T = go: \"a.go\";", "13:19: expected \"file:type\", found \"a.go\""),
+        ("type T = go: \"a.go:\";", "expected \"file:type\""),
+        ("type T = go: int;", "expected \"file:type\" after the language's name, found 'int'"),
+        ("type T = go: \"a.go:X\" int;", "expected ; after the type, found 'int'"),
+        ("type T = []\"a.go:X\";", "expected a type, found"),
+        ("func F(x: \"a.go:X\");", "expected a type, found"),
         ("type T = enum { A, B(int };", "expected ) after the payload, found '}'"),
         ("proc P(): int { P switch { (this) -> X() X() }; }", "expected , or }, found 'X'"),
         ("type R<T>= { x: T };", "write `> =` here: `>=` is the comparison operator"),

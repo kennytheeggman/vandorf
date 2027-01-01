@@ -20,12 +20,15 @@ type Project = { root: string, manifest: Manifest, paths: []string, srcs: []stri
 // its [go] and [rust] targets, its bins and its servers, with defaults
 // filled in; an error naming what's wrong otherwise.
 func ParseManifest(text: string): Res<Manifest> = "cli_leaf.rs:parse_manifest";
+// Lists the languages a manifest configures, by their tables' names, which
+// are what labels say.
+func Langs(m: Manifest): []string = "cli_leaf.rs:langs";
 // Joins a and b into one path, resolving `.` and `..` lexically; b may be
 // absolute, and then wins.
 func JoinP(a: string, b: string): string = "cli_leaf.rs:join";
 func Parent(p: string): string = "cli_leaf.rs:parent";
-// Rebases each func's implementation paths from the .sys file naming them
-// onto `out`, the output directory (dirs[file id] is that file's directory),
+// Rebases the paths each func and native type names from the .sys file naming
+// them onto `out`, the output directory (dirs[file id] is that file's directory),
 // so generated code can reach them.
 func RebaseImpls(prog: Program, dirs: []string, out: string): Program = "cli_leaf.rs:rebase_impls";
 // Makes target relative to the directory from, with `..` where it's outside

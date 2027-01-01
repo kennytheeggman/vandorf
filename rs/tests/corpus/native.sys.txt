@@ -1,0 +1,88 @@
+// A native value in every place one can go.
+
+// A connection: a handle, so copies share it.
+type Conn = go: "../db/db.go:*sql.DB", rust: "db.rs:Conn";
+type Queue = go: "../queue/queue.go:chan int", rust: "../native/queue.rs:Queue";
+// The same type in each language as Conn, but another type here.
+type Replica = go: "../db/db.go:*sql.DB", rust: "db.rs:Conn";
+type Table = go: "../db/db.go:map[string]*sql.DB", rust: "db.rs:Table";
+// Another name for a native type.
+type Db = Conn;
+type Conns = []Conn;
+type Named = map[string]Conn;
+type Work = { queue: Queue, db: Db, left: int };
+type Got = enum { Closed, Opened(Conn), Many({ conns: Conns, n: int }) };
+// Recursive, holding native values.
+type Tree = enum { Leaf(Conn), Node({ name: string, kids: []Tree, only: MaybeTree }) };
+type MaybeTree = enum { None, Some(Tree) };
+type R<T> = { x: T, pos: int };
+// Holds none, so it's as it always was.
+type Plain = { n: int, xs: []int };
+
+func Open(path: string): Conn = go: "../db/db.go:Open", rust: "db.rs:open";
+func Count(conn: Conn, table: string): int = go: "../db/db.go:Count", rust: "db.rs:count";
+func Move(from: Conn, to: Conn) = go: "../db/db.go:Move", rust: "db.rs:move_all";
+func Make(size: int): Queue = go: "../queue/queue.go:Make", rust: "../native/queue.rs:make";
+func Send(queue: Queue, item: int) = go: "../queue/queue.go:Send", rust: "../native/queue.rs:send";
+func All(conns: Conns): int = go: "../db/db.go:All", rust: "db.rs:all";
+func Stub(conn: Conn, work: Work): Db;
+
+// In a node's output, a struct, its update, an array, a map and an enum.
+proc Places(path: string): int {
+	Places -> Open(path = this.path);
+	Open -> Make(size = 4);
+	Make -> id({ queue = this, db = Open, left = 3 }) as W;
+	W -> id({ ..this, left = this.left - 1 }) as Less;
+	Less -> Gather(work = this, more = [Open, this.db] + [Open], named = ["a": Open]);
+}
+
+proc Gather(work: Work, more: []Conn, named: Named): int {
+	Gather -> Pick(got = Many({ conns = this.more + this.named.values, n = this.more.len }), spare = this.named["a"]);
+	Pick -> Count(conn = this, table = "t");
+	Count -> Send(queue = Gather.work.queue, item = this);
+	Send -> Move(from = Pick, to = Gather.more[0]);
+	Move -> id(Count + All(conns = Gather.more) + Gather.named.len);
+}
+
+// Bound by a pattern, and returned.
+proc Pick(got: Got, spare: Conn): Conn {
+	Pick -> id(this.got) as G;
+	G switch {
+		Opened(c) -> id(c),
+		Many({ conns = cs, n = _ }) -> switch {
+			(cs.len > 0) -> id(cs[0]),
+			else -> id(Pick.spare)
+		},
+		Closed() -> id(Pick.spare)
+	};
+}
+
+// In a for each and what it collects, a spawn, a detach and its join.
+proc Fan(conns: []Conn, queue: Queue): int {
+	Fan for each (this.conns) -> Count(conn = this, table = "t");
+	Count collect each (Count) -> Total(xs = this);
+	proc Total(xs: []int): int { Total -> id(this.xs.len); };
+	Total -> spawn {
+		Send(queue = Fan.queue, item = this),
+		Open(path = "a") as A,
+		detach Send(queue = Fan.queue, item = 0) as Late,
+		Pick(got = Opened(Fan.conns[0]), spare = Fan.conns[0])
+	} join Both(a = this.A, b = this.Pick);
+	proc Both(a: Conn, b: Conn): int { Both -> Count(conn = this.a, table = "u"); };
+}
+
+// Through a generic, a recursive type and a proc's own result.
+proc Wrap(conn: Conn): R<Conn> {
+	proc Hold(tree: Tree, conn: Conn): R<Conn> { Hold -> id({ x = this.conn, pos = 0 }); };
+	Wrap -> Hold(tree = Node({ name = "root", kids = [Leaf(this.conn)], only = Some(Leaf(this.conn)) }), conn = this.conn);
+}
+
+// To a stub, a second type and a table; and a shape without a name.
+proc Rest(work: Work, replica: Replica, table: Table): { conn: Conn, replica: Replica } {
+	Rest -> Stub(conn = this.work.db, work = this.work);
+	Stub -> id({ conn = this, replica = Rest.replica });
+}
+
+proc Hi(name: string): Plain {
+	Hi -> id({ n = this.name.len, xs = [1] });
+}

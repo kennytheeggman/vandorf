@@ -110,7 +110,11 @@ fn place(o: &Json, old: &DiffSide, new: &DiffSide) -> Option<(String, usize)> {
         "impl" => {
             let (path, function) = name.rsplit_once(':')?;
             let text = new_leaf(path)?;
-            let go = path.ends_with(".go");
+            let go = super::diff_leaf::impls(new)
+                .into_iter()
+                .chain(super::diff_leaf::impls(old))
+                .find(|(_, p, f, _)| p == path && f == function)
+                .is_some_and(|(.., go)| go);
             let line = match function_starts(text, go).get(function) {
                 Some(at) => line_of(text, function_head(text, *at)) + first_change(o),
                 None => {

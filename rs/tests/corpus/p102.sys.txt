@@ -1,7 +1,7 @@
 
         proc P(): int {
-            func A(): { n: int } = "a.go:A", "../impls/a.rs:a";
-            func B(i: int): int = "../other/b.go:B";
+            func A(): { n: int } = go: "a.go:A", rust: "../impls/a.rs:a";
+            func B(i: int): int = go: "../other/b.go:B";
             P -> A();
             A -> B(i = A.n);
         }

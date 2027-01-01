@@ -2,7 +2,7 @@
 // one file of state machines per top-level proc, inputs, stubs, the
 // runtime, and mains. The generator's state is threaded: the lines of the
 // proc being written, the imports of its file, the coercion helpers made so
-// far, stubs for funcs without a .go implementation, a temporaries counter,
+// far, stubs for funcs without a Go implementation, a temporaries counter,
 // and the first error.
 
 type GGen = {
@@ -45,7 +45,9 @@ type GoStatic = { url: string, file: string, ctype: string, text: string };
 // An HTTP server (as rust_http's ServerSpec; setup and cli "" for none):
 // path is its main package's directory, relative to the output.
 type GoServerSpec = { name: string, addr: string, setup: string, cli: string, routes: []Route, raw: []Route, statics: []GoStatic, path: string };
-type GoGenIn = { prog: Program, package: string, import_base: MaybeStr, types_dir: string, mains: []GoMainSpec, servers: []GoServerSpec };
+// sources: the text of each file GoNativeFiles lists, by its path as the
+// program names it; one that doesn't exist is left out.
+type GoGenIn = { prog: Program, package: string, import_base: MaybeStr, types_dir: string, mains: []GoMainSpec, servers: []GoServerSpec, sources: map[string]string };
 // dir: relative to the output directory. kind: types, code or main.
 type GoFile = { dir: string, name: string, text: string, kind: string };
 type GoOut = { files: []GoFile, err: MaybeStr };
@@ -55,6 +57,16 @@ type GoCallee = { s: string, stub: int, path: string, alias: string, err: MaybeS
 
 func GoSetupOf(package: string, import_base: MaybeStr, types_dir: string): GoSetup = "go_leaf.rs:go_setup";
 func GoHeader(pkg: string, imports: []GoImport): string = "go_leaf.rs:go_header";
+// The native types as the types package has them, and the packages they need.
+type GoNatives = { lines: []Line, imports: []GoImport, err: MaybeStr };
+// Lists the Go files to read before generating: those that native types
+// name, and those of the funcs in their directories, which are of the same
+// packages; none for a program without native types.
+func GoNativeFiles(prog: Program): []string = "go_leaf.rs:go_native_files";
+// Writes each native type: an alias of the user's own, its packages named
+// as its file imports them; or a placeholder if it has none in Go, or its
+// file doesn't exist. Or why one can't be reached from the types package.
+func GoNativeTypes(t: Table, setup: GoSetup, import_base: MaybeStr, sources: map[string]string): GoNatives = "go_leaf.rs:go_native_types";
 func GoRender(t: Table, r: TyRef, qual: string): string = "go_leaf.rs:go_render";
 // Writes a vandorf type as the code package does, with the types package's
 // qualifier before named ones.
@@ -88,11 +100,12 @@ func GoPc(nodes: []NodeDecl, pid: int, n: int): string = "go_leaf.rs:go_pc";
 // ---- types_vandorf.go ----
 
 // Generates the types package: a struct per shape in the table (an enum as a
-// Tag and a field per variant), then the typedef aliases.
-proc GoTypegen(s: { t: Table, pkg: string }): string {
-	GoTypegen -> GoTypeLines(s = { t = this.s.t, i = 0, acc = [Raw(GoHeader(pkg = this.s.pkg, imports = []))] });
+// Tag and a field per variant), then the typedef aliases and the native
+// types.
+proc GoTypegen(s: { t: Table, pkg: string, natives: GoNatives }): string {
+	GoTypegen -> GoTypeLines(s = { t = this.s.t, i = 0, acc = [Raw(GoHeader(pkg = this.s.pkg, imports = this.s.natives.imports))] });
 	GoTypeLines -> GoAliasLines(s = { t = GoTypegen.s.t, i = 0, acc = this });
-	GoAliasLines -> id(Lines(lines = this, indent = "\t"));
+	GoAliasLines -> id(Lines(lines = this + GoTypegen.s.natives.lines, indent = "\t"));
 }
 
 // Writes each named shape in the table as a Go struct, with its doc comment;
@@ -357,7 +370,7 @@ proc GArgs(s: { g: GGen, args: []CallArg, i: int, acc: []string }): GParts {
 
 func GoCalleeOf(g: GGen, n: int): GoCallee = "go_leaf.rs:go_callee";
 
-// Names the Go function a func node (or an alias of one) calls: its .go
+// Names the Go function a func node (or an alias of one) calls: its Go
 // implementation, imported if it's in another directory, or a stub. On an
 // error, the call is "unresolved".
 proc GCallee(s: { g: GGen, n: int }): GCall {
@@ -615,8 +628,9 @@ func GoServerMains(prog: Program, package: string, import_base: MaybeStr, server
 // Generates a program's Go: the types package, a file per top-level proc,
 // the inputs, stubs and runtime, the servers' handlers, and the bins' and
 // servers' mains, sorted by directory and name. Or the first error, in the
-// reference's order: the types' import path, names, an error that stopped
-// the generator, one from an expression, then the mains.
+// reference's order: the types' import path, names, a native type that can't
+// be reached, an error that stopped the generator, one from an expression,
+// then the mains.
 proc GoGenerate(s: GoGenIn): GoOut {
 	func Sorted(files: []GoFile): []GoFile = "go_leaf.rs:go_sort_files";
 	GoGenerate -> id(GoSetupOf(package = this.s.package, import_base = this.s.import_base, types_dir = this.s.types_dir)) as Setup;
@@ -626,7 +640,11 @@ proc GoGenerate(s: GoGenIn): GoOut {
 	};
 	BuildTable switch {
 		(IsSomeS(m = GoNameCheck(prog = GoGenerate.s.prog, t = this))) -> id({ files = [], err = GoNameCheck(prog = GoGenerate.s.prog, t = this) }),
-		else -> GoTypegen(s = { t = this, pkg = Setup.pkg })
+		else -> id(GoNativeTypes(t = this, setup = Setup, import_base = GoGenerate.s.import_base, sources = GoGenerate.s.sources)) as Natives
+	};
+	Natives switch {
+		(IsSomeS(m = this.err)) -> id({ files = [], err = this.err }),
+		else -> GoTypegen(s = { t = BuildTable, pkg = Setup.pkg, natives = this })
 	};
 	GoTypegen -> GFiles(s = {
 		g = { prog = GoGenerate.s.prog, table = BuildTable, tq = Setup.tq, import_base = GoGenerate.s.import_base, imports = [:], coercions = [:], helpers = [], stubs = [:], failed = None(), fatal = None(), temps = 0, proc_name = "", w = [] },

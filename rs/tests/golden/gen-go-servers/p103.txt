@@ -1047,9 +1047,9 @@ import (
 	"errors"
 )
 
-// unimplementedPA stands in for P.A, which names no .go implementation. Write
+// unimplementedPA stands in for P.A, which names no Go implementation. Write
 //	func Name(ctx context.Context) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPA(ctx context.Context) (int, error) {
 	var zero int
 	return zero, errors.New("P.A is not implemented")

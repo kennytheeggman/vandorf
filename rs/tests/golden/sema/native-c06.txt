@@ -1,0 +1,4 @@
+type Queue = go: "q.go:chan int"; type Other = go: "q.go:chan int"; type Alias = Queue;
+            proc P(q: Queue, other: Other, alias: Alias): int { func Take(q: Queue): int; func Get(): Queue; P -> id(this.q) as X; X for each (this) -> id(1); }
+---
+error: for each needs an array, found Queue @231..235

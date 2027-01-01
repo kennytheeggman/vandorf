@@ -4728,10 +4728,10 @@ import (
 	"errors"
 )
 
-// unimplementedStub stands in for Stub, which names no .go implementation. Write
+// unimplementedStub stands in for Stub, which names no Go implementation. Write
 //	// Not implemented: calling it fails.
 //	func Name(ctx context.Context, n int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedStub(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Stub is not implemented")

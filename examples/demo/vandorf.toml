@@ -6,7 +6,7 @@ sources = ["sys"]
 
 [go]
 out = "go/app"               # types in go/app/types
-post = ["go build -C ./go ./cmd/demo", "go build -C ./go ./cmd/calc", "go build -C ./go ./cmd/api"]
+post = ["go build -C ./go ./cmd/demo", "go build -C ./go ./cmd/calc", "go build -C ./go ./cmd/pool", "go build -C ./go ./cmd/api"]
 
 [rust]
 out = "rs/src/app"
@@ -18,6 +18,8 @@ entry = "Main"
 [bin.calc]                   # calc <base: int>
 entry = "Calc"
 
+[bin.pool]                   # pool <count: int>: native types, see sys/pool.sys
+entry = "Pool"
 
 [http.api]                   # go/cmd/api, rs/src/bin/api.rs
 addr = "127.0.0.1:8099"

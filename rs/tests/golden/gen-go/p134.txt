@@ -440,9 +440,9 @@ import (
 	"errors"
 )
 
-// unimplementedFibAdd stands in for Fib.Add, which names no .go implementation. Write
+// unimplementedFibAdd stands in for Fib.Add, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFibAdd(ctx context.Context, _ int, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Fib.Add is not implemented")
@@ -906,9 +906,9 @@ import (
 	"errors"
 )
 
-// unimplementedFibAdd stands in for Fib.Add, which names no .go implementation. Write
+// unimplementedFibAdd stands in for Fib.Add, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFibAdd(ctx context.Context, _ int, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Fib.Add is not implemented")
@@ -1376,9 +1376,9 @@ import (
 	"errors"
 )
 
-// unimplementedFibAdd stands in for Fib.Add, which names no .go implementation. Write
+// unimplementedFibAdd stands in for Fib.Add, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFibAdd(ctx context.Context, _ int, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Fib.Add is not implemented")
@@ -1885,9 +1885,9 @@ import (
 	"errors"
 )
 
-// unimplementedFibAdd stands in for Fib.Add, which names no .go implementation. Write
+// unimplementedFibAdd stands in for Fib.Add, which names no Go implementation. Write
 //	func Name(ctx context.Context, a int, b int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedFibAdd(ctx context.Context, _ int, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Fib.Add is not implemented")

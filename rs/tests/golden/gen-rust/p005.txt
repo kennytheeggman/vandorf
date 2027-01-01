@@ -199,9 +199,9 @@ struct InOuterInnerInner {
 struct InOuterInnerA {
 }
 
-/// Stands in for Outer.Inner.A, which names no .rs implementation. Write
+/// Stands in for Outer.Inner.A, which names no Rust implementation. Write
 /// `pub fn name() -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_outer_inner_a() -> Result<i64, Error> {
     Err("Outer.Inner.A is not implemented".into())
 }

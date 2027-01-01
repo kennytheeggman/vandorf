@@ -45,9 +45,8 @@ func RefPath(t: Table, r: Ref): RefPathOut = "gen_leaf.rs:ref_path";
 func FloatLit(f: float): string = "gen_leaf.rs:float_lit";
 func InType(nodes: []NodeDecl, n: int): string = "gen_leaf.rs:in_type";
 func BaseOf(nodes: []NodeDecl, n: int): int = "gen_leaf.rs:base_of";
-// Finds the func's implementation in a `.rs` file (the one whose extension
-// is ext), if it names one.
-func RsImpl(n: NodeDecl, ext: string): MaybeImpl = "gen_leaf.rs:rs_impl";
+// Finds the func's implementation in the language lang, if it names one.
+func ImplIn(n: NodeDecl, lang: string): MaybeImpl = "gen_leaf.rs:impl_in";
 func JoinPath(base: string, rel: string): MaybeStr = "gen_leaf.rs:join_path";
 // Turns a file under the crate's src/ into its module path: `impls.rs` ->
 // `crate::impls`, `a/mod.rs` -> `crate::a`, `lib.rs` -> `crate`.
@@ -314,7 +313,7 @@ proc ROwn(s: { g: RGen, e: Expr }): Emit {
 		else -> id({ g = this.g, s = "(" + BL.s + " " + BinaryOpE(e = ROwn.s.e) + " " + this.s + ")" })
 	};
 	Callee -> RArgs(s = { g = this.g, args = CallOfE(e = ROwn.s.e).args, i = 0, acc = [] });
-	RArgs -> id({ g = this.g, s = Callee.s + "(" + Join(parts = this.parts, sep = ", ") + ").map_err(|e| wrap(" + Quote(s = QualName(n = ROwn.s.g.prog.nodes[CallOfE(e = ROwn.s.e).target])) + ", e.into()))?" });
+	RArgs -> id({ g = this.g, s = Callee.s + "(" + Join(parts = Borrowed(defs = ROwn.s.g.prog.types, args = CallOfE(e = ROwn.s.e).args, values = this.parts), sep = ", ") + ").map_err(|e| wrap(" + Quote(s = QualName(n = ROwn.s.g.prog.nodes[CallOfE(e = ROwn.s.e).target])) + ", e.into()))?" });
 	IE -> ROwn(s = { g = this.g, e = IndexKeyE(e = ROwn.s.e) }) as IK;
 	IK switch {
 		(IsMap(t = Unfolded(defs = ROwn.s.g.prog.types, t = IndexTy(e = ROwn.s.e)))) -> id({ g = this.g, s = "map_get(&" + IE.s + ", &" + this.s + ").map_err(|e| wrap(" + Quote(s = ROwn.s.g.proc_name) + ", e))?" }),
@@ -355,6 +354,9 @@ func QueryQ(e: Expr): string = "gen_leaf.rs:query_q";
 func MergeRE(e: Expr): Expr = "gen_leaf.rs:merge_r_e";
 func RemoveKeysE(e: Expr): Expr = "gen_leaf.rs:remove_keys_e";
 
+// Borrows each value whose parameter is a native type: a func takes `&T`.
+func Borrowed(defs: []TypeDef, args: []CallArg, values: []string): []string = "gen_leaf.rs:borrowed";
+
 // Writes each argument of a func call at its parameter's type.
 proc RArgs(s: { g: RGen, args: []CallArg, i: int, acc: []string }): Parts {
 	RArgs switch {
@@ -364,52 +366,73 @@ proc RArgs(s: { g: RGen, args: []CallArg, i: int, acc: []string }): Parts {
 	RValue -> RArgs(s = { g = this.g, args = RArgs.s.args, i = RArgs.s.i + 1, acc = RArgs.s.acc + [this.s] });
 }
 
-// Names the Rust function a func node calls: its .rs implementation, or a
-// stub if it names none. An implementation that can't be reached records the
+// Names the Rust function a func node calls: its Rust implementation, or
+// a stub if it names none. An implementation that can't be reached records the
 // generator's first error, and the call is "unresolved".
 proc RCallee(s: { g: RGen, n: int }): Emit {
-	RCallee -> RsImpl(n = this.s.g.prog.nodes[BaseOf(nodes = this.s.g.prog.nodes, n = this.s.n)], ext = "rs");
-	RsImpl switch {
-		Some(imp) -> RImplPath(s = { g = RCallee.s.g, n = BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n), imp = imp }),
+	RCallee -> ImplIn(n = this.s.g.prog.nodes[BaseOf(nodes = this.s.g.prog.nodes, n = this.s.n)], lang = "rust");
+	ImplIn switch {
+		Some(imp) -> RImplPath(s = { dir = RCallee.s.g.module_dir, mounts = RCallee.s.g.mounts, who = QualName(n = RCallee.s.g.prog.nodes[BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n)]), imp = imp }),
 		else -> id({ g = { ..RCallee.s.g, stubs = RCallee.s.g.stubs + [BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n): true] }, s = "unimplemented_" + SnakeG(n = RCallee.s.g.prog.nodes[BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n)]) })
 	};
 	RImplPath switch {
-		{ path = Some(p), err = _, mount = m } -> switch {
-			(m == "") -> id({ g = RCallee.s.g, s = p }),
-			else -> id({ g = { ..RCallee.s.g, mounts = RCallee.s.g.mounts + [m: RsImplFile(n = RCallee.s.g.prog.nodes[BaseOf(nodes = RCallee.s.g.prog.nodes, n = RCallee.s.n)])] }, s = p })
-		},
-		{ path = _, err = Some(e), mount = _ } -> id({ g = GFailed(g = RCallee.s.g, msg = e), s = "unresolved" }),
+		{ path = Some(p), err = _, mounts = m } -> id({ g = { ..RCallee.s.g, mounts = m }, s = p }),
+		{ path = _, err = Some(e), mounts = _ } -> id({ g = GFailed(g = RCallee.s.g, msg = e), s = "unresolved" }),
 		else -> id({ g = RCallee.s.g, s = "unresolved" })
 	};
 }
 
-// Finds the file of a func's .rs implementation, relative to the module.
-func RsImplFile(n: NodeDecl): string = "gen_leaf.rs:rs_impl_file";
 // Writes mod.rs's lines mounting implementation files outside the crate's
 // src/, each as a module by its path.
 func MountLines(mounts: map[string]string): string = "gen_leaf.rs:mount_lines";
 
-// Works out how generated code calls an implementation:
-// `crate::a::b::function`, or why it can't. A file outside the crate's src/
-// is mounted in mod.rs (mount: its module name) and called as
-// `super::<module>::function`; two such files can't share a name.
-proc RImplPath(s: { g: RGen, n: int, imp: ImplRef }): { path: MaybeStr, err: MaybeStr, mount: string } {
-	RImplPath -> id(this.s.g.module_dir) as Dir;
+// Works out how generated code reaches what a reference names, a function or
+// a type: `crate::a::b::function`, or why it can't. A file outside the
+// crate's src/ is mounted in mod.rs (added to mounts) and reached as
+// `super::<module>::function`; two such files can't share a name. who: what
+// has the reference, for errors.
+proc RImplPath(s: { dir: MaybeStr, mounts: map[string]string, who: string, imp: ImplRef }): { path: MaybeStr, err: MaybeStr, mounts: map[string]string } {
+	RImplPath -> id(this.s.dir) as Dir;
 	Dir switch {
 		Some(dir) -> JoinPath(base = dir, rel = RImplPath.s.imp.file),
-		else -> id({ path = None(), err = Some(QualName(n = RImplPath.s.g.prog.nodes[RImplPath.s.n]) + " is implemented in " + RImplPath.s.imp.file + ", but the output module's place in the crate is unknown (pass --module-dir or generate under a crate's src/)"), mount = "" })
+		else -> id({ path = None(), err = Some(RImplPath.s.who + " is implemented in " + RImplPath.s.imp.file + ", but the output module's place in the crate is unknown (pass --module-dir or generate under a crate's src/)"), mounts = RImplPath.s.mounts })
 	};
 	JoinPath switch {
 		Some(file) -> ModulePath(file = file),
 		else -> switch {
-			(!MountableStem(file = RImplPath.s.imp.file)) -> id({ path = None(), err = Some(QualName(n = RImplPath.s.g.prog.nodes[RImplPath.s.n]) + ": " + RImplPath.s.imp.file + " is outside the crate's src/, and its name can't be a module of the output"), mount = "" }),
-			(Stem(file = RImplPath.s.imp.file) in RImplPath.s.g.mounts && RImplPath.s.g.mounts[Stem(file = RImplPath.s.imp.file)] != RImplPath.s.imp.file) -> id({ path = None(), err = Some(QualName(n = RImplPath.s.g.prog.nodes[RImplPath.s.n]) + ": " + RImplPath.s.imp.file + " and " + RImplPath.s.g.mounts[Stem(file = RImplPath.s.imp.file)] + " are both outside the crate's src/ and would both be module " + Stem(file = RImplPath.s.imp.file)), mount = "" }),
-			else -> id({ path = Some("super::" + RustIdent(s = Stem(file = RImplPath.s.imp.file)) + "::" + RustIdent(s = RImplPath.s.imp.function)), err = None(), mount = Stem(file = RImplPath.s.imp.file) })
+			(!MountableStem(file = RImplPath.s.imp.file)) -> id({ path = None(), err = Some(RImplPath.s.who + ": " + RImplPath.s.imp.file + " is outside the crate's src/, and its name can't be a module of the output"), mounts = RImplPath.s.mounts }),
+			(Stem(file = RImplPath.s.imp.file) in RImplPath.s.mounts && RImplPath.s.mounts[Stem(file = RImplPath.s.imp.file)] != RImplPath.s.imp.file) -> id({ path = None(), err = Some(RImplPath.s.who + ": " + RImplPath.s.imp.file + " and " + RImplPath.s.mounts[Stem(file = RImplPath.s.imp.file)] + " are both outside the crate's src/ and would both be module " + Stem(file = RImplPath.s.imp.file)), mounts = RImplPath.s.mounts }),
+			else -> id({ path = Some("super::" + RustIdent(s = Stem(file = RImplPath.s.imp.file)) + "::" + RustIdent(s = RImplPath.s.imp.function)), err = None(), mounts = RImplPath.s.mounts + [Stem(file = RImplPath.s.imp.file): RImplPath.s.imp.file] })
 		}
 	};
 	ModulePath switch {
-		Some(m) -> id({ path = Some(m + "::" + RustIdent(s = RImplPath.s.imp.function)), err = None(), mount = "" }),
-		else -> id({ path = None(), err = Some(QualName(n = RImplPath.s.g.prog.nodes[RImplPath.s.n]) + ": " + RImplPath.s.imp.file + " is not a Rust module file"), mount = "" })
+		Some(m) -> id({ path = Some(m + "::" + RustIdent(s = RImplPath.s.imp.function)), err = None(), mounts = RImplPath.s.mounts }),
+		else -> id({ path = None(), err = Some(RImplPath.s.who + ": " + RImplPath.s.imp.file + " is not a Rust module file"), mounts = RImplPath.s.mounts })
+	};
+}
+
+// Finds the path to each native type's Rust type ("" for one that names
+// none), from natives[i] on, mounting files as for funcs; or the first error.
+proc NativePaths(s: { natives: []NativeType, dir: MaybeStr, i: int, mounts: map[string]string, acc: []string }): { paths: []string, mounts: map[string]string, err: MaybeStr } {
+	// Finds the native type's own type in the language lang, if it has one.
+	func TypeIn(n: NativeType, lang: string): MaybeImpl = "gen_leaf.rs:native_in";
+	// Checks that a native type's Rust type is a name; otherwise the error says
+	// to write an alias.
+	func NotAName(n: NativeType, imp: ImplRef): MaybeStr = "gen_leaf.rs:rust_type_not_a_name";
+	NativePaths switch {
+		(this.s.i == this.s.natives.len) -> id({ paths = this.s.acc, mounts = this.s.mounts, err = None() }),
+		else -> TypeIn(n = this.s.natives[this.s.i], lang = "rust")
+	};
+	TypeIn switch {
+		Some(imp) -> switch {
+			(IsSomeS(m = NotAName(n = NativePaths.s.natives[NativePaths.s.i], imp = imp))) -> id({ paths = [], mounts = [:], err = NotAName(n = NativePaths.s.natives[NativePaths.s.i], imp = imp) }),
+			else -> RImplPath(s = { dir = NativePaths.s.dir, mounts = NativePaths.s.mounts, who = NativePaths.s.natives[NativePaths.s.i].typedef, imp = imp })
+		},
+		else -> NativePaths(s = { ..NativePaths.s, i = NativePaths.s.i + 1, acc = NativePaths.s.acc + [""] })
+	};
+	RImplPath switch {
+		{ path = Some(p), err = _, mounts = m } -> NativePaths(s = { ..NativePaths.s, i = NativePaths.s.i + 1, mounts = m, acc = NativePaths.s.acc + [p] }),
+		else -> id({ paths = [], mounts = [:], err = this.err })
 	};
 }
 
@@ -501,13 +524,15 @@ proc RBody(s: { g: RGen, pid: int, n: int, body: SBody }): EmitLines {
 // implementation, a proc through its run_ function, an id or signature node
 // from its input), keep its output if it's read later, then its edge.
 proc RNode(s: { g: RGen, pid: int, n: int }): EmitLines {
-	func ArgList(nodes: []NodeDecl, n: int): string = "gen_leaf.rs:input_args";
+	// Writes a node's arguments, its input's fields: a func's, borrowing the
+	// native ones; a proc's, moved.
+	func ArgList(prog: Program, n: int): string = "gen_leaf.rs:input_args";
 	// Writes a signature node's output: its input's fields, as the struct of
 	// them.
 	func SigValue(g: RGen, n: int): string = "gen_leaf.rs:sig_value";
 	RNode -> id(this.s.g.prog.nodes[BaseOf(nodes = this.s.g.prog.nodes, n = this.s.n)].kind) as K;
 	K switch {
-		Proc(_) -> RNodeBody(s = { g = RNode.s.g, pid = RNode.s.pid, n = RNode.s.n, run = "let this = run_" + SnakeG(n = RNode.s.g.prog.nodes[BaseOf(nodes = RNode.s.g.prog.nodes, n = RNode.s.n)]) + "(" + ArgList(nodes = RNode.s.g.prog.nodes, n = RNode.s.n) + ").map_err(|e| wrap(" + Quote(s = QualName(n = RNode.s.g.prog.nodes[RNode.s.n])) + ", e.into()))?;" }),
+		Proc(_) -> RNodeBody(s = { g = RNode.s.g, pid = RNode.s.pid, n = RNode.s.n, run = "let this = run_" + SnakeG(n = RNode.s.g.prog.nodes[BaseOf(nodes = RNode.s.g.prog.nodes, n = RNode.s.n)]) + "(" + ArgList(prog = RNode.s.g.prog, n = RNode.s.n) + ").map_err(|e| wrap(" + Quote(s = QualName(n = RNode.s.g.prog.nodes[RNode.s.n])) + ", e.into()))?;" }),
 		Id(_) -> RNodeBody(s = { g = RNode.s.g, pid = RNode.s.pid, n = RNode.s.n, run = "let this = input.value;" }),
 		Sig(_) -> RNodeBody(s = { g = RNode.s.g, pid = RNode.s.pid, n = RNode.s.n, run = SigValue(g = RNode.s.g, n = RNode.s.n) }),
 		else -> RCallee(s = { g = RNode.s.g, n = RNode.s.n })
@@ -515,7 +540,7 @@ proc RNode(s: { g: RGen, pid: int, n: int }): EmitLines {
 	// A callee error here stops the generator.
 	RCallee switch {
 		(IsSomeS(m = this.g.failed) && !IsSomeS(m = RNode.s.g.failed)) -> RNodeBody(s = { g = GFatal(g = RNode.s.g, msg = UnwrapS(m = this.g.failed)), pid = RNode.s.pid, n = RNode.s.n, run = "" }),
-		else -> RNodeBody(s = { g = this.g, pid = RNode.s.pid, n = RNode.s.n, run = "let this = " + this.s + "(" + ArgList(nodes = RNode.s.g.prog.nodes, n = RNode.s.n) + ").map_err(|e| wrap(" + Quote(s = QualName(n = RNode.s.g.prog.nodes[RNode.s.n])) + ", e.into()))?;" })
+		else -> RNodeBody(s = { g = this.g, pid = RNode.s.pid, n = RNode.s.n, run = "let this = " + this.s + "(" + ArgList(prog = RNode.s.g.prog, n = RNode.s.n) + ").map_err(|e| wrap(" + Quote(s = QualName(n = RNode.s.g.prog.nodes[RNode.s.n])) + ", e.into()))?;" })
 	};
 }
 
@@ -558,7 +583,9 @@ func SpawnJoin(e: SEdge): Call = "gen_leaf.rs:spawn_join";
 proc RSpawn(s: { g: RGen, branches: []SBranch, joined: Type, i: int, lines: []Line, calls: []string }): EmitLines {
 	// Writes `let a<i>_<arg> = <value>;` for each of a branch's arguments.
 	func ArgLines(i: int, args: []CallArg, values: []string): []Line = "gen_leaf.rs:spawn_arg_lines";
-	func ArgVars(i: int, args: []CallArg): string = "gen_leaf.rs:spawn_arg_vars";
+	// Names those variables: borrowing the native ones, if the branch's node
+	// (target) is a func; a proc takes them by value.
+	func ArgVars(prog: Program, target: int, i: int, args: []CallArg): string = "gen_leaf.rs:spawn_arg_vars";
 	// Writes a spawn's threads: detached branches on threads of their own,
 	// joined ones on scoped threads, then this: the joined outputs.
 	func Threads(g: RGen, branches: []SBranch, joined: Type, calls: []string): []Line = "gen_leaf.rs:spawn_threads";
@@ -579,7 +606,7 @@ proc RSpawn(s: { g: RGen, branches: []SBranch, joined: Type, i: int, lines: []Li
 	Called -> RSpawn(s = {
 		g = this.g, branches = RSpawn.s.branches, joined = RSpawn.s.joined, i = RSpawn.s.i + 1,
 		lines = RSpawn.s.lines + ArgLines(i = RSpawn.s.i, args = RSpawn.s.branches[RSpawn.s.i].call.args, values = RArgs.parts),
-		calls = RSpawn.s.calls + [this.callee + "(" + ArgVars(i = RSpawn.s.i, args = RSpawn.s.branches[RSpawn.s.i].call.args) + ").map_err(|e| wrap(" + Quote(s = QualName(n = RSpawn.s.g.prog.nodes[RSpawn.s.branches[RSpawn.s.i].call.target])) + ", e.into()))"]
+		calls = RSpawn.s.calls + [this.callee + "(" + ArgVars(prog = RSpawn.s.g.prog, target = RSpawn.s.branches[RSpawn.s.i].call.target, i = RSpawn.s.i, args = RSpawn.s.branches[RSpawn.s.i].call.args) + ").map_err(|e| wrap(" + Quote(s = QualName(n = RSpawn.s.g.prog.nodes[RSpawn.s.branches[RSpawn.s.i].call.target])) + ", e.into()))"]
 	});
 }
 func RegionFn(g: RGen, pid: int, r: int): string = "gen_leaf.rs:region_fn";
@@ -626,7 +653,8 @@ type RustOut = { types: string, procs: string, modrs: string, http: string, err:
 
 // Generates a program's Rust: types.rs, procs.rs, mod.rs and, with servers,
 // http.rs. Fails on a bad module_dir or names that would clash in Rust, and
-// on the first error writing the procs or servers.
+// on a native type whose Rust type can't be reached, and on the first error
+// writing the procs or servers.
 proc RustGenerate(s: { prog: Program, module_dir: MaybeStr, servers: []ServerSpec }): RustOut {
 	func NameClash(prog: Program): MaybeStr = "gen_leaf.rs:name_clash";
 	func BadModuleDir(d: MaybeStr): MaybeStr = "gen_leaf.rs:bad_module_dir";
@@ -637,10 +665,14 @@ proc RustGenerate(s: { prog: Program, module_dir: MaybeStr, servers: []ServerSpe
 	BuildTable switch {
 		(IsSomeS(m = BadModuleDir(d = Trimmed(d = RustGenerate.s.module_dir)))) -> id({ types = "", procs = "", modrs = "", http = "", err = BadModuleDir(d = Trimmed(d = RustGenerate.s.module_dir)) }),
 		(IsSomeS(m = NameClash(prog = RustGenerate.s.prog))) -> id({ types = "", procs = "", modrs = "", http = "", err = NameClash(prog = RustGenerate.s.prog) }),
-		else -> RustTypegen(t = this)
+		else -> NativePaths(s = { natives = this.natives, dir = Trimmed(d = RustGenerate.s.module_dir), i = 0, mounts = [:], acc = [] })
+	};
+	NativePaths switch {
+		(IsSomeS(m = this.err)) -> id({ types = "", procs = "", modrs = "", http = "", err = this.err }),
+		else -> RustTypegen(t = BuildTable, natives = this.paths)
 	};
 	RustTypegen -> RProcs(s = {
-		g = { prog = RustGenerate.s.prog, table = BuildTable, module_dir = Trimmed(d = RustGenerate.s.module_dir), coercions = [:], helpers = [], stubs = [:], failed = None(), fatal = None(), proc_name = "", moves = NoMoves(n = 0), mounts = [:] },
+		g = { prog = RustGenerate.s.prog, table = BuildTable, module_dir = Trimmed(d = RustGenerate.s.module_dir), coercions = [:], helpers = [], stubs = [:], failed = None(), fatal = None(), proc_name = "", moves = NoMoves(n = 0), mounts = NativePaths.mounts },
 		procs = Order(nodes = RustGenerate.s.prog.nodes, top = RustGenerate.s.prog.top), i = 0, acc = []
 	});
 	RProcs switch {

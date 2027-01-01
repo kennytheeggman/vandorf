@@ -17,8 +17,15 @@ type Interface = { name: Ident, funcs: []Func, doc: string };
 type Node = enum { Func(Func), Proc(Proc) };
 
 type Func = { name: Ident, params: []Field, ret: OptType, imps: []ImplRef, doc: string };
-// `file:function`, `file` relative to the .sys file.
-type ImplRef = { file: string, function: string, span: Span };
+// One of a declaration's references to native code, `go: "chan.go:Send"`, as
+// written: its label, the language's name (none if it was left out), and the
+// string, decoded. `span` is the string's.
+type NativeRef = { label: OptIdent, text: string, span: Span };
+// A func's implementation: `label: "file:function"`, `file` relative to the
+// .sys file; or a native type's type in a language, `label: "file:type"`,
+// `function` being the type as that language writes it. `lang`: the language it's in, once ResolveLabels has said so; ""
+// if it's in none, and nothing uses it.
+type ImplRef = { label: OptIdent, lang: string, file: string, function: string, span: Span };
 // `proc P(a: int): T { P -> .. }`: the body starts from P, the signature
 // node.
 type Proc = { name: Ident, params: []Field, ret: TypeExpr, nodes: []Node, edges: []Edge, doc: string };
@@ -32,7 +39,10 @@ type TypeKind = enum {
 	Array(TypeExpr),
 	Map({ key: TypeExpr, value: TypeExpr }),
 	Struct([]Field),
-	Enum([]Variant)
+	Enum([]Variant),
+	// A typedef's whole body, never part of a type: the user's own type in
+	// each language. `name`: the typedef's.
+	Native({ name: Ident, imps: []ImplRef })
 };
 type Variant = { name: Ident, payload: OptType };
 type OptType = enum { None, Some(TypeExpr) };

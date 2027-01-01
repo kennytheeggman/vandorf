@@ -2,9 +2,9 @@
 //! the procs' state machines, after src/codegen/go.rs.
 
 use super::gen_leaf::{
-    RAW_REQUEST, RAW_RESPONSE, base_of, checked_div, find_top, get, gname, join_path, live_after,
-    member_of, quote, raw_shape, read_nodes, refs_of, render_lines, rs_impl, show_shape, show_type,
-    ty_boxed,
+    RAW_REQUEST, RAW_RESPONSE, base_of, checked_div, find_top, get, gname, impl_in, join_path,
+    live_after, member_of, quote, raw_shape, read_nodes, refs_of, render_lines, show_shape,
+    show_type, ty_boxed,
 };
 use crate::vcc::types::*;
 
@@ -276,7 +276,31 @@ pub fn go_render(t: Table, r: TyRef, qual: Str) -> Result<Str, String> {
         )
         .into(),
         TyRef::Named(i) => format!("{qual}{}", t.types[i as usize].name).into(),
+        TyRef::Native(i) => match &t.natives[i as usize] {
+            // As own_natives left it.
+            n if n.imps.is_empty() => n.name.clone(),
+            n => format!("{qual}{}", n.name).into(),
+        },
     })
+}
+
+/// The table with each native type named as the user's own Go type, for
+/// signatures the user writes; one that names none keeps its name.
+fn own_natives(t: &Table) -> Table {
+    let mut t = t.clone();
+    t.natives = t
+        .natives
+        .iter()
+        .map(|n| match n.imps.iter().find(|i| &*i.lang == "go") {
+            Some(i) => NativeType {
+                name: i.function.clone(),
+                imps: List::default(),
+                ..n.clone()
+            },
+            None => n.clone(),
+        })
+        .collect();
+    t
 }
 
 fn gtype(t: &Table, tq: &str, ty: &Type) -> String {
@@ -522,7 +546,7 @@ pub fn go_callee(g: GGen, n: i64) -> Result<GoCallee, String> {
         alias: "".into(),
         err: MaybeStr::Some(e.into()),
     };
-    let MaybeImpl::Some(imp) = rs_impl(nodes[n as usize].clone(), "go".into())? else {
+    let MaybeImpl::Some(imp) = impl_in(nodes[n as usize].clone(), "go".into())? else {
         return Ok(out(
             format!("unimplemented{}", gn(nodes, n)),
             n,
@@ -567,6 +591,12 @@ pub fn go_callee(g: GGen, n: i64) -> Result<GoCallee, String> {
         g.imports.values().any(|x| &**x == a)
             || ["context", "fmt"].contains(&a)
             || format!("{a}.") == *g.tq
+            // A parameter or local of the same name would hide the package.
+            || GO_RESERVED.contains(&a)
+            || nodes.iter().any(|n| match &n.kind {
+                NodeKind::Sig(s) => s.params.iter().any(|m| go_param(&m.name) == a),
+                _ => false,
+            })
     };
     let (mut alias, mut i) = (stem.clone(), 2);
     while taken(&alias) {
@@ -877,6 +907,346 @@ fn header(pkg: &str, imports: &[(String, String)]) -> String {
     render(w)
 }
 
+/// The packages a Go file imports: the name it calls each by ("" if it
+/// doesn't say, so the package's own), and its path.
+fn go_file_imports(src: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let mut add = |l: &str| {
+        let l = l.trim();
+        if let Some((alias, rest)) = l.split_once(['"', '`'])
+            && let Some((path, _)) = rest.split_once(['"', '`'])
+            && !alias.trim_start().starts_with("//")
+        {
+            out.push((alias.trim().to_string(), path.to_string()));
+        }
+    };
+    let mut block = false;
+    for l in src.lines() {
+        let t = l.trim();
+        if block {
+            // `import ("a"; "b")` on one line is legal, but gofmt splits it.
+            if t.starts_with(')') {
+                block = false;
+            } else {
+                add(t);
+            }
+        } else if let Some(rest) = t.strip_prefix("import") {
+            match rest.trim_start().strip_prefix('(') {
+                Some(first) => {
+                    first.split(';').for_each(&mut add);
+                    block = !first.contains(')');
+                }
+                None if rest.starts_with([' ', '\t', '"', '`']) => add(rest),
+                None => {}
+            }
+        } else if ["func ", "type ", "var ", "const "]
+            .iter()
+            .any(|k| t.starts_with(k))
+        {
+            // Imports come first.
+            break;
+        }
+    }
+    out
+}
+
+/// Finds the package a Go file calls `name`: the one it imports by that
+/// name, or whose path ends in it; as some don't (`gopkg.in/yaml.v3` is
+/// yaml, `.../go-redis/v9` redis), then the only one whose path has it.
+fn go_package_path(imports: &[(String, String)], name: &str) -> Option<String> {
+    if let Some((_, p)) = imports.iter().find(|(a, _)| a == name) {
+        return Some(p.clone());
+    }
+    let own: Vec<&String> = imports
+        .iter()
+        .filter(|(a, _)| a.is_empty())
+        .map(|(_, p)| p)
+        .collect();
+    if let Some(p) = own.iter().find(|p| p.rsplit('/').next() == Some(name)) {
+        return Some(p.to_string());
+    }
+    let close: Vec<&&String> = own
+        .iter()
+        .filter(|p| {
+            p.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|s| s == name)
+        })
+        .collect();
+    match close[..] {
+        [p] => Some(p.to_string()),
+        _ => None,
+    }
+}
+
+/// A piece of a Go type: a name, with what qualifies it, or any other text.
+enum GoPiece {
+    Name { package: String, name: String },
+    Text(String),
+}
+
+/// Splits a Go type into names and the text between them. A name is a type:
+/// `chan`, `int` and such are text.
+fn go_type_pieces(ty: &str) -> Vec<GoPiece> {
+    let cs: Vec<char> = ty.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (mut out, mut text, mut i) = (vec![], String::new(), 0);
+    let read = |i: &mut usize| {
+        let from = *i;
+        while *i < cs.len() && word(cs[*i]) {
+            *i += 1;
+        }
+        cs[from..*i].iter().collect::<String>()
+    };
+    while i < cs.len() {
+        if !word(cs[i]) {
+            text.push(cs[i]);
+            i += 1;
+            continue;
+        }
+        let first = read(&mut i);
+        let (package, name) = if cs.get(i) == Some(&'.') && cs.get(i + 1).is_some_and(|c| word(*c))
+        {
+            i += 1;
+            (first, read(&mut i))
+        } else {
+            (String::new(), first)
+        };
+        if package.is_empty()
+            && (GO_TYPE_WORDS.contains(&&*name) || name.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            text.push_str(&name);
+            continue;
+        }
+        out.push(GoPiece::Text(std::mem::take(&mut text)));
+        out.push(GoPiece::Name { package, name });
+    }
+    out.push(GoPiece::Text(text));
+    out
+}
+
+const GO_TYPE_WORDS: &[&str] = &[
+    "chan",
+    "map",
+    "func",
+    "struct",
+    "interface",
+    "any",
+    "bool",
+    "byte",
+    "comparable",
+    "complex64",
+    "complex128",
+    "error",
+    "float32",
+    "float64",
+    "int",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "rune",
+    "string",
+    "uint",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "uintptr",
+];
+
+/// The names in a Go type that its own package defines, as `Conn` in
+/// `*Conn`, in order.
+pub(crate) fn go_own_types(ty: &str) -> Vec<String> {
+    go_type_pieces(ty)
+        .into_iter()
+        .filter_map(|p| match p {
+            GoPiece::Name { package, name } if package.is_empty() => Some(name),
+            _ => None,
+        })
+        .collect()
+}
+
+fn dir_of(file: &str) -> &str {
+    file.rsplit_once('/')
+        .map_or("", |(d, _)| d)
+        .trim_end_matches('/')
+        .trim_start_matches("./")
+}
+
+/// Lists the Go files to read before generating: those that native types
+/// name, and those of the funcs in their directories, which are of the same
+/// packages; none for a program without native types.
+pub fn go_native_files(prog: Program) -> Result<List<Str>, String> {
+    let go = |imps: &List<ImplRef>| {
+        imps.iter()
+            .find(|i| &*i.lang == "go")
+            .map(|i| i.file.clone())
+    };
+    let types: Vec<Str> = prog.types.iter().filter_map(|t| go(&t.imps)).collect();
+    let dirs: Vec<&str> = types.iter().map(|f| dir_of(f)).collect();
+    let funcs = prog.nodes.iter().filter_map(|n| match &n.kind {
+        NodeKind::Func(f) => go(&f.imps).filter(|f| dirs.contains(&dir_of(f))),
+        _ => None,
+    });
+    let files: std::collections::BTreeSet<Str> = types.iter().cloned().chain(funcs).collect();
+    Ok(files.into_iter().collect())
+}
+
+/// Writes each native type: an alias of the user's own, its packages named
+/// as its file imports them; or a placeholder if it has none in Go, or its
+/// file doesn't exist. Or why one can't be reached from the types package.
+pub fn go_native_types(
+    t: Table,
+    setup: GoSetup,
+    import_base: MaybeStr,
+    sources: Map<Str, Str>,
+) -> Result<GoNatives, String> {
+    let mut imports: Vec<(String, String)> = vec![];
+    let mut out: Vec<Line> = vec![];
+    for n in t.natives.iter() {
+        out.extend(go_alias_doc(t.clone(), n.name.clone())?.iter().cloned());
+        let imp = n.imps.iter().find(|i| &*i.lang == "go");
+        let found = imp.and_then(|i| Some((i, sources.get(&i.file)?)));
+        let Some((imp, src)) = found else {
+            let why = match imp {
+                None => format!(
+                    "which names no Go type. Write one, and add\n// `go: \"file.go:Type\"` to its declaration."
+                ),
+                Some(i) => format!("whose file, {}, doesn't exist.", i.file),
+            };
+            out.push(Line::L("//".into()));
+            for l in format!("Stands in for {}, {why}", n.name).split('\n') {
+                out.push(Line::L(
+                    format!("// {}", l.trim_start_matches("// ")).into(),
+                ));
+            }
+            out.push(Line::L(format!("type {} struct{{}}", n.name).into()));
+            out.push(Line::L("".into()));
+            continue;
+        };
+        match go_native_type(n, imp, src, &setup, &import_base, &sources, &mut imports)? {
+            Ok(ty) => {
+                out.push(Line::L(format!("type {} = {ty}", n.name).into()));
+                out.push(Line::L("".into()));
+            }
+            Err(e) => {
+                return Ok(GoNatives {
+                    lines: List::default(),
+                    imports: List::default(),
+                    err: MaybeStr::Some(e.into()),
+                });
+            }
+        }
+    }
+    imports.sort();
+    Ok(GoNatives {
+        lines: out.into(),
+        imports: imports
+            .into_iter()
+            .map(|(path, alias)| GoImport {
+                alias: if path.rsplit('/').next() == Some(&*alias) {
+                    "".into()
+                } else {
+                    alias.into()
+                },
+                path: path.into(),
+            })
+            .collect(),
+        err: MaybeStr::None,
+    })
+}
+
+/// A native type's Go type as the types package writes it, adding the
+/// packages it needs to imports (path, name).
+fn go_native_type(
+    n: &NativeType,
+    imp: &ImplRef,
+    src: &str,
+    setup: &GoSetup,
+    import_base: &MaybeStr,
+    sources: &Map<Str, Str>,
+    imports: &mut Vec<(String, String)>,
+) -> Result<Result<String, String>, String> {
+    let (name, file) = (&n.name, &imp.file);
+    let shown = super::gen_leaf::file_name(file);
+    let mut import = |path: String, stem: &str| {
+        if let Some((_, a)) = imports.iter().find(|(p, _)| *p == path) {
+            return a.clone();
+        }
+        let (mut alias, mut i) = (stem.to_string(), 2);
+        while imports.iter().any(|(_, a)| *a == alias) || GO_RESERVED.contains(&&*alias) {
+            alias = format!("{stem}{i}");
+            i += 1;
+        }
+        imports.push((path, alias.clone()));
+        alias
+    };
+    let theirs = go_file_imports(src);
+    let mut out = String::new();
+    for piece in go_type_pieces(&imp.function) {
+        let (package, ty) = match piece {
+            GoPiece::Text(s) => {
+                out.push_str(&s);
+                continue;
+            }
+            GoPiece::Name { package, name } => (package, name),
+        };
+        if !package.is_empty() {
+            let Some(path) = go_package_path(&theirs, &package) else {
+                return Ok(Err(format!(
+                    "{name}'s Go type is {}, but {shown} imports no package {package}: import it there, by that name",
+                    imp.function
+                )));
+            };
+            let alias = import(path, &package);
+            out.push_str(&format!("{alias}.{ty}"));
+            continue;
+        }
+        // A type of the file's own package.
+        let dir = dir_of(file);
+        let types_here = matches!(setup.import, MaybeStr::None);
+        if dir == &*setup.dir {
+            out.push_str(&ty);
+            continue;
+        }
+        let MaybeStr::Some(base) = import_base else {
+            return Ok(Err(format!(
+                "{name}'s Go type is in {shown}, outside the generated types' package, but its import path is unknown (pass --module or run inside a Go module)"
+            )));
+        };
+        let generated = match &setup.import {
+            MaybeStr::Some(i) => i.clone(),
+            MaybeStr::None => base.clone(),
+        };
+        let cycle = (dir.is_empty() && !types_here)
+            || sources.iter().any(|(f, s)| {
+                dir_of(f) == dir && go_file_imports(s).iter().any(|(_, p)| *p == *generated)
+            });
+        if cycle {
+            return Ok(Err(format!(
+                "{name}'s Go type is in {shown}, whose package imports the generated types. They would import it too, and Go allows no such cycle: move {ty} to a package of its own that doesn't import them. Its funcs can stay where they are"
+            )));
+        }
+        if !ty.starts_with(|c: char| c.is_uppercase()) {
+            return Ok(Err(format!(
+                "{name}'s Go type {ty}, in {shown}, isn't exported, and the generated types are in another package: start its name with a capital letter"
+            )));
+        }
+        let path = match join_path(base.clone(), dir.into())? {
+            MaybeStr::Some(p) if !p.is_empty() => p.to_string(),
+            _ => {
+                return Ok(Err(format!(
+                    "{name}: {file} is outside the Go module {base} is in"
+                )));
+            }
+        };
+        let stem = ident(path.rsplit('/').next().unwrap());
+        let alias = import(path, &stem);
+        out.push_str(&format!("{alias}.{ty}"));
+    }
+    Ok(Ok(out))
+}
+
 pub fn go_header(pkg: Str, imports: List<GoImport>) -> Result<Str, String> {
     let imports: Vec<(String, String)> = imports
         .iter()
@@ -954,9 +1324,10 @@ fn signature(prog: &Program, t: &Table, tq: &str, n: i64, name: &str, named: boo
     s
 }
 
-/// The signature an implementation of func n must have.
+/// The signature an implementation of func n must have, with native types as
+/// the user writes them.
 pub fn go_signature(prog: Program, t: Table, tq: Str, n: i64, name: Str) -> Result<Str, String> {
-    Ok(signature(&prog, &t, &tq, n, &name, true).into())
+    Ok(signature(&prog, &own_natives(&t), &tq, n, &name, true).into())
 }
 
 /// Writes the code package's other files: inputs_vandorf.go, stubs_vandorf.go
@@ -1001,7 +1372,7 @@ pub fn go_rest_files(g: GGen, package: Str, setup: GoSetup) -> Result<List<GoFil
             let qual = qn(nodes, n);
             let stub = format!("unimplemented{}", gn(nodes, n));
             w.push(format!(
-                "// {stub} stands in for {qual}, which names no .go implementation. Write"
+                "// {stub} stands in for {qual}, which names no Go implementation. Write"
             ));
             for d in super::gen_leaf::comment_lines("//", &nodes[n as usize].doc) {
                 if !nodes[n as usize].doc.is_empty() {
@@ -1010,9 +1381,9 @@ pub fn go_rest_files(g: GGen, package: Str, setup: GoSetup) -> Result<List<GoFil
             }
             w.push(format!(
                 "//\t{}",
-                signature(&g.prog, &g.table, &g.tq, n, "Name", true)
+                signature(&g.prog, &own_natives(&g.table), &g.tq, n, "Name", true)
             ));
-            w.push("// and add `= \"file.go:Name\"` to its declaration.".into());
+            w.push("// and add `= go: \"file.go:Name\"` to its declaration.".into());
             w.push(format!(
                 "{} {{",
                 signature(&g.prog, &g.table, &g.tq, n, &stub, false)
@@ -1119,6 +1490,12 @@ fn main_file(
             match unfold(&p.ty, &prog.types) {
                 Type::Prim(t) if &**t != "void" => typed.push((p.name.to_string(), t.to_string())),
                 _ => {
+                    if let Some(h) = super::gen_leaf::native_held(&prog.types, &p.ty) {
+                        return Ok(Err(format!(
+                            "{name} runs proc {entry}, but {entry}'s parameter {} {h}, which can't come from the command line",
+                            p.name
+                        )));
+                    }
                     let shown = crate::vcc::run_show_type(unfold(&p.ty, &prog.types).clone())
                         .map_err(|e| e.to_string())?;
                     return Ok(Err(format!(
@@ -1128,6 +1505,11 @@ fn main_file(
                 }
             }
         }
+    }
+    if let Some(h) = super::gen_leaf::native_held(&prog.types, &ret_of(nodes, pid)) {
+        return Ok(Err(format!(
+            "{name} runs proc {entry}, but {entry}'s result {h}, which can't be printed"
+        )));
     }
     let usage = if argv {
         format!("usage: {name} <{}...>", params[0].name)
@@ -2302,6 +2684,7 @@ impl GoHttp<'_> {
                 self.enc(&m.value)
             ),
             TyRef::Named(i) => format!("httpEnc{}", self.t.types[*i as usize].name),
+            TyRef::Native(_) => unreachable!("types with a native value have no JSON"),
         }
     }
 
@@ -2315,6 +2698,7 @@ impl GoHttp<'_> {
                 self.dec(&m.value)
             ),
             TyRef::Named(i) => format!("httpDec{}", self.t.types[*i as usize].name),
+            TyRef::Native(_) => unreachable!("types with a native value have no JSON"),
         }
     }
 
@@ -2322,10 +2706,12 @@ impl GoHttp<'_> {
         self.t.boxed.contains_key(&Str::from(format!("{i}:{n}")))
     }
 
-    /// An encoder and a decoder per named type.
+    /// An encoder and a decoder per named type, except those that hold a
+    /// native value, which JSON can't.
     fn codecs(&mut self) {
         let t = self.t.clone();
-        for (i, nt) in t.types.iter().enumerate() {
+        let native = super::gen_leaf::natives_inside(&t);
+        for (i, nt) in t.types.iter().enumerate().filter(|(i, _)| !native[*i]) {
             let ty = format!("{}{}", self.tq, nt.name);
             match &nt.shape {
                 Shape::Struct(fs) => {
@@ -2805,6 +3191,17 @@ pub fn go_http_files(
         return Ok(GoOut {
             files: List::default(),
             err: MaybeStr::None,
+        });
+    }
+    let native = servers.iter().find_map(|s| {
+        s.routes.iter().find_map(|r| {
+            super::gen_leaf::native_in_route(&prog, &s.name, !s.setup.is_empty(), &r.proc)
+        })
+    });
+    if let Some(e) = native {
+        return Ok(GoOut {
+            files: List::default(),
+            err: MaybeStr::Some(e.into()),
         });
     }
     Ok(match go_http_body(&prog, &t, &setup.tq, &servers) {

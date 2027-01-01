@@ -4,6 +4,7 @@
 pub mod app;
 mod effects;
 mod impls;
+mod pool;
 
 #[cfg(test)]
 mod tests {
@@ -23,6 +24,13 @@ mod tests {
         // ForEach(11) = 385 -> Branch2Begin "sum=385" -> Foo.Call 7 -> Branch2End -> End(S)
         assert_eq!(&*app::run_bar(1, "ab".into()).unwrap(), "end:S");
         assert_eq!(impls::logged(), vec![7]);
+    }
+
+    #[test]
+    fn pool() {
+        // How the jobs are shared out varies, but none is lost or done twice.
+        let out = app::run_pool(9).unwrap();
+        assert!(out.starts_with("9 jobs: "), "{out}");
     }
 
     #[test]

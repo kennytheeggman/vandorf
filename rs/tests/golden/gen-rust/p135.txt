@@ -259,9 +259,9 @@ struct InSumId1 {
     value: i64,
 }
 
-/// Stands in for Merge.G, which names no .rs implementation. Write
+/// Stands in for Merge.G, which names no Rust implementation. Write
 /// `pub fn name(x: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_merge_g(_: i64) -> Result<i64, Error> {
     Err("Merge.G is not implemented".into())
 }

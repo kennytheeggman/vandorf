@@ -35,9 +35,13 @@ type DiffSide = { checks: bool, error: string, prog: Program, failed: map[string
 // (a func).
 func DeclText(src: string, at: int): string = "diff_leaf.rs:decl_text";
 
-// Lists the implementation files a side's funcs name, by path relative to
-// the project, sorted, each once.
+// Lists the implementation files a side's funcs and native types name, by
+// path relative to the project, sorted, each once.
 func LeafPaths(side: DiffSide): []string = "diff_leaf.rs:leaf_paths";
+
+// Says which language each of a side's implementations is in, for a project
+// with the languages langs, as ResolveLabels does.
+func LabelSide(side: DiffSide, langs: []string): DiffSide = "diff_leaf.rs:label_side";
 
 // Checks a revision's files for a diff: parses them, declares what they
 // declare, leaving out each top-level proc whose declaration has an error,
@@ -192,11 +196,12 @@ proc LayOutIn(s: { prog: Program, pid: int }): Layout {
 proc DiffSources(s: { old: { paths: []string, srcs: []string, leaves: map[string]string }, new: { paths: []string, srcs: []string, leaves: map[string]string } }): Json {
 	DiffSources -> CheckSide(s = { paths = this.s.old.paths, srcs = this.s.old.srcs }) as Old;
 	Old -> CheckSide(s = { paths = DiffSources.s.new.paths, srcs = DiffSources.s.new.srcs }) as New;
-	New switch {
-		(this.checks) -> DocumentJson(prog = this.prog),
-		else -> Diff(s = { old = { ..Old, leaves = DiffSources.s.old.leaves }, new = { ..New, leaves = DiffSources.s.new.leaves } }) as Broken
+	New -> id({ old = LabelSide(side = Old, langs = []), new = LabelSide(side = this, langs = []) }) as Sides;
+	Sides switch {
+		(this.new.checks) -> DocumentJson(prog = this.new.prog),
+		else -> Diff(s = { old = { ..Sides.old, leaves = DiffSources.s.old.leaves }, new = { ..Sides.new, leaves = DiffSources.s.new.leaves } }) as Broken
 	};
-	DocumentJson -> Diff(s = { old = { ..Old, leaves = DiffSources.s.old.leaves }, new = { ..New, leaves = DiffSources.s.new.leaves } }) as Checked;
+	DocumentJson -> Diff(s = { old = { ..Sides.old, leaves = DiffSources.s.old.leaves }, new = { ..Sides.new, leaves = DiffSources.s.new.leaves } }) as Checked;
 	Checked -> id(Obj([{ key = "document", value = DocumentJson }, { key = "diff", value = this }]));
 	Broken -> id(Obj([{ key = "document", value = Null() }, { key = "diff", value = this }]));
 }

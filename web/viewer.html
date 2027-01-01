@@ -622,7 +622,7 @@ function renderDrawer(){
         if (!s.imps.length) body += '<p class="note">No implementation named (an interface func, or stubbed).</p>';
         else {
           body += '<div class="impl"><div class="tabs">' + s.imps.map(function(im, i){
-            return '<button data-imp="' + i + '" class="' + (i === (sel.imp || 0) ? 'on' : '') + '">' + esc(im.written + ':' + im.function) + '</button>';
+            return '<button data-imp="' + i + '" class="' + (i === (sel.imp || 0) ? 'on' : '') + '">' + esc((im.label ? im.label + ': ' : '') + im.written + ':' + im.function) + '</button>';
           }).join('') + '<span class="src" id="impSrc"></span></div><pre id="impCode">Loading…</pre></div>';
           setTimeout(function(){ loadImpl(s.imps[sel.imp || 0]); }, 0);
         }
@@ -742,7 +742,7 @@ function loadImpl(im){
     var el2 = $('impCode'); if (!el2 || my !== implSeq) return;
     if (!res.ok){ el2.textContent = res.error; return; }
     var snip = extract(res.source, im.function, im.lang);
-    el2.innerHTML = snip ? highlight(snip.text, im.lang) : esc('// ' + im.function + ' not found in ' + im.path);
+    el2.innerHTML = snip ? highlight(snip.text, im.lang) : esc(im.lang && im.lang !== 'go' && im.lang !== 'rust' ? '// ' + im.function + ' is in ' + im.lang + ', which can’t be shown here: open its file' : '// ' + im.function + ' not found in ' + im.path);
     // A link to the function in its file; without the IDE around, a page.
     var at = snip ? snip.line + 1 : 0;
     $('impSrc').innerHTML = '<a target="_blank" href="/file?path=' + esc(encodeURIComponent(im.path)) + (at ? '&amp;line=' + at : '') + '" data-file="' + esc(im.path) + '"' +

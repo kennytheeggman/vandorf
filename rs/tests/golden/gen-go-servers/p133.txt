@@ -1168,9 +1168,9 @@ import (
 	"errors"
 )
 
-// unimplementedGreetRepeat stands in for Greet.Repeat, which names no .go implementation. Write
+// unimplementedGreetRepeat stands in for Greet.Repeat, which names no Go implementation. Write
 //	func Name(ctx context.Context, s string, n int) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedGreetRepeat(ctx context.Context, _ string, _ int) (string, error) {
 	var zero string
 	return zero, errors.New("Greet.Repeat is not implemented")

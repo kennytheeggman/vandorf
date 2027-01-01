@@ -154,9 +154,9 @@ struct InBB {
 struct InBQ {
 }
 
-/// Stands in for B.Q, which names no .rs implementation. Write
+/// Stands in for B.Q, which names no Rust implementation. Write
 /// `pub fn name() -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_b_q() -> Result<i64, Error> {
     Err("B.Q is not implemented".into())
 }

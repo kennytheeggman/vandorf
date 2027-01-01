@@ -6,6 +6,8 @@ Using vandorf:
   types, expressions, maps, for each and spawns.
 - [Projects](projects.md): `vandorf.toml`, the commands, generated code,
   implementations, executables and HTTP servers.
+- [Native types](native-types.md): values of your own Go and Rust types, such
+  as channels and connections, passed through a program.
 - [The IDE](ide.md): the explorer, diagrams, terminals and settings.
 - [grove](grove.md): the idea tree, ideas as branches and worktrees of any
   git repository, each shown as stacked interiors.

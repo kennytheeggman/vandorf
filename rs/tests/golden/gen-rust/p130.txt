@@ -213,44 +213,44 @@ struct InPD {
     c: types::Str,
 }
 
-/// Stands in for P.A, which names no .rs implementation. Write
+/// Stands in for P.A, which names no Rust implementation. Write
 /// `pub fn name() -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_a() -> Result<i64, Error> {
     Err("P.A is not implemented".into())
 }
 
-/// Stands in for P.B, which names no .rs implementation. Write
+/// Stands in for P.B, which names no Rust implementation. Write
 /// `pub fn name(n: i64) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_b(_: i64) -> Result<i64, Error> {
     Err("P.B is not implemented".into())
 }
 
-/// Stands in for P.C, which names no .rs implementation. Write
+/// Stands in for P.C, which names no Rust implementation. Write
 /// `pub fn name(n: i64) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_c(_: i64) -> Result<types::Str, Error> {
     Err("P.C is not implemented".into())
 }
 
-/// Stands in for P.L, which names no .rs implementation. Write
+/// Stands in for P.L, which names no Rust implementation. Write
 /// `pub fn name(s: types::Str) -> Result<(), E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_l(_: types::Str) -> Result<(), Error> {
     Err("P.L is not implemented".into())
 }
 
-/// Stands in for P.S, which names no .rs implementation. Write
+/// Stands in for P.S, which names no Rust implementation. Write
 /// `pub fn name(n: i64) -> Result<(), E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_s(_: i64) -> Result<(), Error> {
     Err("P.S is not implemented".into())
 }
 
-/// Stands in for P.D, which names no .rs implementation. Write
+/// Stands in for P.D, which names no Rust implementation. Write
 /// `pub fn name(b: i64, b2: i64, c: types::Str) -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_d(_: i64, _: i64, _: types::Str) -> Result<i64, Error> {
     Err("P.D is not implemented".into())
 }

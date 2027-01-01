@@ -1,0 +1,69 @@
+// A worker pool, with two native types: a queue of jobs, and a gauge that
+// counts how many workers are busy. Both are handles, so every copy vandorf
+// makes shares one queue and one gauge.
+
+// Jobs waiting to be done. A Go channel is a handle as it is.
+type Jobs = go: "../go/app/pool.go:chan int", rust: "../rs/src/pool.rs:Jobs";
+// How many workers are busy, and the most there have been. In Go it's in a
+// package of its own, since the generated types import that package.
+type Gauge = go: "../go/gauge/gauge.go:*Gauge", rust: "../rs/src/pool.rs:Gauge";
+type Shared = { jobs: Jobs, gauge: Gauge };
+type Next = enum { Empty, Job(int) };
+
+// Does count jobs with three workers, and says who did how many. The queue
+// has room for only two, so this can finish only if the workers take jobs
+// while Fill is still adding them.
+proc Pool(count: int): string {
+	func OpenJobs(room: int): Jobs = go: "../go/app/pool.go:OpenJobs", rust: "../rs/src/pool.rs:open_jobs";
+	func NewGauge(): Gauge = go: "../go/gauge/gauge.go:New", rust: "../rs/src/pool.rs:new_gauge";
+
+	// Says how many jobs each worker did, and the most done at once.
+	proc Summary(done: []int, gauge: Gauge): string {
+		func Most(gauge: Gauge): int = go: "../go/gauge/gauge.go:Most", rust: "../rs/src/pool.rs:most";
+		func Report(done: []int, most: int): string = go: "../go/app/pool.go:Report", rust: "../rs/src/pool.rs:report";
+
+		Summary -> Most(gauge = this.gauge);
+		Most -> Report(done = Summary.done, most = this);
+	};
+
+	// Adds jobs left..1, waiting whenever the queue is full, then closes it.
+	proc Fill(jobs: Jobs, left: int): void {
+		func Add(jobs: Jobs, job: int) = go: "../go/app/pool.go:Add", rust: "../rs/src/pool.rs:add";
+		func Close(jobs: Jobs) = go: "../go/app/pool.go:Close", rust: "../rs/src/pool.rs:close";
+
+		Fill switch {
+			(this.left == 0) -> Close(jobs = this.jobs),
+			else -> Add(jobs = this.jobs, job = this.left)
+		};
+		Add -> Fill(jobs = Fill.jobs, left = Fill.left - 1);
+	};
+
+	// Does jobs until the queue is closed and empty; gives how many it did.
+	proc Worker(shared: Shared, done: int): int {
+		func Take(jobs: Jobs): Next = go: "../go/app/pool.go:Take", rust: "../rs/src/pool.rs:take";
+		func Start(gauge: Gauge) = go: "../go/gauge/gauge.go:Start", rust: "../rs/src/pool.rs:start";
+		// Stands in for real work: takes 50 ms.
+		func Do(job: int) = go: "../go/app/pool.go:Do", rust: "../rs/src/pool.rs:do_job";
+		func Stop(gauge: Gauge) = go: "../go/gauge/gauge.go:Stop", rust: "../rs/src/pool.rs:stop";
+
+		Worker -> Take(jobs = this.shared.jobs);
+		Take switch {
+			Job(n) -> id(n) as Job,
+			Empty() -> id(Worker.done)
+		};
+		Job -> Start(gauge = Worker.shared.gauge);
+		Start -> Do(job = Job);
+		Do -> Stop(gauge = Worker.shared.gauge);
+		Stop -> Worker(shared = Worker.shared, done = Worker.done + 1);
+	};
+
+	Pool -> OpenJobs(room = 2);
+	OpenJobs -> NewGauge();
+	NewGauge -> id({ jobs = OpenJobs, gauge = this }) as Both;
+	Both -> spawn {
+		Fill(jobs = this.jobs, left = Pool.count),
+		Worker(shared = this, done = 0) as A,
+		Worker(shared = this, done = 0) as B,
+		Worker(shared = this, done = 0) as C
+	} join Summary(done = [this.A, this.B, this.C], gauge = Both.gauge);
+}

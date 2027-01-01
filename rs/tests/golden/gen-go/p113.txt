@@ -456,25 +456,25 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedAreaA stands in for Area.A, which names no .go implementation. Write
+// unimplementedAreaA stands in for Area.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, s types.Shape, k types.AreaK) (float64, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedAreaA(ctx context.Context, _ types.Shape, _ types.AreaK) (float64, error) {
 	var zero float64
 	return zero, errors.New("Area.A is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")
@@ -982,25 +982,25 @@ import (
 	"errors"
 )
 
-// unimplementedAreaA stands in for Area.A, which names no .go implementation. Write
+// unimplementedAreaA stands in for Area.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, s Shape, k AreaK) (float64, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedAreaA(ctx context.Context, _ Shape, _ AreaK) (float64, error) {
 	var zero float64
 	return zero, errors.New("Area.A is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, req Req) (PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ Req) (PageOut, error) {
 	var zero PageOut
 	return zero, errors.New("Page.C is not implemented")
@@ -1520,25 +1520,25 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedAreaA stands in for Area.A, which names no .go implementation. Write
+// unimplementedAreaA stands in for Area.A, which names no Go implementation. Write
 //	func Name(ctx context.Context, s types.Shape, k types.AreaK) (float64, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedAreaA(ctx context.Context, _ types.Shape, _ types.AreaK) (float64, error) {
 	var zero float64
 	return zero, errors.New("Area.A is not implemented")
 }
 
-// unimplementedHiB stands in for Hi.B, which names no .go implementation. Write
+// unimplementedHiB stands in for Hi.B, which names no Go implementation. Write
 //	func Name(ctx context.Context, name string) (string, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedHiB(ctx context.Context, _ string) (string, error) {
 	var zero string
 	return zero, errors.New("Hi.B is not implemented")
 }
 
-// unimplementedPageC stands in for Page.C, which names no .go implementation. Write
+// unimplementedPageC stands in for Page.C, which names no Go implementation. Write
 //	func Name(ctx context.Context, req types.Req) (types.PageOut, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedPageC(ctx context.Context, _ types.Req) (types.PageOut, error) {
 	var zero types.PageOut
 	return zero, errors.New("Page.C is not implemented")

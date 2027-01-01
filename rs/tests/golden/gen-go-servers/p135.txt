@@ -1228,9 +1228,9 @@ import (
 	"errors"
 )
 
-// unimplementedMergeG stands in for Merge.G, which names no .go implementation. Write
+// unimplementedMergeG stands in for Merge.G, which names no Go implementation. Write
 //	func Name(ctx context.Context, x int) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedMergeG(ctx context.Context, _ int) (int, error) {
 	var zero int
 	return zero, errors.New("Merge.G is not implemented")

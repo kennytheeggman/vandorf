@@ -1,0 +1,6 @@
+######## setup None, routes [("POST", "/api/places", "Places"), ("GET", "/api/gather", "Gather"), ("POST", "/api/pick", "Pick"), ("GET", "/api/fan", "Fan"), ("POST", "/api/wrap", "Wrap"), ("GET", "/api/rest", "Rest"), ("POST", "/api/hi", "Hi")], raw []
+error: http server web-api runs proc Gather, but Gather's parameter work holds the native type Queue (in .queue), which can't be JSON
+######## setup None, routes [("GET", "/x", "Missing")], raw []
+error: http server web-api runs proc Missing, but there is no top-level proc Missing
+######## setup None, routes [], raw [("GET", "/raw", "Places")]
+error: http server web-api: raw route proc Places must take one { method: string, path: string, query: map[string]string, headers: map[string]string, body: string } and return { status: int, headers: map[string]string, body: string }

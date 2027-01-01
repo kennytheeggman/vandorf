@@ -154,9 +154,9 @@ struct InPP {
 struct InPX {
 }
 
-/// Stands in for P.X, which names no .rs implementation. Write
+/// Stands in for P.X, which names no Rust implementation. Write
 /// `pub fn name() -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_p_x() -> Result<i64, Error> {
     Err("P.X is not implemented".into())
 }

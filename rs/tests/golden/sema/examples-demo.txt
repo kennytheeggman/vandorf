@@ -46,9 +46,35 @@
 #40 spawned={}
 #40 region 0: parent=-1 entry=41 elem=void nodes=[41, 42, 32] sink=-1
 #40 region_of={32: 0, 41: 0, 42: 0} opens={}
-#43 edge #44: call #45(names:[]string=this.names:[]string, query:string=this.query:string)  text="names = this.names, query = this.query"
-#43 edge #45: call #46(scope:Scope=((this.scope:Scope ++ ["len":{slot=this.scope:Scopelen@Scope,kind="builtin"}])@Scope -- ["tmp"])@Scope, query:string=this.query:string)  text="scope = this.scope + [\"len\": { slot = this.scope.len, kind = \"builtin\" }] - [\"tmp\"], query = this.query"
-#43 edge #46: switch [(this.query in this.scope)] ((this.query:string in this.scope:Scope)) -> call #47(name:string=this.query:string, slot:int=this.scope:Scope[this.query:string]@Scope.slot@{ slot: int, kind: string }, kind:string=this.scope:Scope[this.query:string]@Scope.kind@{ slot: int, kind: string }, total:int=this.scope:Scopelen@Scope)  text="name = this.query, slot = this.scope[this.query].slot, kind = this.scope[this.query].kind, total = this.scope.len"; [else] else -> call #48(name:string=this.query:string, known:[]string=this.scope:Scopekeys@Scope)  text="name = this.query, known = this.scope.keys"
-#43 spawned={}
-#43 region 0: parent=-1 entry=44 elem=void nodes=[44, 45, 46, 47, 48] sink=-1
-#43 region_of={44: 0, 45: 0, 46: 0, 47: 0, 48: 0} opens={}
+#43 edge #44: call #45(room:int=2)  text="room = 2"
+#43 edge #45: call #46()  text=""
+#43 edge #46: call #63(value:{ jobs: Jobs, gauge: Gauge }={jobs=#45:Jobs,gauge=this:Gauge})  text="{ jobs = OpenJobs, gauge = this }"
+#43 edge #63: spawn { call #51(jobs:Jobs=this.jobs:Jobs, left:int=#44.count:int)  text="jobs = this.jobs, left = Pool.count", call #64(shared:Shared=this:{ jobs: Jobs, gauge: Gauge }, done:int=0)  text="shared = this, done = 0", call #65(shared:Shared=this:{ jobs: Jobs, gauge: Gauge }, done:int=0)  text="shared = this, done = 0", call #66(shared:Shared=this:{ jobs: Jobs, gauge: Gauge }, done:int=0)  text="shared = this, done = 0" } join :{ A: int, B: int, C: int } -> call #47(done:[]int=[this.A:int,this.B:int,this.C:int], gauge:Gauge=#63.gauge:Gauge)  text="done = [this.A, this.B, this.C], gauge = Both.gauge"
+#43 spawned={51: 63, 64: 63, 65: 63, 66: 63}
+#43 region 0: parent=-1 entry=44 elem=void nodes=[44, 45, 46, 63, 47] sink=-1
+#43 region_of={44: 0, 45: 0, 46: 0, 47: 0, 63: 0} opens={}
+#47 edge #48: call #49(gauge:Gauge=this.gauge:Gauge)  text="gauge = this.gauge"
+#47 edge #49: call #50(done:[]int=#48.done:[]int, most:int=this:int)  text="done = Summary.done, most = this"
+#47 spawned={}
+#47 region 0: parent=-1 entry=48 elem=void nodes=[48, 49, 50] sink=-1
+#47 region_of={48: 0, 49: 0, 50: 0} opens={}
+#51 edge #52: switch [(this.left == 0)] ((this.left:int == 0 :int)) -> call #54(jobs:Jobs=this.jobs:Jobs)  text="jobs = this.jobs"; [else] else -> call #53(jobs:Jobs=this.jobs:Jobs, job:int=this.left:int)  text="jobs = this.jobs, job = this.left"
+#51 edge #53: call #52(jobs:Jobs=#52.jobs:Jobs, left:int=(#52.left:int - 1 :int))  text="jobs = Fill.jobs, left = Fill.left - 1"
+#51 spawned={}
+#51 region 0: parent=-1 entry=52 elem=void nodes=[52, 54, 53] sink=-1
+#51 region_of={52: 0, 53: 0, 54: 0} opens={}
+#55 edge #56: call #57(jobs:Jobs=this.shared.jobs:Jobs)  text="jobs = this.shared.jobs"
+#55 edge #57: switch [Job(n)] Job($n:int):Next -> call #61(value:int=$n:int)  text="n"; [Empty()] Empty():Next -> call #62(value:int=#56.done:int)  text="Worker.done"
+#55 edge #58: call #59(job:int=#61:int)  text="job = Job"
+#55 edge #59: call #60(gauge:Gauge=#56.shared.gauge:Gauge)  text="gauge = Worker.shared.gauge"
+#55 edge #60: call #56(shared:Shared=#56.shared:Shared, done:int=(#56.done:int + 1 :int))  text="shared = Worker.shared, done = Worker.done + 1"
+#55 edge #61: call #58(gauge:Gauge=#56.shared.gauge:Gauge)  text="gauge = Worker.shared.gauge"
+#55 spawned={}
+#55 region 0: parent=-1 entry=56 elem=void nodes=[56, 57, 61, 62, 58, 59, 60] sink=-1
+#55 region_of={56: 0, 57: 0, 58: 0, 59: 0, 60: 0, 61: 0, 62: 0} opens={}
+#67 edge #68: call #69(names:[]string=this.names:[]string, query:string=this.query:string)  text="names = this.names, query = this.query"
+#67 edge #69: call #70(scope:Scope=((this.scope:Scope ++ ["len":{slot=this.scope:Scopelen@Scope,kind="builtin"}])@Scope -- ["tmp"])@Scope, query:string=this.query:string)  text="scope = this.scope + [\"len\": { slot = this.scope.len, kind = \"builtin\" }] - [\"tmp\"], query = this.query"
+#67 edge #70: switch [(this.query in this.scope)] ((this.query:string in this.scope:Scope)) -> call #71(name:string=this.query:string, slot:int=this.scope:Scope[this.query:string]@Scope.slot@{ slot: int, kind: string }, kind:string=this.scope:Scope[this.query:string]@Scope.kind@{ slot: int, kind: string }, total:int=this.scope:Scopelen@Scope)  text="name = this.query, slot = this.scope[this.query].slot, kind = this.scope[this.query].kind, total = this.scope.len"; [else] else -> call #72(name:string=this.query:string, known:[]string=this.scope:Scopekeys@Scope)  text="name = this.query, known = this.scope.keys"
+#67 spawned={}
+#67 region 0: parent=-1 entry=68 elem=void nodes=[68, 69, 70, 71, 72] sink=-1
+#67 region_of={68: 0, 69: 0, 70: 0, 71: 0, 72: 0} opens={}

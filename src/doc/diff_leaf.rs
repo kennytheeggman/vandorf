@@ -536,8 +536,8 @@ fn leaf_path(sys: &str, file: &str) -> String {
 }
 
 /// Each implementation of a side's funcs: the func's qualified name, its
-/// file relative to the project and its function.
-fn impls(side: &DiffSide) -> Vec<(String, String, String)> {
+/// file relative to the project, its function, and whether it's in Go.
+pub(super) fn impls(side: &DiffSide) -> Vec<(String, String, String, bool)> {
     let mut out = vec![];
     for n in side.prog.nodes.iter() {
         if let NodeKind::Func(f) = &n.kind {
@@ -545,17 +545,46 @@ fn impls(side: &DiffSide) -> Vec<(String, String, String)> {
                 continue;
             };
             for im in f.imps.iter() {
-                out.push((qual(n), leaf_path(sys, &im.file), im.function.to_string()));
+                out.push((
+                    qual(n),
+                    leaf_path(sys, &im.file),
+                    im.function.to_string(),
+                    &*im.lang == "go",
+                ));
             }
         }
     }
     out
 }
 
-/// Lists the implementation files a side's funcs name, by path relative to
-/// the project, sorted, each once.
+/// Says which language each of a side's implementations is in, for a project
+/// with the languages langs, as ResolveLabels does.
+pub fn label_side(side: DiffSide, langs: List<Str>) -> Result<DiffSide, String> {
+    let r = super::labels_leaf::resolve_labels(side.prog.clone(), langs, side.srcs.clone())?;
+    Ok(DiffSide {
+        prog: r.prog,
+        ..side
+    })
+}
+
+/// The files a side's funcs and native types name, by path relative to the
+/// project.
+fn native_files(side: &DiffSide) -> BTreeSet<String> {
+    let types = side.prog.types.iter().flat_map(|t| t.imps.iter());
+    impls(side)
+        .into_iter()
+        .map(|(_, p, ..)| p)
+        .chain(types.filter_map(|im| {
+            let sys = side.paths.get(im.span.file as usize)?;
+            Some(leaf_path(sys, &im.file))
+        }))
+        .collect()
+}
+
+/// Lists the implementation files a side's funcs and native types name, by
+/// path relative to the project, sorted, each once.
 pub fn leaf_paths(side: DiffSide) -> Result<List<Str>, String> {
-    let set: BTreeSet<String> = impls(&side).into_iter().map(|(_, p, _)| p).collect();
+    let set = native_files(&side);
     Ok(set.iter().map(|p| Str::from(p.as_str())).collect())
 }
 
@@ -1433,9 +1462,8 @@ pub fn assemble(old: DiffSide, new: DiffSide, procs: List<JsonField>) -> Result<
         for (which, s) in [(0, &old), (1, &new)] {
             // Each file's functions, found once.
             let mut starts: HashMap<String, HashMap<String, usize>> = HashMap::new();
-            for (q, path, function) in impls(s) {
+            for (q, path, function, go) in impls(s) {
                 let src = s.leaves.get(&Str::from(path.as_str())).map_or("", |t| &**t);
-                let go = path.ends_with(".go");
                 let at = starts
                     .entry(path.clone())
                     .or_insert_with(|| function_starts(src, go))
@@ -1469,17 +1497,12 @@ pub fn assemble(old: DiffSide, new: DiffSide, procs: List<JsonField>) -> Result<
         }
         // An implementation file that changed outside the functions funcs
         // name.
-        let paths: BTreeSet<String> = impls(&old)
-            .into_iter()
-            .chain(impls(&new))
-            .map(|(_, p, _)| p)
-            .collect();
-        for p in paths {
-            let (a, b) = (leaf(&old, &p), leaf(&new, &p));
-            if a != b && !covered.contains(&p) {
+        for p in native_files(&old).union(&native_files(&new)) {
+            let (a, b) = (leaf(&old, p), leaf(&new, p));
+            if a != b && !covered.contains(p) {
                 out.push(outside(
                     "leaf",
-                    &p,
+                    p,
                     if a.is_empty() {
                         "added"
                     } else if b.is_empty() {

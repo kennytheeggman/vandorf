@@ -1,0 +1,1 @@
+(file(type A @5:6(native A @5:6(impl go @9:11 a.go map[string]chan int @13:39)(impl rust @41:45 a.rs A @47:55) @9:55))(type B @62:63(native B @62:63(impl b.go *sql.DB @66:80) @66:80))(type C @87:88(native C @87:88(impl go @91:93 c.go func(a int) (b, error) @95:126) @91:126)))

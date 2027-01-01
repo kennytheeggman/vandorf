@@ -23,12 +23,13 @@ parents. `-C <dir>`, anywhere in a command, runs it as if started in `<dir>`:
 with the line and a caret under it.
 
 `vcc check --json` prints what it found as JSON on stdout instead, for tools
-and agents: `{"ok", "files", "procs", "errors"}`, each error `{"file",
+and agents: `{"ok", "files", "procs", "errors", "warnings"}`, each error `{"file",
 "line", "col", "endLine", "endCol", "at", "end", "message"}`. Lines and
 columns count from 1, in characters; the end is just past the span; `at` and
 `end` are byte offsets. When the project can't be loaded (no manifest, or a
 wrong one) `file` is `""` and there's only the message. It exits 1 if there
-are errors, as `vcc check` does.
+are errors, as `vcc check` does. A warning has the same fields, its `level`
+(`"warning"` or `"note"`) and its `notes`, the lines under it.
 
 `vcc graph` prints the graphs the diagram draws as text: for each proc, its
 signature and where it's declared, its nodes with their signatures and
@@ -39,10 +40,10 @@ marked `// loop`. A nested proc is named `Outer.Inner`:
 $ vcc graph Calc -C examples/demo
 proc Calc(base: int): int  // sys/calc.sys:7
 nodes:
-  func Build(base: int): Expr  // ../go/app/impl.go:Build, ../rs/src/impls.rs:build
-  func Eval(e: Expr, scale: int): int  // ../go/app/impl.go:Eval, ../rs/src/impls.rs:eval
+  func Build(base: int): Expr  // go: ../go/app/impl.go:Build, rust: ../rs/src/impls.rs:build
+  func Eval(e: Expr, scale: int): int  // go: ../go/app/impl.go:Eval, rust: ../rs/src/impls.rs:eval
   Twice = Eval(e: Expr, scale: int): int
-  func Total(xs: []int): int  // ../go/app/impl.go:Total, ../rs/src/impls.rs:total
+  func Total(xs: []int): int  // go: ../go/app/impl.go:Total, rust: ../rs/src/impls.rs:total
 edges:
   Calc -> Build(base = this.base)
   Build -> Eval(e = Add({ l = Neg(this), r = Lit(10) }), scale = 1)
@@ -110,7 +111,7 @@ Each backend emits two artifacts:
 - **types**: a named type for every struct and enum shape. Structurally equal
   types share one name, taken from their typedef or from where the shape
   first appears (e.g. `ForEachStartOut`, `MainStartOut`). Depends on
-  nothing.
+  nothing but the files of the program's [native types](native-types.md).
 - **code**: one state machine per proc. Depends on the types and the
   implementations.
 
@@ -130,17 +131,29 @@ Neither backend overwrites a file it didn't generate.
 
 ## Implementations
 
-A func names its implementation per backend; each backend uses the one with
-its file extension:
+A func names its implementation in each language by the language's table in
+`vandorf.toml`: `go:` for `[go]`, `rust:` for `[rust]`:
 
 ```
-func Start(i: int): { l: []int, s: string } = "../go/app/impl.go:Range", "../rs/src/impls.rs:range";
+func Start(i: int): { l: []int, s: string } = go: "../go/app/impl.go:Range", rust: "../rs/src/impls.rs:range";
 ```
+
+- A project that configures one language can leave the label out: the
+  reference is for that language. A file's extension decides nothing.
+- Two references for one language in a declaration are an error.
+- A label that's no language of the project is allowed, since projects that
+  build other languages can share a `.sys` file. `vcc check` notes each such
+  label once, in case it's a typo.
+- Until the next release, a project with several languages can still leave
+  labels out, and a reference then goes by its extension (`.go`, `.rs`), as it
+  did before labels. `vcc` warns, showing the declaration to write.
 
 Paths are relative to the `.sys` file naming them; each backend resolves
 them against its output directory.
 
-- **Go**: a file in the code package is called directly; one elsewhere is
+- **Go**: the module needs `go 1.22` or later in its `go.mod`. With an older
+  one, generated code compiles, but the branches of a `spawn` mix up their
+  arguments. A file in the code package is called directly; one elsewhere is
   imported (its path from `go.mod`, or `module`).
   `func Range(ctx context.Context, i int) (types.ForEachStartOut, error)`;
   void funcs return just `error`.
@@ -179,13 +192,18 @@ generating each language and before its `post` commands compile it:
 error: Read is implemented by fn read in rs/src/impls.rs, whose signature doesn't match: it returns `Result<Str, _>`, expected `Result<ResString, _>`
  --> sys/io.sys:8:6
   |
-8 | func Read(path: string): Res<string> = "../go/app/impl.go:Read", "../rs/src/impls.rs:read";
+8 | func Read(path: string): Res<string> = go: "../go/app/impl.go:Read", rust: "../rs/src/impls.rs:read";
   |      ^^^^
   = expected:
     /// Reads the file at path.
     pub fn read(path: crate::app::types::Str) -> Result<crate::app::types::ResString, E>
   = found: fn read(path: Str) -> Result<Str, String>
 ```
+
+A [native type](native-types.md) may be written as itself or by its typedef's
+name (`*sql.DB` or `types.Conn`), and a Rust parameter of one is `&T`. Its own
+reference is checked too: a missing file or type is a warning, and so is having
+none for a language, where generated code gets a placeholder.
 
 Each mismatch is an error, and the build stops with all of a language's.
 So a func's declaration, its signature and its doc, is a complete spec of
@@ -198,7 +216,8 @@ A bin (`[bin.<name>]`) runs a top-level proc, `Main` by default (an error if
 there is none). Its parameters are either `int`, `float`, `bool` or
 `string`, taken from the command line in declared order (`usage: demo <a:
 int> <b: string>`), or a single `[]string`, which gets the arguments as they
-are. The result is printed.
+are. The result is printed. It can't be or hold a
+[native type](native-types.md), and neither can the parameters.
 
 - **Go**: a `package main` importing the code package
   (`<go.out>/../cmd/<name>`).
@@ -224,6 +243,7 @@ only the request and the result cross as JSON.
   `{"Tag": payload}`.
 - Results are 200 and JSON. A request that doesn't decode is a 400, a proc
   that fails a 500, both with `{"error": ".."}`.
+- Neither can be or hold a [native type](native-types.md), except in `ctx`.
 
 **Raw routes** (`raw`) hand the proc the request and send back what it
 returns, for anything that isn't JSON in and out. The proc takes one
@@ -239,8 +259,9 @@ manifest, embedded in the executable.
 parameters, once before it listens; if it fails, the server exits without
 listening. Its result is the server's context: every route and raw proc must
 take a parameter `ctx` of exactly its type, which the server fills (a
-request's `ctx` is ignored). The context is read-only; state that changes
-between requests belongs behind an interface.
+request's `ctx` is ignored). Each request gets a copy, so state that changes
+between requests belongs in a [native type](native-types.md) that's a handle,
+such as a connection pool, or behind an interface.
 
 **Commands**: a server with `cli` is a command line too. When its first
 argument is a command rather than a flag (or is `-h` or `--help`), it runs

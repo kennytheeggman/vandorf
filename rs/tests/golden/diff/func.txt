@@ -27,7 +27,7 @@
         "Calc.Start": {
           "mark": "modified",
           "was": {
-            "sublabel": "impl.go:Start · impl.rs:start",
+            "sublabel": "go: impl.go:Start · rust: impl.rs:start",
             "sig": "(n: int): int",
             "args": [
               {

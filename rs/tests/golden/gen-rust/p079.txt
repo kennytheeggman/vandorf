@@ -154,9 +154,9 @@ struct InAA {
 struct InAS {
 }
 
-/// Stands in for A.S, which names no .rs implementation. Write
+/// Stands in for A.S, which names no Rust implementation. Write
 /// `pub fn name() -> Result<i64, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_a_s() -> Result<i64, Error> {
     Err("A.S is not implemented".into())
 }

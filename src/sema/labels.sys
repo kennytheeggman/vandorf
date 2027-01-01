@@ -1,0 +1,45 @@
+// Languages: which one each of a declaration's references to native code is
+// in (`go: "chan.go:Send"`). A label names a table of vandorf.toml, [go] or
+// [rust]. Checking a program doesn't depend on its project, so this is a
+// step after it, with the project's languages.
+
+// Something to tell about a program that isn't an error. level: "warning",
+// or "note" for what may well be meant. notes: lines under it, such as what
+// to write instead.
+type Notice = { level: string, msg: string, span: Span, notes: []string };
+
+// Reports each label that repeats an earlier one of the declaration called
+// name: it has one reference for each language.
+func RepeatedLabels(name: string, labels: []OptIdent): []Diag = "labels_leaf.rs:repeated_labels";
+func ImplLabels(imps: []ImplRef): []OptIdent = "labels_leaf.rs:impl_labels";
+
+// A program with its languages resolved, and what was wrong or to be told.
+type LabeledProgram = { prog: Program, errors: []Diag, notices: []Notice };
+
+// Says which language each implementation in prog, and each native type's
+// type, is in (ImplRef.lang), for
+// a project with the languages langs. A label says it. Without one:
+//
+// - with one language, it's in that one, and an error if the declaration has
+//   another for it;
+// - with several, its file's extension still says, for one release, with a
+//   warning that shows the declaration to write;
+// - with none (no project, or one that builds nothing), the extension says,
+//   and there's no more to tell.
+//
+// A native type's extensions never say it: without a label, it's an error with
+// several languages, and in none with none.
+//
+// A label that's none of langs is fine, since projects can share a file, but
+// noted. srcs: the program's files' texts, to show declarations.
+func ResolveLabels(prog: Program, langs: []string, srcs: []string): LabeledProgram = "labels_leaf.rs:resolve_labels";
+
+// Analyzes a file for a project with the languages langs: Analyze, then
+// ResolveLabels if it found no errors.
+proc AnalyzeFor(s: { srcs: []string, file: File, langs: []string }): LabeledProgram {
+	AnalyzeFor -> Analyze(s = { srcs = this.s.srcs, file = this.s.file });
+	Analyze switch {
+		(this.errors.len > 0) -> id({ prog = this.prog, errors = this.errors, notices = [] }),
+		else -> id(ResolveLabels(prog = this.prog, langs = AnalyzeFor.s.langs, srcs = AnalyzeFor.s.srcs))
+	};
+}

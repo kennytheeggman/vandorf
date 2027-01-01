@@ -60,9 +60,10 @@ proc Vcc(argv: []string): void {
 		else -> Usage(msg = "unknown command " + this[0] + " (see vcc --help)")
 	};
 	ForCheck switch {
-		Ok(c) -> Console.Note(line = "ok: " + Itoa(i = c.project.paths.len) + " files, " + Itoa(i = Procs(nodes = c.prog.nodes).len) + " procs"),
+		Ok(c) -> Notices(c = c, notes = true) as CheckNotices,
 		Err(e) -> Usage(msg = e.msg)
 	};
+	CheckNotices -> Console.Note(line = "ok: " + Itoa(i = this.project.paths.len) + " files, " + Itoa(i = Procs(nodes = this.prog.nodes).len) + " procs");
 	ForGraph switch {
 		Ok(c) -> GraphOfProcs(s = { c = c, names = Tail(xs = Cmd) }),
 		Err(e) -> Usage(msg = e.msg)
@@ -77,20 +78,22 @@ proc Vcc(argv: []string): void {
 	};
 	Document -> Console.Out(text = this) as Printed;
 	ForTest switch {
-		Ok(c) -> Test(s = c),
+		Ok(c) -> Notices(c = c, notes = false) as TestNotices,
 		Err(e) -> Usage(msg = e.msg)
 	};
+	TestNotices -> Test(s = this);
 	// Swallows a command's result: build and test print nothing when they
 	// succeed.
 	func Quiet(s: string): void = "cli/cli_leaf.rs:quiet";
 	Test -> Quiet(s = this) as Tested;
 	Build -> Quiet(s = this) as Built;
 	ForBuild switch {
-		Ok(c) -> switch {
-			(Cmd.len == 2) -> Build(s = { c = c, only = Cmd[1] }),
-			else -> Build(s = { c = c, only = "" })
-		},
+		Ok(c) -> Notices(c = c, notes = false) as BuildNotices,
 		Err(e) -> Usage(msg = e.msg)
+	};
+	BuildNotices switch {
+		(Cmd.len == 2) -> Build(s = { c = this, only = Cmd[1] }),
+		else -> Build(s = { c = this, only = "" })
 	};
 }
 

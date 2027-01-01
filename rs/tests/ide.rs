@@ -86,6 +86,32 @@ fn overview_shows_each_servers_command_line() {
 }
 
 #[test]
+fn says_which_language_each_implementation_is_in() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ide-labels");
+    std::fs::create_dir_all(dir.join("sys")).unwrap();
+    let rel = dir.strip_prefix(std::env::current_dir().unwrap()).unwrap().join("sys/a.sys");
+    let compile = |langs: &str, refs: &str| {
+        std::fs::write(dir.join("vandorf.toml"), format!("[project]\nname = \"l\"\nsources = [\"sys\"]\n{langs}")).unwrap();
+        std::fs::write(dir.join("sys/a.sys"), format!("proc P(): int {{ func F(): int = {refs}; P -> F(); }}")).unwrap();
+        let body = serde_json::json!({ "path": rel.to_str().unwrap(), "previews": false }).to_string();
+        let v: serde_json::Value = serde_json::from_str(&req("POST", "/api/compile", &[], &[], &body).body).unwrap();
+        v
+    };
+    let imps = |v: &serde_json::Value| -> Vec<(serde_json::Value, serde_json::Value)> {
+        v["symbols"]["nodes"]["P.F"]["imps"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(|i| (i["label"].clone(), i["lang"].clone())).collect()
+    };
+    let (go, rust) = ("[go]\nout = \"go/app\"\n", "[rust]\nout = \"rs/src/app\"\n");
+    let none = serde_json::Value::Null;
+    // By label; by the project's only language; by extension, for now.
+    assert_eq!(imps(&compile(&format!("{go}{rust}"), r#"go: "x.h:F", c: "x.c:f""#)), [("go".into(), "go".into()), ("c".into(), "c".into())]);
+    assert_eq!(imps(&compile(rust, r#""x.h:f""#)), [(none.clone(), "rust".into())]);
+    assert_eq!(imps(&compile(&format!("{go}{rust}"), r#""a.go:F", "a.rs:f""#)), [(none.clone(), "go".into()), (none, "rust".into())]);
+    // What check says is wrong, the IDE does.
+    let v = compile(rust, r#""a.go:F", "a.rs:f""#);
+    assert!(v["ok"] == false && v["diagnostics"][0]["msg"].as_str().unwrap().contains("2 references for rust"), "{v}");
+}
+
+#[test]
 fn terminal_frame_is_inert_until_the_standalone_ide_mounts_it() {
     for query in [&[][..], &[("embedded", "1")][..]] {
         let page = req("GET", "/", query, &[], "");

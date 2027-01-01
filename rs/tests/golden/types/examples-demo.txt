@@ -4,6 +4,10 @@ Measured = { kind: string, area: float }
 Fold = { xs: []Measured, r: Report, i: int }
 Expr = enum { Lit(int), Neg(Expr), Add({ l: Expr, r: Expr }) }
 Outcome = enum { I(string), S, B({ i: int }) }
+Jobs = Jobs
+Gauge = Gauge
+Shared = { jobs: Jobs, gauge: Gauge }
+Next = enum { Empty, Job(int) }
 Scope = map[string]{ slot: int, kind: string }
 Shape accepts Shape: true
 Shape accepts Report: false
@@ -11,6 +15,10 @@ Shape accepts Measured: false
 Shape accepts Fold: false
 Shape accepts Expr: false
 Shape accepts Outcome: false
+Shape accepts Jobs: false
+Shape accepts Gauge: false
+Shape accepts Shared: false
+Shape accepts Next: false
 Shape accepts Scope: false
 Report accepts Shape: false
 Report accepts Report: true
@@ -18,6 +26,10 @@ Report accepts Measured: false
 Report accepts Fold: false
 Report accepts Expr: false
 Report accepts Outcome: false
+Report accepts Jobs: false
+Report accepts Gauge: false
+Report accepts Shared: false
+Report accepts Next: false
 Report accepts Scope: false
 Measured accepts Shape: false
 Measured accepts Report: false
@@ -25,6 +37,10 @@ Measured accepts Measured: true
 Measured accepts Fold: false
 Measured accepts Expr: false
 Measured accepts Outcome: false
+Measured accepts Jobs: false
+Measured accepts Gauge: false
+Measured accepts Shared: false
+Measured accepts Next: false
 Measured accepts Scope: false
 Fold accepts Shape: false
 Fold accepts Report: false
@@ -32,6 +48,10 @@ Fold accepts Measured: false
 Fold accepts Fold: true
 Fold accepts Expr: false
 Fold accepts Outcome: false
+Fold accepts Jobs: false
+Fold accepts Gauge: false
+Fold accepts Shared: false
+Fold accepts Next: false
 Fold accepts Scope: false
 Expr accepts Shape: false
 Expr accepts Report: false
@@ -39,6 +59,10 @@ Expr accepts Measured: false
 Expr accepts Fold: false
 Expr accepts Expr: true
 Expr accepts Outcome: false
+Expr accepts Jobs: false
+Expr accepts Gauge: false
+Expr accepts Shared: false
+Expr accepts Next: false
 Expr accepts Scope: false
 Outcome accepts Shape: false
 Outcome accepts Report: false
@@ -46,11 +70,63 @@ Outcome accepts Measured: false
 Outcome accepts Fold: false
 Outcome accepts Expr: false
 Outcome accepts Outcome: true
+Outcome accepts Jobs: false
+Outcome accepts Gauge: false
+Outcome accepts Shared: false
+Outcome accepts Next: false
 Outcome accepts Scope: false
+Jobs accepts Shape: false
+Jobs accepts Report: false
+Jobs accepts Measured: false
+Jobs accepts Fold: false
+Jobs accepts Expr: false
+Jobs accepts Outcome: false
+Jobs accepts Jobs: true
+Jobs accepts Gauge: false
+Jobs accepts Shared: false
+Jobs accepts Next: false
+Jobs accepts Scope: false
+Gauge accepts Shape: false
+Gauge accepts Report: false
+Gauge accepts Measured: false
+Gauge accepts Fold: false
+Gauge accepts Expr: false
+Gauge accepts Outcome: false
+Gauge accepts Jobs: false
+Gauge accepts Gauge: true
+Gauge accepts Shared: false
+Gauge accepts Next: false
+Gauge accepts Scope: false
+Shared accepts Shape: false
+Shared accepts Report: false
+Shared accepts Measured: false
+Shared accepts Fold: false
+Shared accepts Expr: false
+Shared accepts Outcome: false
+Shared accepts Jobs: false
+Shared accepts Gauge: false
+Shared accepts Shared: true
+Shared accepts Next: false
+Shared accepts Scope: false
+Next accepts Shape: false
+Next accepts Report: false
+Next accepts Measured: false
+Next accepts Fold: false
+Next accepts Expr: false
+Next accepts Outcome: false
+Next accepts Jobs: false
+Next accepts Gauge: false
+Next accepts Shared: false
+Next accepts Next: true
+Next accepts Scope: false
 Scope accepts Shape: false
 Scope accepts Report: false
 Scope accepts Measured: false
 Scope accepts Fold: false
 Scope accepts Expr: false
 Scope accepts Outcome: false
+Scope accepts Jobs: false
+Scope accepts Gauge: false
+Scope accepts Shared: false
+Scope accepts Next: false
 Scope accepts Scope: true

@@ -156,9 +156,9 @@ struct InToolA {
     args: types::List<types::Str>,
 }
 
-/// Stands in for Tool.A, which names no .rs implementation. Write
+/// Stands in for Tool.A, which names no Rust implementation. Write
 /// `pub fn name(args: types::List<types::Str>) -> Result<types::Str, E>`
-/// and add `= "file.rs:name"` to its declaration.
+/// and add `= rust: "file.rs:name"` to its declaration.
 fn unimplemented_tool_a(_: types::List<types::Str>) -> Result<types::Str, Error> {
     Err("Tool.A is not implemented".into())
 }

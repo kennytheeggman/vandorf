@@ -31,18 +31,38 @@ proc PItems(toks: []Tok, pos: int, acc: File): R<File> {
 }
 
 // Parses a typedef after its `type`: its name, any type parameters, and the
-// type it names, up to its `;`.
+// type it names, up to its `;`: a type, or a native one's references.
 //
-//   typedef := 'type' IDENT params '=' type ';'
+//   typedef := 'type' IDENT params '=' (type | nativeref (',' nativeref)*) ';'
 proc PTypeDecl(toks: []Tok, pos: int): R<TypeDecl> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
 	PTypeDecl -> At(toks = this.toks, pos = this.pos);
 	At -> NeedIdent(toks = this.toks, pos = this.pos, what = "the type's name");
 	NeedIdent -> PParams(toks = this.toks, pos = this.pos);
 	PParams -> Expect(toks = At.toks, pos = this.pos, text = "=", what = "= after the type's name") as Eq;
-	Eq -> PType(toks = this.toks, pos = this.pos);
-	PType -> Expect(toks = At.toks, pos = this.pos, text = ";", what = "; after the type") as Semi;
-	Semi -> id({ x = { name = MkIdent(t = NeedIdent.tok), params = PParams.x, ty = PType.x, doc = At.prev.doc }, pos = this.pos });
+	Eq -> PTypeBody(toks = this.toks, pos = this.pos, name = MkIdent(t = NeedIdent.tok));
+	PTypeBody -> Expect(toks = At.toks, pos = this.pos, text = ";", what = "; after the type") as Semi;
+	Semi -> id({ x = { name = MkIdent(t = NeedIdent.tok), params = PParams.x, ty = PTypeBody.x, doc = At.prev.doc }, pos = this.pos });
+}
+
+// Parses what the typedef `name` stands for, after its `=`: a native type if
+// a string, or a language's name and a `:`, comes next; any other type
+// otherwise.
+proc PTypeBody(toks: []Tok, pos: int, name: Ident): R<TypeExpr> {
+	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
+	// Whether a reference to native code starts at pos.
+	func StartsRef(toks: []Tok, pos: int): bool = "leaf.rs:starts_native_ref";
+	// Splits each reference's "file:type" at its first `:`, as the type may
+	// have more of them, keeping its label; fails at the first where one side
+	// is missing.
+	func TypesOf(refs: []NativeRef): []ImplRef = "leaf.rs:native_types_of";
+	PTypeBody -> At(toks = this.toks, pos = this.pos);
+	At switch {
+		(StartsRef(toks = this.toks, pos = this.pos)) -> PNativeRefs(toks = this.toks, pos = this.pos, what = "\"file:type\""),
+		else -> PType(toks = this.toks, pos = this.pos)
+	};
+	PNativeRefs -> At(toks = At.toks, pos = this.pos) as After;
+	After -> id({ x = { kind = Native({ name = PTypeBody.name, imps = TypesOf(refs = PNativeRefs.x) }), span = { at = At.tok.at, end = this.prev.end, file = At.tok.file } }, pos = this.pos });
 }
 
 // Parses a generic typedef's type parameters, if a `<` follows its name;
@@ -99,7 +119,7 @@ proc PFuncs(toks: []Tok, pos: int): R<[]Func> {
 // (void if none) and its implementations.
 //
 //   func := IDENT '(' (field (',' field)*)? ')' (':' type)?
-//           ('=' STRING (',' STRING)*)?
+//           ('=' nativeref (',' nativeref)*)?
 proc PFunc(toks: []Tok, pos: int): R<Func> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
 	PFunc -> At(toks = this.toks, pos = this.pos);
@@ -120,32 +140,48 @@ proc PFunc(toks: []Tok, pos: int): R<Func> {
 // Parses a func's implementations, if an `=` follows its signature; none
 // otherwise.
 //
-//   impls := ('=' STRING (',' STRING)*)?
+//   impls := ('=' nativeref (',' nativeref)*)?
 proc PImpls(toks: []Tok, pos: int): R<[]ImplRef> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
 	PImpls -> At(toks = this.toks, pos = this.pos);
 	At switch {
-		(IsSym(t = this.tok, s = "=")) -> PImplList(toks = this.toks, pos = this.pos + 1),
+		(IsSym(t = this.tok, s = "=")) -> PNativeRefs(toks = this.toks, pos = this.pos + 1, what = "\"file:function\""),
 		else -> id({ x = [], pos = this.pos })
 	};
-	PImplList -> id(this);
+	PNativeRefs -> id({ x = ImplsOf(refs = this.x), pos = this.pos });
 }
 
-// Parses a comma-separated list of "file:function" strings, each split into
-// the file and function it names.
+// Parses a declaration's references to native code, one for each language,
+// separated by commas. `what`: what each string is, for messages.
 //
-//   STRING (',' STRING)*
-proc PImplList(toks: []Tok, pos: int): R<[]ImplRef> {
+//   nativeref (',' nativeref)*
+proc PNativeRefs(toks: []Tok, pos: int, what: string): R<[]NativeRef> {
 	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
-	func Loop(toks: []Tok, pos: int, acc: []ImplRef): AtAcc<[]ImplRef> = "leaf.rs:at_impls";
-	PImplList -> At(toks = this.toks, pos = this.pos);
+	func Loop(toks: []Tok, pos: int, acc: []NativeRef): AtAcc<[]NativeRef> = "leaf.rs:at_native_refs";
+	PNativeRefs -> At(toks = this.toks, pos = this.pos);
 	At -> Loop(toks = this.toks, pos = this.pos, acc = []);
-	Loop -> NeedStr(toks = this.cur.toks, pos = this.cur.pos, what = "an implementation, \"file:function\"");
-	NeedStr -> At(toks = this.toks, pos = this.pos) as After;
+	Loop -> PNativeRef(toks = this.cur.toks, pos = this.cur.pos, what = PNativeRefs.what);
+	PNativeRef -> At(toks = Loop.cur.toks, pos = this.pos) as After;
 	After switch {
-		(IsSym(t = this.tok, s = ",")) -> Loop(toks = this.toks, pos = this.pos + 1, acc = Loop.acc + [ImplOf(t = NeedStr.tok)]),
-		else -> id({ x = Loop.acc + [ImplOf(t = NeedStr.tok)], pos = this.pos })
+		(IsSym(t = this.tok, s = ",")) -> Loop(toks = this.toks, pos = this.pos + 1, acc = Loop.acc + [PNativeRef.x]),
+		else -> id({ x = Loop.acc + [PNativeRef.x], pos = this.pos })
 	};
+}
+
+// Parses one reference to native code: a string, after its language's name
+// and a `:` unless they're left out.
+//
+//   nativeref := (IDENT ':')? STRING
+proc PNativeRef(toks: []Tok, pos: int, what: string): R<NativeRef> {
+	func At(toks: []Tok, pos: int): Cur = "leaf.rs:at";
+	PNativeRef -> At(toks = this.toks, pos = this.pos);
+	At switch {
+		(this.tok.kind == "ident") -> Expect(toks = this.toks, pos = this.pos + 1, text = ":", what = ": after the language's name"),
+		else -> NeedStr(toks = this.toks, pos = this.pos, what = "a language's name or " + PNativeRef.what) as Bare
+	};
+	Expect -> NeedStr(toks = this.toks, pos = this.pos, what = PNativeRef.what + " after the language's name") as Labeled;
+	Bare -> id({ x = { label = None(), text = this.tok.text, span = SpanOf(t = this.tok) }, pos = this.pos });
+	Labeled -> id({ x = { label = Some(MkIdent(t = At.tok)), text = this.tok.text, span = SpanOf(t = this.tok) }, pos = this.pos });
 }
 
 // Parses a proc after its `proc`: its signature, then its body's funcs,

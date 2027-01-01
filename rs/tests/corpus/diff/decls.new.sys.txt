@@ -1,16 +1,16 @@
 interface Store {
 	// Reads a key.
-	func Get(key: string, fallback: string): string = "store.go:Get", "store.rs:get";
-	func Put(key: string, value: string) = "store.go:Put", "store.rs:put";
-	func Delete(key: string) = "store.go:Delete", "store.rs:delete";
+	func Get(key: string, fallback: string): string = go: "store.go:Get", rust: "store.rs:get";
+	func Put(key: string, value: string) = go: "store.go:Put", rust: "store.rs:put";
+	func Delete(key: string) = go: "store.go:Delete", rust: "store.rs:delete";
 }
 
 interface Clock {
-	func Now(): int = "clock.rs:now";
+	func Now(): int = rust: "clock.rs:now";
 }
 
 // Trims spaces.
-func Trim(s: string): string = "util.rs:trim_spaces";
+func Trim(s: string): string = rust: "util.rs:trim_spaces";
 
 proc Main(key: string): string {
 	Main -> Store.Get(key = this.key, fallback = "");

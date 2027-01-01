@@ -1350,27 +1350,27 @@ import (
 	"example.com/app/types"
 )
 
-// unimplementedLogLine stands in for Log.Line, which names no .go implementation. Write
+// unimplementedLogLine stands in for Log.Line, which names no Go implementation. Write
 //	// Writes one line.
 //	func Name(ctx context.Context, s string) (bool, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedLogLine(ctx context.Context, _ string) (bool, error) {
 	var zero bool
 	return zero, errors.New("Log.Line is not implemented")
 }
 
-// unimplementedMeasureArea stands in for Measure.Area, which names no .go implementation. Write
+// unimplementedMeasureArea stands in for Measure.Area, which names no Go implementation. Write
 //	// The area of one shape.
 //	func Name(ctx context.Context, s types.Shape) (types.Measured, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedMeasureArea(ctx context.Context, _ types.Shape) (types.Measured, error) {
 	var zero types.Measured
 	return zero, errors.New("Measure.Area is not implemented")
 }
 
-// unimplementedMeasureSum stands in for Measure.Sum, which names no .go implementation. Write
+// unimplementedMeasureSum stands in for Measure.Sum, which names no Go implementation. Write
 //	func Name(ctx context.Context, xs []types.Measured) (int, error)
-// and add `= "file.go:Name"` to its declaration.
+// and add `= go: "file.go:Name"` to its declaration.
 func unimplementedMeasureSum(ctx context.Context, _ []types.Measured) (int, error) {
 	var zero int
 	return zero, errors.New("Measure.Sum is not implemented")

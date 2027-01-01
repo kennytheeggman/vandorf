@@ -41,8 +41,32 @@ Bar.End func (r: Outcome): string = ../go/app/impl.go:Finish, ../rs/src/impls.rs
 Main proc parent=-1 entry=41 ret=string locals=[41, 42]
 Main.Main sig of 40 (a: int, b: string)
 Main.Start func (a: int, b: string): { a: int, b: string } = ../go/app/impl.go:Args, ../rs/src/impls.rs:args
-Resolve proc parent=-1 entry=44 ret=string locals=[44, 45, 46, 47, 48]
-Resolve.Resolve sig of 43 (names: []string, query: string)
+Pool proc parent=-1 entry=44 ret=string locals=[44, 45, 46, 47, 51, 55, 63, 64, 65, 66]
+Pool.Pool sig of 43 (count: int)
+Pool.OpenJobs func (room: int): Jobs = ../go/app/pool.go:OpenJobs, ../rs/src/pool.rs:open_jobs
+Pool.NewGauge func (): Gauge = ../go/gauge/gauge.go:New, ../rs/src/pool.rs:new_gauge
+Pool.Summary proc parent=43 entry=48 ret=string locals=[48, 49, 50]
+Pool.Summary.Summary sig of 47 (done: []int, gauge: Gauge)
+Pool.Summary.Most func (gauge: Gauge): int = ../go/gauge/gauge.go:Most, ../rs/src/pool.rs:most
+Pool.Summary.Report func (done: []int, most: int): string = ../go/app/pool.go:Report, ../rs/src/pool.rs:report
+Pool.Fill proc parent=43 entry=52 ret=void locals=[52, 53, 54]
+Pool.Fill.Fill sig of 51 (jobs: Jobs, left: int)
+Pool.Fill.Add func (jobs: Jobs, job: int): void = ../go/app/pool.go:Add, ../rs/src/pool.rs:add
+Pool.Fill.Close func (jobs: Jobs): void = ../go/app/pool.go:Close, ../rs/src/pool.rs:close
+Pool.Worker proc parent=43 entry=56 ret=int locals=[56, 57, 58, 59, 60, 61, 62]
+Pool.Worker.Worker sig of 55 (shared: Shared, done: int)
+Pool.Worker.Take func (jobs: Jobs): Next = ../go/app/pool.go:Take, ../rs/src/pool.rs:take
+Pool.Worker.Start func (gauge: Gauge): void = ../go/gauge/gauge.go:Start, ../rs/src/pool.rs:start
+Pool.Worker.Do func (job: int): void = ../go/app/pool.go:Do, ../rs/src/pool.rs:do_job
+Pool.Worker.Stop func (gauge: Gauge): void = ../go/gauge/gauge.go:Stop, ../rs/src/pool.rs:stop
+Pool.Worker.Job id ()
+Pool.Worker.id1 id (value: int)
+Pool.Both id ()
+Pool.A alias of 55
+Pool.B alias of 55
+Pool.C alias of 55
+Resolve proc parent=-1 entry=68 ret=string locals=[68, 69, 70, 71, 72]
+Resolve.Resolve sig of 67 (names: []string, query: string)
 Resolve.Declare func (names: []string, query: string): { scope: Scope, query: string } = ../go/app/impl.go:Declare, ../rs/src/impls.rs:declare
 Resolve.Adjust func (scope: Scope, query: string): { scope: Scope, query: string } = ../go/app/impl.go:Adjust, ../rs/src/impls.rs:adjust
 Resolve.Found func (name: string, slot: int, kind: string, total: int): string = ../go/app/impl.go:Found, ../rs/src/impls.rs:found
@@ -55,5 +79,6 @@ global ForEach = 27 = 27
 global Hello = 7 = 7
 global Main = 40 = 40
 global Measure = 1 = 1
-global Resolve = 43 = 43
-top [1, 7, 10, 16, 27, 32, 40, 43] 7, 10, 16, 27, 32, 40, 43]
+global Pool = 43 = 43
+global Resolve = 67 = 67
+top [1, 7, 10, 16, 27, 32, 40, 43, 67] 7, 10, 16, 27, 32, 40, 43, 67]

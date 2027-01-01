@@ -1,0 +1,911 @@
+{
+  "grids": {
+    "Fan": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Fan.Fan",
+              "type": 3,
+              "label": "Fan",
+              "sublabel": "(conns: []Conn, queue: Queue)",
+              "doc": "In a for each and what it collects, a spawn, a detach and its join."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Count",
+              "type": 0,
+              "label": "Count",
+              "sublabel": "go: ../db/db.go:Count · rust: db.rs:count",
+              "sig": "(conn: Conn, table: string): int"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Fan.Total",
+              "type": 1,
+              "label": "Fan.Total",
+              "sig": "(xs: []int): int"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Send",
+              "type": 0,
+              "label": "Send",
+              "sublabel": "go: ../queue/queue.go:Send · rust: ../native/queue.rs:send",
+              "sig": "(queue: Queue, item: int): void",
+              "branch": "joined"
+            },
+            {
+              "id": "Fan.A",
+              "type": 0,
+              "label": "A",
+              "sublabel": "instance of Open",
+              "sig": "(path: string): Conn",
+              "branch": "joined"
+            },
+            {
+              "id": "Fan.Late",
+              "type": 0,
+              "label": "Late",
+              "sublabel": "instance of Send",
+              "sig": "(queue: Queue, item: int): void",
+              "branch": "detached"
+            },
+            {
+              "id": "Pick",
+              "type": 1,
+              "label": "Pick",
+              "sig": "(got: Got, spare: Conn): Conn",
+              "doc": "Bound by a pattern, and returned.",
+              "branch": "joined"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Fan.Both",
+              "type": 1,
+              "label": "Fan.Both",
+              "sig": "(a: Conn, b: Conn): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Fan.Fan|2|Count",
+          "type": 2,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "Conn",
+          "call": "Count(conn: Conn, table: string)",
+          "args": "conn = this, table = \"t\""
+        },
+        {
+          "id": "Count|4|Fan.Total",
+          "type": 4,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "[]int",
+          "call": "Total(xs: []int)",
+          "args": "xs = this"
+        },
+        {
+          "id": "Fan.Total|5|Send",
+          "type": 5,
+          "source": [
+            2,
+            0
+          ],
+          "target": [
+            3,
+            0
+          ],
+          "valueType": "int",
+          "call": "Send(queue: Queue, item: int)",
+          "args": "queue = Fan.queue, item = this"
+        },
+        {
+          "id": "Fan.Total|5|Fan.A",
+          "type": 5,
+          "source": [
+            2,
+            0
+          ],
+          "target": [
+            3,
+            1
+          ],
+          "valueType": "int",
+          "call": "A(path: string)",
+          "args": "path = \"a\""
+        },
+        {
+          "id": "Fan.Total|5|Fan.Late",
+          "type": 5,
+          "source": [
+            2,
+            0
+          ],
+          "target": [
+            3,
+            2
+          ],
+          "valueType": "int",
+          "call": "Late(queue: Queue, item: int)",
+          "args": "queue = Fan.queue, item = 0"
+        },
+        {
+          "id": "Fan.Total|5|Pick",
+          "type": 5,
+          "source": [
+            2,
+            0
+          ],
+          "target": [
+            3,
+            3
+          ],
+          "valueType": "int",
+          "call": "Pick(got: Got, spare: Conn)",
+          "args": "got = Opened(Fan.conns[0]), spare = Fan.conns[0]"
+        },
+        {
+          "id": "Send|6|Fan.Both",
+          "type": 6,
+          "source": [
+            3,
+            0
+          ],
+          "target": [
+            4,
+            0
+          ],
+          "valueType": "{ A: Conn, Pick: Conn }",
+          "call": "Both(a: Conn, b: Conn)",
+          "args": "a = this.A, b = this.Pick"
+        },
+        {
+          "id": "Fan.A|6|Fan.Both",
+          "type": 6,
+          "source": [
+            3,
+            1
+          ],
+          "target": [
+            4,
+            0
+          ],
+          "valueType": "{ A: Conn, Pick: Conn }",
+          "call": "Both(a: Conn, b: Conn)",
+          "args": "a = this.A, b = this.Pick"
+        },
+        {
+          "id": "Pick|6|Fan.Both",
+          "type": 6,
+          "source": [
+            3,
+            3
+          ],
+          "target": [
+            4,
+            0
+          ],
+          "valueType": "{ A: Conn, Pick: Conn }",
+          "call": "Both(a: Conn, b: Conn)",
+          "args": "a = this.A, b = this.Pick"
+        }
+      ]
+    },
+    "Fan.Both": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Fan.Both.Both",
+              "type": 3,
+              "label": "Both",
+              "sublabel": "(a: Conn, b: Conn)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Count",
+              "type": 0,
+              "label": "Count",
+              "sublabel": "go: ../db/db.go:Count · rust: db.rs:count",
+              "sig": "(conn: Conn, table: string): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Fan.Both.Both|0|Count",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ a: Conn, b: Conn }",
+          "call": "Count(conn: Conn, table: string)",
+          "args": "conn = this.a, table = \"u\""
+        }
+      ]
+    },
+    "Fan.Total": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Fan.Total.Total",
+              "type": 3,
+              "label": "Total",
+              "sublabel": "(xs: []int)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Fan.Total.Total→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Fan.Total.Total|0|Fan.Total.Total→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ xs: []int }",
+          "call": "id1(value: int)",
+          "args": "this.xs.len"
+        }
+      ]
+    },
+    "Gather": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Gather.Gather",
+              "type": 3,
+              "label": "Gather",
+              "sublabel": "(work: Work, more: []Conn, named: Named)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Pick",
+              "type": 1,
+              "label": "Pick",
+              "sig": "(got: Got, spare: Conn): Conn",
+              "doc": "Bound by a pattern, and returned."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Count",
+              "type": 0,
+              "label": "Count",
+              "sublabel": "go: ../db/db.go:Count · rust: db.rs:count",
+              "sig": "(conn: Conn, table: string): int"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Send",
+              "type": 0,
+              "label": "Send",
+              "sublabel": "go: ../queue/queue.go:Send · rust: ../native/queue.rs:send",
+              "sig": "(queue: Queue, item: int): void"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Move",
+              "type": 0,
+              "label": "Move",
+              "sublabel": "go: ../db/db.go:Move · rust: db.rs:move_all",
+              "sig": "(from: Conn, to: Conn): void"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Move→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Gather.Gather|0|Pick",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ work: Work, more: []Conn, named: Named }",
+          "call": "Pick(got: Got, spare: Conn)",
+          "args": "got = Many({ conns = this.more + this.named.values, n = this.more.len }), spare = this.named[\"a\"]"
+        },
+        {
+          "id": "Pick|0|Count",
+          "type": 0,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "Conn",
+          "call": "Count(conn: Conn, table: string)",
+          "args": "conn = this, table = \"t\""
+        },
+        {
+          "id": "Count|0|Send",
+          "type": 0,
+          "source": [
+            2,
+            0
+          ],
+          "target": [
+            3,
+            0
+          ],
+          "valueType": "int",
+          "call": "Send(queue: Queue, item: int)",
+          "args": "queue = Gather.work.queue, item = this"
+        },
+        {
+          "id": "Send|0|Move",
+          "type": 0,
+          "source": [
+            3,
+            0
+          ],
+          "target": [
+            4,
+            0
+          ],
+          "valueType": "void",
+          "call": "Move(from: Conn, to: Conn)",
+          "args": "from = Pick, to = Gather.more[0]"
+        },
+        {
+          "id": "Move|0|Move→id",
+          "type": 0,
+          "source": [
+            4,
+            0
+          ],
+          "target": [
+            5,
+            0
+          ],
+          "valueType": "void",
+          "call": "id1(value: int)",
+          "args": "Count + All(conns = Gather.more) + Gather.named.len"
+        }
+      ]
+    },
+    "Hi": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Hi.Hi",
+              "type": 3,
+              "label": "Hi",
+              "sublabel": "(name: string)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Hi.Hi→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Hi.Hi|0|Hi.Hi→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ name: string }",
+          "call": "id1(value: Plain)",
+          "args": "{ n = this.name.len, xs = [1] }"
+        }
+      ]
+    },
+    "Pick": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Pick.Pick",
+              "type": 3,
+              "label": "Pick",
+              "sublabel": "(got: Got, spare: Conn)",
+              "doc": "Bound by a pattern, and returned."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Pick.G",
+              "type": 0,
+              "label": "G",
+              "sublabel": "id"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Pick.G→id",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "Pick.G→id#2",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "Pick.G→id#3",
+              "type": 0,
+              "label": "id"
+            },
+            {
+              "id": "Pick.G→id#4",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Pick.Pick|0|Pick.G",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ got: Got, spare: Conn }",
+          "call": "G(value: Got)",
+          "args": "this.got"
+        },
+        {
+          "id": "Pick.G|1|Pick.G→id",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "label": "Opened(c)",
+          "valueType": "Got",
+          "call": "id1(value: Conn)",
+          "args": "c"
+        },
+        {
+          "id": "Pick.G|1|Pick.G→id#2",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            1
+          ],
+          "label": "Many({ conns = cs, n = _ }) → cs.len > 0",
+          "valueType": "Got",
+          "call": "id2(value: Conn)",
+          "args": "cs[0]"
+        },
+        {
+          "id": "Pick.G|1|Pick.G→id#3",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            2
+          ],
+          "label": "Many({ conns = cs, n = _ }) → else",
+          "valueType": "Got",
+          "call": "id3(value: Conn)",
+          "args": "Pick.spare"
+        },
+        {
+          "id": "Pick.G|1|Pick.G→id#4",
+          "type": 1,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            3
+          ],
+          "label": "Closed()",
+          "valueType": "Got",
+          "call": "id4(value: Conn)",
+          "args": "Pick.spare"
+        }
+      ]
+    },
+    "Places": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Places.Places",
+              "type": 3,
+              "label": "Places",
+              "sublabel": "(path: string)",
+              "doc": "In a node's output, a struct, its update, an array, a map and an enum."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Open",
+              "type": 0,
+              "label": "Open",
+              "sublabel": "go: ../db/db.go:Open · rust: db.rs:open",
+              "sig": "(path: string): Conn"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Make",
+              "type": 0,
+              "label": "Make",
+              "sublabel": "go: ../queue/queue.go:Make · rust: ../native/queue.rs:make",
+              "sig": "(size: int): Queue"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Places.W",
+              "type": 0,
+              "label": "W",
+              "sublabel": "id"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Places.Less",
+              "type": 0,
+              "label": "Less",
+              "sublabel": "id"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Gather",
+              "type": 1,
+              "label": "Gather",
+              "sig": "(work: Work, more: []Conn, named: Named): int"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Places.Places|0|Open",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ path: string }",
+          "call": "Open(path: string)",
+          "args": "path = this.path"
+        },
+        {
+          "id": "Open|0|Make",
+          "type": 0,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "Conn",
+          "call": "Make(size: int)",
+          "args": "size = 4"
+        },
+        {
+          "id": "Make|0|Places.W",
+          "type": 0,
+          "source": [
+            2,
+            0
+          ],
+          "target": [
+            3,
+            0
+          ],
+          "valueType": "Queue",
+          "call": "W(value: { queue: Queue, db: Conn, left: int })",
+          "args": "{ queue = this, db = Open, left = 3 }"
+        },
+        {
+          "id": "Places.W|0|Places.Less",
+          "type": 0,
+          "source": [
+            3,
+            0
+          ],
+          "target": [
+            4,
+            0
+          ],
+          "valueType": "{ queue: Queue, db: Conn, left: int }",
+          "call": "Less(value: { queue: Queue, db: Conn, left: int })",
+          "args": "{ ..this, left = this.left - 1 }"
+        },
+        {
+          "id": "Places.Less|0|Gather",
+          "type": 0,
+          "source": [
+            4,
+            0
+          ],
+          "target": [
+            5,
+            0
+          ],
+          "valueType": "{ queue: Queue, db: Conn, left: int }",
+          "call": "Gather(work: Work, more: []Conn, named: Named)",
+          "args": "work = this, more = [Open, this.db] + [Open], named = [\"a\": Open]"
+        }
+      ]
+    },
+    "Rest": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Rest.Rest",
+              "type": 3,
+              "label": "Rest",
+              "sublabel": "(work: Work, replica: Replica, table: Table)",
+              "doc": "To a stub, a second type and a table; and a shape without a name."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Stub",
+              "type": 0,
+              "label": "Stub",
+              "sig": "(conn: Conn, work: Work): Db"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Stub→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Rest.Rest|0|Stub",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ work: Work, replica: Replica, table: Table }",
+          "call": "Stub(conn: Conn, work: Work)",
+          "args": "conn = this.work.db, work = this.work"
+        },
+        {
+          "id": "Stub|0|Stub→id",
+          "type": 0,
+          "source": [
+            1,
+            0
+          ],
+          "target": [
+            2,
+            0
+          ],
+          "valueType": "Db",
+          "call": "id1(value: { conn: Conn, replica: Replica })",
+          "args": "{ conn = this, replica = Rest.replica }"
+        }
+      ]
+    },
+    "Wrap": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Wrap.Wrap",
+              "type": 3,
+              "label": "Wrap",
+              "sublabel": "(conn: Conn)",
+              "doc": "Through a generic, a recursive type and a proc's own result."
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Wrap.Hold",
+              "type": 1,
+              "label": "Wrap.Hold",
+              "sig": "(tree: Tree, conn: Conn): R<Conn>"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Wrap.Wrap|0|Wrap.Hold",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ conn: Conn }",
+          "call": "Hold(tree: Tree, conn: Conn)",
+          "args": "tree = Node({ name = \"root\", kids = [Leaf(this.conn)], only = Some(Leaf(this.conn)) }), conn = this.conn"
+        }
+      ]
+    },
+    "Wrap.Hold": {
+      "rows": [
+        {
+          "nodes": [
+            {
+              "id": "Wrap.Hold.Hold",
+              "type": 3,
+              "label": "Hold",
+              "sublabel": "(tree: Tree, conn: Conn)"
+            }
+          ]
+        },
+        {
+          "nodes": [
+            {
+              "id": "Wrap.Hold.Hold→id",
+              "type": 0,
+              "label": "id"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "Wrap.Hold.Hold|0|Wrap.Hold.Hold→id",
+          "type": 0,
+          "source": [
+            0,
+            0
+          ],
+          "target": [
+            1,
+            0
+          ],
+          "valueType": "{ tree: Tree, conn: Conn }",
+          "call": "id1(value: R<Conn>)",
+          "args": "{ x = this.conn, pos = 0 }"
+        }
+      ]
+    }
+  }
+}

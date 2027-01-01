@@ -13,12 +13,12 @@ type Fetched = enum { Page(string), Missing(int) };
 
 interface Web {
 	// Fetches url: its page, or the status it failed with.
-	func Get(url: string): Fetched = "../rs/src/web.rs:get", "../go/app/web.go:Get";
+	func Get(url: string): Fetched = rust: "../rs/src/web.rs:get", go: "../go/app/web.go:Get";
 }
 
 // The words on the page at url, or 0 if there's none after three tries.
 proc CountWords(url: string, tries: int): int {
-	func Count(page: string): int = "../rs/src/text.rs:count", "../go/app/text.go:Count";
+	func Count(page: string): int = rust: "../rs/src/text.rs:count", go: "../go/app/text.go:Count";
 
 	CountWords -> Web.Get(url = this.url);
 	Web.Get switch {
@@ -82,11 +82,11 @@ Two top-level things can't have the same name, in any files.
 
 ```sys
 // The area of a circle.
-func Area(r: float): float = "../rs/src/geo.rs:area", "../go/app/geo.go:Area";
+func Area(r: float): float = rust: "../rs/src/geo.rs:area", go: "../go/app/geo.go:Area";
 func Log(line: string);
 
 interface Store {
-	func Load(key: string): string = "../rs/src/store.rs:load";
+	func Load(key: string): string = rust: "../rs/src/store.rs:load";
 	func Save(key: string, value: string);
 }
 
@@ -101,16 +101,22 @@ proc P(key: string): void {
 
 - Parameters and results are typed. Without a result type a **func** returns
   `void`. A **proc** must say its type, `void` included.
-- `= "file:function"` names the implementations, one per backend by
-  extension (`.rs`, `.go`), relative to this `.sys` file. With none for a
-  backend, a stub that fails is called, so a design can be checked, built and
-  drawn before it's written.
+- `= rust: "file:function", go: ".."` names the implementations, one for each
+  language, by its table in `vandorf.toml`, relative to this `.sys` file. A
+  project with one language can leave the label out. With none for a language, a
+  stub that fails is called, so a design can be checked, built and drawn before
+  it's written.
 - The `//` lines directly above a declaration are its doc comment. The
   implementation must carry the same text, or `vcc build` fails. A comment
   about something else needs a blank line after it.
 - Declare a func inside the proc that uses it, or at the top level if several
   do. Interfaces are top-level only.
 - A nested proc is followed by `;`. A top-level one isn't.
+
+```sys
+// error: F has two references labeled go
+func F(n: int): int = go: "a.go:F", go: "b.go:F";
+```
 
 ```sys
 // error: expected : and the proc's type, found '{'
@@ -510,6 +516,41 @@ proc P(n: int): Res<{ a: int }> {
 
 - In `type A = R<B> = ..` positions, write `> =`, not `>=`.
 
+#### Native types
+
+To pass a value of a Go or Rust type through a program, such as a channel or a
+database connection, name that type as a func names its implementation:
+
+```sys
+type Conn = go: "../go/db/db.go:*sql.DB", rust: "../rs/src/db.rs:Conn";
+func Open(path: string): Conn;
+func Count(conn: Conn, table: string): int;
+
+proc Total(path: string): int {
+	Total -> Open(path = this.path);
+	Open -> spawn {
+		Count(conn = this, table = "a") as A,
+		Count(conn = this, table = "b") as B
+	} join id(this.A + this.B);
+}
+```
+
+It goes wherever a value goes, except a map's keys and what a bin or route takes
+and gives. Only funcs look inside:
+
+```sys
+// error: Conn is a native type, so it has no fields
+type Conn = go: "../go/db/db.go:*sql.DB", rust: "../rs/src/db.rs:Conn";
+proc P(conn: Conn): int {
+	P -> id(this.conn.size);
+}
+```
+
+vandorf copies it as the language does, and adds no lock. Name a handle that's
+safe to use from several threads: in Go a channel or pointer, in Rust a `pub`
+type that's `Clone + Send + Sync`, with an `Arc` inside. Rust funcs take `&Conn`
+and return `Conn`.
+
 ### Values
 
 In arguments, conditions and `id(..)`:
@@ -653,12 +694,12 @@ world: those nodes are marked in the diagram.
 ```sys
 interface Files {
 	// The text of the file at path.
-	func Read(path: string): string = "../rs/src/io.rs:read";
-	func Write(path: string, text: string) = "../rs/src/io.rs:write";
+	func Read(path: string): string = rust: "../rs/src/io.rs:read";
+	func Write(path: string, text: string) = rust: "../rs/src/io.rs:write";
 }
 
 proc Upcase(path: string): void {
-	func Upper(text: string): string = "../rs/src/text.rs:upper";
+	func Upper(text: string): string = rust: "../rs/src/text.rs:upper";
 	Upcase -> Files.Read(path = this.path);
 	Files.Read -> Upper(text = this);
 	Upper -> Files.Write(path = Upcase.path, text = this);
@@ -866,8 +907,8 @@ proc Health(req: HttpRequest): HttpResponse {
 ```
 
 `setup` names a proc run once before serving, whose result every route takes as
-a parameter `ctx`. State that changes between requests belongs behind an
-interface.
+a parameter `ctx`. State that changes between requests belongs in a
+[native type](#native-types) or behind an interface.
 
 ### Testing
 

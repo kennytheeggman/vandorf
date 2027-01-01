@@ -1,0 +1,3 @@
+type Q = go: "q.go:chan int"; type M = map[Q]int;
+---
+error: map keys are ints or strings, not Q @43..44
